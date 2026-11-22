@@ -1,3 +1,6 @@
+import { HandoffModule } from './handoff/handoff.module';
+import { CharactersModule } from './characters/characters.module';
+import { InspirationModule } from './inspiration/inspiration.module';
 import { ReadyModule } from './ready/ready.module';
 import { Module } from '@nestjs/common';
 import { WorldModule } from './world/world.module';
@@ -52,6 +55,9 @@ import { MediaModule } from './media/media.module';
     GrowthModule,
     TrendsModule,
     ReadyModule,
+    HandoffModule,
+    CharactersModule,
+    InspirationModule,
     ServeStaticModule.forRoot({
       rootPath: join(process.cwd(), 'uploads'),
       serveRoot: '/uploads',

@@ -185,16 +185,16 @@ export class ImdbDatasetService implements OnApplicationBootstrap, OnModuleDestr
 
   /** Copy IMDb rating/votes onto World titles (matched by IMDb id) and recompute their score/rank. */
   async applyToWorld(): Promise<number> {
-    const titles: Array<{ id: string; imdbId: string; imdbRating: number | null; imdbVotes: number | null; tmdbRating: number | null; tmdbVotes: number | null; rating: number; votes: number }> =
+    const titles: Array<{ id: string; year: number | null; imdbId: string; imdbRating: number | null; imdbVotes: number | null; tmdbRating: number | null; tmdbVotes: number | null; rating: number; votes: number }> =
       await this.prisma.$queryRawUnsafe(
-        `SELECT w.id, w.imdbId, w.imdbRating, w.imdbVotes, w.tmdbRating, w.tmdbVotes, r.rating, r.votes
+        `SELECT w.id, w.year, w.imdbId, w.imdbRating, w.imdbVotes, w.tmdbRating, w.tmdbVotes, r.rating, r.votes
          FROM WorldTitle w JOIN ImdbRating r ON r.tconst = w.imdbId
          WHERE w.imdbRating IS NULL OR w.imdbRating <> r.rating OR w.imdbVotes IS NULL OR w.imdbVotes <> r.votes`,
       );
     for (let i = 0; i < titles.length; i += 300) {
       await this.prisma.$transaction(
         titles.slice(i, i + 300).map(t => {
-          const next = { imdbRating: t.rating, imdbVotes: Number(t.votes), tmdbRating: t.tmdbRating, tmdbVotes: t.tmdbVotes == null ? null : Number(t.tmdbVotes) };
+          const next = { year: t.year == null ? null : Number(t.year), imdbRating: t.rating, imdbVotes: Number(t.votes), tmdbRating: t.tmdbRating, tmdbVotes: t.tmdbVotes == null ? null : Number(t.tmdbVotes) };
           return this.prisma.worldTitle.update({ where: { id: t.id }, data: { imdbRating: next.imdbRating, imdbVotes: next.imdbVotes, ...scoreFields(next) } });
         }),
       );

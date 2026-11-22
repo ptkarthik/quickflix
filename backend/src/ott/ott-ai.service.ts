@@ -9,6 +9,24 @@ import { KNOWN_PLATFORMS, LANGUAGE_LABELS } from './ott-text.util';
  */
 
 // Fast first; slower "thinking" models as fallback. Override with OTT_AI_MODEL=model1,model2 in backend/.env.
+/** The backup AI (free key from console.groq.com) — used only when Gemini fails or has no key. Override with GROQ_TEXT_MODEL / GROQ_VISION_MODEL / GROQ_SPEECH_MODEL. */
+const GROQ = 'https://api.groq.com/openai/v1';
+const GROQ_DEFAULTS = {
+  // checked 2026-11-17: Qwen answers text and pictures with clean JSON; gpt-oss is text only
+  text: ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
+  vision: ['qwen/qwen3.8-27b'],
+  speech: ['whisper-large-v3', 'whisper-large-v3-turbo'],
+};
+type GenOpts = {
+  json?: boolean; maxTokens?: number; temperature?: number; prefer?: string[]; timeoutMs?: number;
+  /** reject an answer (e.g. JSON that can't be read) → the next model is tried */
+  accept?: (text: string) => boolean;
+};
+const mimeOf = (p: Record<string, unknown>) => String(((p.inline_data || p.inlineData) as { mime_type?: string; mimeType?: string } | undefined)?.mime_type || ((p.inline_data || p.inlineData) as { mimeType?: string } | undefined)?.mimeType || '');
+/** sound / video the backup AI can't take — inline audio or video, or a video by link (fileData: a YouTube URL Gemini watches) */
+const isAudio = (p: Record<string, unknown>) => /^(audio|video)\//.test(mimeOf(p)) || !!(p.fileData || p.file_data);
+const isImage = (p: Record<string, unknown>) => /^image\//.test(mimeOf(p));
+
 const DEFAULT_MODELS = ['gemini-3.1-flash-lite-preview', 'gemini-flash-lite-latest', 'gemini-3.5-flash', 'gemini-3-flash-preview'];
 
 export const CAPTION_LANGUAGES: Record<string, string> = {
@@ -115,23 +133,59 @@ export class OttAiService {
 
   /** Calls Gemini, falling back across models when one is overloaded/unavailable. */
   async generate(prompt: string, opts: { json?: boolean; maxTokens?: number; temperature?: number } = {}): Promise<{ text: string; model: string }> {
-    const key = process.env.GEMINI_API_KEY;
-    if (!key) throw new ServiceUnavailableException('AI is off: add a free GEMINI_API_KEY (aistudio.google.com) to backend/.env and restart.');
+    return this.generateParts([{ text: prompt }], opts);
+  }
+
+  /**
+   * Same as generate, with any Gemini "parts" — e.g. a recording as inline audio next to the instructions.
+   * `prefer` puts stronger models first (audio transcription with timings needs more than the lite models).
+   */
+  async generateParts(parts: Array<Record<string, unknown>>, opts: GenOpts = {}): Promise<{ text: string; model: string }> {
+    const gemini = !!process.env.GEMINI_API_KEY;
+    const groq = !!process.env.GROQ_API_KEY;
+    if (!gemini && !groq) throw new ServiceUnavailableException('AI is off: add a free GEMINI_API_KEY (aistudio.google.com) — and/or a free GROQ_API_KEY (console.groq.com) as the backup — to backend/.env and restart.');
+    let first: unknown = null;
+    if (gemini) {
+      try { return await this.geminiParts(parts, opts); } catch (e) { first = e; }
+    }
+    // backup: Groq (a different free AI) — text and pictures; not sound (the smart edit has its own backup for that)
+    if (groq && !parts.some(p => isAudio(p))) {
+      try {
+        const r = await this.groqParts(parts, opts);
+        this.logger.warn(`[AI] ${gemini ? 'Gemini failed' : 'no Gemini key'} → answered by the backup (${r.model})`);
+        return r;
+      } catch (e) {
+        this.logger.warn(`[AI] backup failed too: ${(e as Error).message}`);
+        first = first || e;
+      }
+    }
+    throw first instanceof Error ? first : new ServiceUnavailableException('AI is busy or unavailable right now — try again in a minute.');
+  }
+
+  /** Is a backup AI set up (for messages in the app)? */
+  backupReady() {
+    return !!process.env.GROQ_API_KEY;
+  }
+
+  /** Gemini, trying its models in turn. */
+  private async geminiParts(parts: Array<Record<string, unknown>>, opts: GenOpts): Promise<{ text: string; model: string }> {
+    const key = process.env.GEMINI_API_KEY!;
     const errors: string[] = [];
-    for (const model of this.models()) {
+    const models = opts.prefer?.length ? [...new Set([...opts.prefer, ...this.models()])] : this.models();
+    for (const model of models) {
       try {
         const res = await this.fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
+            contents: [{ parts }],
             generationConfig: {
               temperature: opts.temperature ?? 0.8,
               maxOutputTokens: opts.maxTokens ?? 1200,
               ...(opts.json ? { responseMimeType: 'application/json' } : {}),
             },
           }),
-          signal: AbortSignal.timeout(/lite/.test(model) ? 25000 : 50000),
+          signal: AbortSignal.timeout(opts.timeoutMs ?? (/lite/.test(model) ? 25000 : 50000)),
         });
         const body: any = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -139,15 +193,113 @@ export class OttAiService {
           if ([400, 401, 403].includes(res.status) && !/model/i.test(body?.error?.message || '')) break; // key problem — other models won't help
           continue;
         }
-        const text: string = (body?.candidates?.[0]?.content?.parts || []).map((p: any) => p.text || '').join('').trim();
-        if (text) return { text, model };
-        errors.push(`${model}: empty reply`);
+        // thinking models may return their reasoning as separate "thought" parts — only the answer counts
+        const text: string = (body?.candidates?.[0]?.content?.parts || []).filter((p: any) => !p.thought).map((p: any) => p.text || '').join('').trim();
+        const finish = body?.candidates?.[0]?.finishReason || '?';
+        if (text && (!opts.accept || opts.accept(text))) return { text, model };
+        if (text) this.logger.warn(`[AI] ${model}: answer not usable (finish ${finish}, ${text.length} chars) …${text.slice(-160).replace(/\s+/g, ' ')}`);
+        errors.push(`${model}: ${text ? `unreadable answer (${finish})` : `empty reply (${finish})`}`);
       } catch (err: any) {
         errors.push(`${model}: ${err.name === 'TimeoutError' ? 'timed out' : err.message}`);
       }
     }
     this.logger.warn(`[AI] all models failed: ${errors.join(' | ')}`);
     throw new ServiceUnavailableException(`AI is busy or unavailable right now — try again in a minute. (${errors[0] || 'no model answered'})`);
+  }
+
+  /** Groq models that exist right now (asked once an hour; the defaults when the list can't be read). */
+  private groqList: { at: number; ids: string[] } | null = null;
+  private async groqModels(kind: 'text' | 'vision' | 'speech'): Promise<string[]> {
+    const env = process.env[`GROQ_${kind.toUpperCase()}_MODEL`]?.split(',').map(s => s.trim()).filter(Boolean) || [];
+    const wanted = [...new Set([...env, ...GROQ_DEFAULTS[kind]])];
+    if (!this.groqList || Date.now() - this.groqList.at > 3600_000) {
+      try {
+        const r = await this.fetchImpl(`${GROQ}/models`, { headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}` }, signal: AbortSignal.timeout(10000) });
+        const j: any = r.ok ? await r.json() : null;
+        this.groqList = { at: Date.now(), ids: ((j?.data || []) as Array<{ id?: string; active?: boolean }>).filter(m => m.id && m.active !== false).map(m => m.id!) };
+      } catch { this.groqList = { at: Date.now() - 3000_000, ids: [] }; }
+    }
+    const have = this.groqList.ids;
+    if (!have.length) return wanted;
+    const ok = wanted.filter(m => have.includes(m));
+    // none of ours exists any more → anything of that kind they offer
+    if (ok.length) return ok;
+    const guess = have.filter(m => kind === 'speech' ? /whisper/i.test(m) : kind === 'vision' ? /qwen|llama-4|vision|scout|maverick/i.test(m) : !/whisper|guard|tts|orpheus|safeguard|embed/i.test(m));
+    return guess.length ? guess : wanted;
+  }
+
+  /** The backup AI (Groq, OpenAI-style): text, and up to 5 pictures. */
+  private async groqParts(parts: Array<Record<string, unknown>>, opts: GenOpts): Promise<{ text: string; model: string }> {
+    const images = parts.filter(p => isImage(p));
+    if (images.length > 5) throw new Error('the backup AI takes at most 5 pictures at a time');
+    const content = parts.map(p => {
+      const d = (p.inline_data || p.inlineData) as { mime_type?: string; mimeType?: string; data?: string } | undefined;
+      if (d) return { type: 'image_url', image_url: { url: `data:${d.mime_type || d.mimeType};base64,${d.data}` } };
+      return { type: 'text', text: String(p.text ?? '') };
+    });
+    const errors: string[] = [];
+    for (const model of await this.groqModels(images.length ? 'vision' : 'text')) {
+      try {
+        const res = await this.fetchImpl(`${GROQ}/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.GROQ_API_KEY}` },
+          body: JSON.stringify({
+            model,
+            messages: [{ role: 'user', content: images.length ? content : content.map(c => c.text).join('\n') }],
+            temperature: opts.temperature ?? 0.8,
+            max_tokens: Math.min(opts.maxTokens ?? 1200, 8000),
+            ...(opts.json ? { response_format: { type: 'json_object' } } : {}),
+          }),
+          signal: AbortSignal.timeout(opts.timeoutMs ?? 60000),
+        });
+        const body: any = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          errors.push(`${model}: ${body?.error?.message?.slice(0, 80) || `HTTP ${res.status}`}`);
+          if (res.status === 401) break;
+          continue;
+        }
+        const text = String(body?.choices?.[0]?.message?.content || '').trim();
+        if (text && (!opts.accept || opts.accept(text))) return { text, model: `groq:${model}` };
+        errors.push(`${model}: ${text ? 'unreadable answer' : 'empty reply'}`);
+      } catch (err: any) {
+        errors.push(`${model}: ${err.name === 'TimeoutError' ? 'timed out' : err.message}`);
+      }
+    }
+    throw new ServiceUnavailableException(`The backup AI didn’t answer (${errors[0] || 'no model'})`);
+  }
+
+  /**
+   * Speech → text with word times (Groq's free Whisper). The smart edit's backup when Gemini can't listen.
+   * Returns null when no backup key is set.
+   */
+  async transcribe(file: Buffer, name: string): Promise<{ model: string; language: string; segments: Array<{ start: number; end: number; text: string }>; words: Array<{ start: number; end: number; word: string }> } | null> {
+    if (!process.env.GROQ_API_KEY) return null;
+    const errors: string[] = [];
+    for (const model of await this.groqModels('speech')) {
+      try {
+        const fd = new FormData();
+        fd.append('file', new Blob([new Uint8Array(file)], { type: 'audio/mpeg' }), name);
+        fd.append('model', model);
+        fd.append('response_format', 'verbose_json');
+        fd.append('timestamp_granularities[]', 'word');
+        fd.append('timestamp_granularities[]', 'segment');
+        fd.append('temperature', '0');
+        const res = await this.fetchImpl(`${GROQ}/audio/transcriptions`, { method: 'POST', headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}` }, body: fd, signal: AbortSignal.timeout(180000) });
+        const j: any = await res.json().catch(() => ({}));
+        if (!res.ok) { errors.push(`${model}: ${j?.error?.message?.slice(0, 80) || `HTTP ${res.status}`}`); if (res.status === 401) break; continue; }
+        const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+        return {
+          model: `groq:${model}`,
+          language: String(j.language || ''),
+          segments: ((j.segments || []) as any[]).map(s => ({ start: num(s.start), end: num(s.end), text: String(s.text || '').trim() })).filter(s => s.text),
+          words: ((j.words || []) as any[]).map(w => ({ start: num(w.start), end: num(w.end), word: String(w.word || '').trim() })).filter(w => w.word),
+        };
+      } catch (err: any) {
+        errors.push(`${model}: ${err.name === 'TimeoutError' ? 'timed out' : err.message}`);
+      }
+    }
+    this.logger.warn(`[AI] backup speech-to-text failed: ${errors.join(' | ')}`);
+    return null;
   }
 
   private async factRows(ids: string[], domain: 'ott' | 'cinema' | 'world'): Promise<FactRow[]> {
@@ -161,7 +313,7 @@ export class OttAiService {
   }
 
   async captionCopy(input: CaptionCopyInput): Promise<CaptionCopy> {
-    const ids = (input.releaseIds || []).slice(0, 20);
+    const ids = (Array.isArray(input.releaseIds) ? input.releaseIds : []).filter((x): x is string => typeof x === 'string' && !!x).slice(0, 20);
     if (!ids.length) throw new BadRequestException('Choose at least one title');
     const cinema = input.domain === 'cinema';
     const world = input.domain === 'world';

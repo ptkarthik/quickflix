@@ -4,11 +4,13 @@ import { Overlay } from '@/components/ott/Overlay';
 import React, { useEffect, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Film, ImagePlus, Loader2, Plus, Radar, Search, ShieldCheck, Tv, X } from 'lucide-react';
 import { posterUrl } from '@/lib/ott';
-import { ScanStatus, TmdbHit, WorldFacets, WorldFilter, WorldKind, WorldLanguage, WorldTitle, countryName, fmtVotes, langName, registerLanguageNames, scoreLabel, streamingIn, worldApi } from '@/lib/world';
+import { ScanStatus, TmdbHit, WorldFacets, WorldFilter, WorldKind, WorldLanguage, WorldTitle, countryName, fmtVotes, langName, registerLanguageNames, scoreLabel, worldApi } from '@/lib/world';
 import { DataCheck } from '@/components/world/DataCheck';
 import { WorldFilters } from '@/components/world/WorldFilters';
 import { WorldDetail } from '@/components/world/WorldDetail';
 import { WorldPostBuilder } from '@/components/world/WorldPostBuilder';
+import { TileLabels } from '@/components/ott/OttPill';
+import { OttFilterBar, useOttScope } from '@/components/ott/OttFilters';
 
 type Tab = 'movie' | 'tv' | 'post';
 const PAGE = 48;
@@ -102,6 +104,10 @@ export default function WorldPage() {
   const [languages, setLanguages] = useState<WorldLanguage[] | null>(null);
   const [page, setPage] = useState(0);
   const [data, setData] = useState<{ total: number; items: WorldTitle[] } | null>(null);
+  // verified India OTT label on every tile (JustWatch India, checked in the last 3 days)
+  const scope = useOttScope('world', data?.items.map(t => t.id) || []);
+  const { map: ott, refresh: refreshOtt } = scope;
+  const onPage = (data?.items || []).filter(t => scope.match(t.id, t.title));
   const [facets, setFacets] = useState<WorldFacets | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -192,11 +198,17 @@ export default function WorldPage() {
               <ScanPanel kind={kind} filter={filter} onDone={() => setReload(x => x + 1)} />
             </div>
 
+            {!!data?.items.length && (
+              <div className="space-y-1">
+                <OttFilterBar scope={scope} total={data.items.length} items={onPage.map(t => ({ id: t.id, title: t.title, when: t.year ? String(t.year) : null }))} />
+                <p className="text-[11px] text-slate-500">India OTT &amp; Tamil filters apply to the titles on this page — use the filters above to search the whole catalogue.</p>
+              </div>
+            )}
             {error ? (
               <div className="text-center py-16 space-y-3"><p className="text-amber-400">{error}</p><button onClick={() => setReload(x => x + 1)} className="rounded-md bg-indigo-600 px-4 py-2 text-sm">Retry</button></div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 2xl:grid-cols-8 gap-4">
-                {data?.items.map(t => (
+                {onPage.map(t => (
                   <div key={t.id} className={`group rounded-lg overflow-hidden border bg-slate-900 ${t.status === 'APPROVED' ? 'border-emerald-700/50' : 'border-slate-800'}`}>
                     <button onClick={() => setDetail(t)} className="relative block w-full aspect-[2/3] bg-slate-800">
                       {t.posterPath && <img src={posterUrl(t.posterPath, 'w342') || ''} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover" />}
@@ -207,7 +219,8 @@ export default function WorldPage() {
                     </button>
                     <div className="p-2 space-y-1">
                       <div className="truncate text-sm font-medium" title={t.title}>{t.title}</div>
-                      <div className="truncate text-[11px] text-slate-500">{[t.year, langName(t.language), streamingIn(t)[0]].filter(Boolean).join(' · ')}</div>
+                      <div className="truncate text-[11px] text-slate-500">{[t.year, langName(t.language)].filter(Boolean).join(' · ')}</div>
+                      <TileLabels domain="world" id={t.id} entry={ott[t.id]} onRefresh={refreshOtt} />
                       <div className="flex gap-1">
                         {t.status === 'APPROVED' ? (
                           <button onClick={() => makePost(t)} className="flex-1 flex items-center justify-center gap-1 rounded bg-indigo-600/90 hover:bg-indigo-600 py-1 text-[11px] font-semibold"><ImagePlus className="w-3 h-3" /> Post</button>

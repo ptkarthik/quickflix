@@ -10,6 +10,7 @@ import { displayTitle, fmtDate, languageLabel, posterUrl, proxied } from '@/lib/
 import { genreList, lengthLabel, streamingIn } from '@/lib/world';
 import { PostTheme, frameBackground, textureLayers, titleStyle } from '@/lib/themes';
 import { OutroSlide, SLIDE_H, SLIDE_W, SlideBrand } from './OttSlides';
+import { BACKDROPS, OUTRO_DESIGNS, OUTRO_SUBS, outroSubFor, resolveBackdrop, resolveOutro } from './SlideDesigns';
 
 /* 'why' | 'ratings' | 'review' are older kinds — still drawn if saved, no longer offered. */
 export type InfoKind = 'story' | 'highlights' | 'take' | 'where' | 'text' | 'end' | 'photo' | 'why' | 'ratings' | 'review';
@@ -30,7 +31,7 @@ export interface SlideStyle {
   /** picture slides: how much to darken it (0–80 %) so text stays readable */
   shade: number;
 }
-export interface InfoSlide { id: string; kind: InfoKind; on: boolean; heading: string; body: string; bullets: string[]; style?: Partial<SlideStyle>; auto?: boolean; /** picture slides */ image?: string; imageLabel?: string }
+export interface InfoSlide { id: string; kind: InfoKind; on: boolean; heading: string; body: string; bullets: string[]; style?: Partial<SlideStyle>; auto?: boolean; /** picture slides */ image?: string; imageLabel?: string; /** end slide: design / pattern / second line ('auto' = varies per title) */ design?: string; backdrop?: string; sub?: string }
 export interface TitleSlidesState { order: string[]; slides: InfoSlide[]; swipeHint: boolean; pages: boolean }
 type Saved = TitleSlidesState;
 
@@ -141,7 +142,9 @@ export function TitleSlideNode({ slide, release, rating, image, theme, brand, pa
   slide: InfoSlide; release: PostItem; extra?: TitleExtra | null; rating: number | null; image: string | null; theme: PostTheme; brand: SlideBrand; page?: string;
 }) {
   return slide.kind === 'end'
-    ? <OutroSlide brand={brand} line={slide.body || 'Save it for your watchlist!'} theme={theme} />
+    ? <OutroSlide brand={brand} line={slide.body || 'Save it for your watchlist!'} theme={theme}
+        design={resolveOutro(slide.design || 'auto', release.id)} backdrop={resolveBackdrop(slide.backdrop || 'auto', release.id, 'outro')}
+        sub={!slide.sub || slide.sub === 'auto' ? outroSubFor(release.id) : slide.sub === 'none' ? '' : slide.sub} />
     : <InfoSlideView slide={slide} release={release} rating={rating} image={image} theme={theme} brand={brand} page={page} />;
 }
 
@@ -369,6 +372,19 @@ export function InfoSlideEditor({ slide: s, release, rating, domainKind, onUpdat
                     <span className="min-w-0 flex-1 truncate text-[11px] text-slate-400">{s.imageLabel || 'Picture'} · text on it is optional</span>
                     {loadImages && <button onClick={() => setChanging(true)} className="rounded-md bg-slate-800 hover:bg-slate-700 px-2 py-1 text-slate-200">Change picture</button>}
                     {changing && loadImages && <PhotoPicker title={displayTitle(release)} load={loadImages} multi={false} onAdd={p => onUpdate({ image: p[0].url, imageLabel: p[0].label })} onClose={() => setChanging(false)} />}
+                  </div>
+                )}
+                {s.kind === 'end' && (
+                  <div className="grid grid-cols-3 gap-1">
+                    <select value={s.design || 'auto'} onChange={e => update(s.id, { design: e.target.value })} className={sel} title="End slide design">
+                      <option value="auto">✨ Design: auto</option>{OUTRO_DESIGNS.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                    </select>
+                    <select value={s.backdrop || 'auto'} onChange={e => update(s.id, { backdrop: e.target.value })} className={sel} title="Background pattern">
+                      <option value="auto">Pattern: auto</option>{BACKDROPS.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                    </select>
+                    <select value={s.sub || 'auto'} onChange={e => update(s.id, { sub: e.target.value })} className={sel} title="Second line (some designs)">
+                      <option value="auto">2nd line: auto</option><option value="none">2nd line: none</option>{OUTRO_SUBS.map(x => <option key={x} value={x}>{x}</option>)}
+                    </select>
                   </div>
                 )}
                 {s.kind !== 'end' && <input value={s.heading} onChange={e => update(s.id, { heading: e.target.value })} maxLength={40} className={`${sel} w-full`} placeholder="Heading (leave empty to hide)" />}

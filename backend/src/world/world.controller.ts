@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { WorldService } from './world.service';
 import { ImdbDatasetService } from './imdb-dataset.service';
+import { GemsService } from './gems.service';
 import type { ScanInput, WorldFilter, WorldStatus } from './world.service';
 import type { WorldKind } from './world.util';
 import { OttMediaService } from '../ott/ott-media.service';
@@ -14,12 +15,19 @@ export class WorldController {
     private readonly media: OttMediaService,
     private readonly ai: OttAiService,
     private readonly imdb: ImdbDatasetService,
+    private readonly gems: GemsService,
   ) {}
 
   /** GET /world/titles?kind=movie&language=ko&genre=Thriller&minRating=7&minVotes=1000&sort=score&skip=0&take=48 */
   @Get('titles')
   list(@Query() q: WorldFilter & { skip?: string; take?: string }) {
     return this.world.list(q);
+  }
+
+  /** POST /world/scores { items: [{tmdbId, kind}] } → {"movie:123": {score, source, votes, rank}} — ratings for OTT / Cinema titles. */
+  @Post('scores')
+  scores(@Body() body: { items: Array<{ tmdbId: number; kind: string }> }) {
+    return this.world.scores(body?.items || []);
   }
 
   /** POST /world/counts { filters: [...] } → [n, n, …] */
@@ -121,6 +129,17 @@ export class WorldController {
   imdbSync() {
     this.imdb.sync(true).catch(() => null);
     return { started: true };
+  }
+
+  /** Hidden-gem finder: status / run now (scan & awards are weekly unless asked). */
+  @Get('gems/status')
+  gemsStatus() {
+    return this.gems.status;
+  }
+
+  @Post('gems/run')
+  gemsRun(@Body() body: { scan?: boolean; awards?: boolean } = {}) {
+    return this.gems.start({ scan: !!body?.scan, awards: !!body?.awards });
   }
 
   @Get('scan/status')

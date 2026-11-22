@@ -2,6 +2,9 @@
 /* eslint-disable @next/next/no-img-element */
 import React, { useState } from 'react';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, ExternalLink, ImagePlus, Lock, Save, Trash2, Tv, X } from 'lucide-react';
+import Link from 'next/link';
+import { ViralReelsButton } from '@/components/inspiration/ViralReels';
+import { charactersHref } from '@/lib/characters';
 import { LANGUAGES, PUBLISHABLE, TRUST_STYLE, addDays, posterUrl } from '@/lib/ott';
 import { CINEMA_EVIDENCE_LABEL, CinemaRelease, cinemaApi, cinemaLanguages, dateHistory, fmtCinemaDate, relativeDay } from '@/lib/cinema';
 
@@ -172,6 +175,8 @@ export function CinemaRow({
             {dirty && (
               <button disabled={busy} onClick={save} className="flex items-center gap-1 rounded-md bg-indigo-600 hover:bg-indigo-700 px-3 py-1.5 text-xs font-semibold"><Save className="w-3.5 h-3.5" /> Save edits</button>
             )}
+            <Link href={charactersHref('movie', r.tmdbId, r.title)} title="Character Spotlight — pick a character from this film" className="flex items-center gap-1 rounded-md bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs">🎭 Characters</Link>
+            <ViralReelsButton title={r.title} year={r.releaseDate?.slice(0, 4)} className="flex items-center gap-1 rounded-md bg-gradient-to-r from-orange-600/80 to-pink-600/80 hover:from-orange-600 hover:to-pink-600 px-3 py-1.5 text-xs font-semibold text-white" />
             {r.tmdbId && (
               <a href={`https://www.themoviedb.org/movie/${r.tmdbId}`} target="_blank" rel="noreferrer" className="flex items-center gap-1 rounded-md bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs">TMDB <ExternalLink className="w-3 h-3" /></a>
             )}

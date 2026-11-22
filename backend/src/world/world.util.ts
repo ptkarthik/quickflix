@@ -43,7 +43,8 @@ const PROVIDER_ALIASES: Array<[RegExp, string]> = [
   [/^sun ?nxt/i, 'Sun NXT'],
   [/^manorama ?max/i, 'ManoramaMAX'],
   [/^etv ?win/i, 'ETV Win'],
-  [/^apple tv/i, 'Apple TV+'],
+  // only the subscription is Apple TV+; plain "Apple TV" is the rent / buy store
+  [/^apple tv(?:\+| plus)/i, 'Apple TV+'],
   [/^lionsgate ?play/i, 'Lionsgate Play'],
   [/^(amazon )?mx ?player/i, 'Amazon MX Player'],
   [/^hoichoi/i, 'Hoichoi'],
@@ -51,7 +52,14 @@ const PROVIDER_ALIASES: Array<[RegExp, string]> = [
   [/^simply south/i, 'Simply South'],
   [/^youtube/i, 'YouTube'],
 ];
-export const normalizeProvider = (name: string) => PROVIDER_ALIASES.find(([re]) => re.test(name.trim()))?.[1] || name.trim();
+const aliasOf = (name: string) => PROVIDER_ALIASES.find(([re]) => re.test(name.trim()))?.[1] || name.trim();
+/** One name per service; a channel bought on top of Prime / Apple TV keeps saying so ("Lionsgate Play (Prime add-on)"). */
+export const normalizeProvider = (name: string) => {
+  const n = name.replace(/\s+/g, ' ').trim();
+  if (/^Amazon Prime Video Free with Ads$/i.test(n)) return 'Prime Video (free with ads)';
+  const ch = /^(.*?) (Amazon|Apple TV) Channel$/i.exec(n);
+  return ch ? `${aliasOf(ch[1])} (${/amazon/i.test(ch[2]) ? 'Prime' : 'Apple TV'} add-on)` : aliasOf(n.replace(/ (basic|standard)? ?with ads$/i, ''));
+};
 
 export interface Provider {
   name: string;
@@ -171,18 +179,69 @@ export const NON_SCRIPTED_TV = ['Reality', 'News', 'Talk Show', 'Documentary'];
 
 /**
  * "Best rated" order. A plain average lets a 9.9 from 5 votes beat Mirzapur, so the score is pulled toward an
- * average (6.5) until it has enough votes: IMDb needs ~500, TMDB ~50 (TMDB has far fewer voters).
+ * average (6.5) until it has enough votes: IMDb needs ~3,000, TMDB ~50 (TMDB has far fewer voters).
+ * New releases (this year / last year) need far more — opening-week fan voting puts 5,000-vote films at 9.8–10,
+ * above The Shawshank Redemption — so they need ~25,000 on IMDb (IMDb's own Top 250 bar) and ~500 on TMDB.
  */
-export function rankOf(score?: number | null, votes?: number | null, source?: string | null): number | null {
+export const RANK_VERSION = 2;
+export function rankOf(score?: number | null, votes?: number | null, source?: string | null, year?: number | null, thisYear = new Date().getFullYear()): number | null {
   if (score == null) return null;
   const v = Math.max(0, votes ?? 0);
-  const m = source === 'IMDb' ? 500 : 50;
+  const fresh = year != null && year >= thisYear - 1;
+  const m = source === 'IMDb' ? (fresh ? 25000 : 3000) : fresh ? 500 : 50;
   const C = 6.5;
   return Math.round(((v / (v + m)) * score + (m / (v + m)) * C) * 1000) / 1000;
 }
 
 /** chooseScore + its ranking value, for writing to the database. */
-export function scoreFields(t: Parameters<typeof chooseScore>[0]) {
+export function scoreFields(t: Parameters<typeof chooseScore>[0] & { year?: number | null }) {
   const s = chooseScore(t);
-  return { ...s, rank: rankOf(s.score, s.scoreVotes, s.scoreSource) };
+  return { ...s, rank: rankOf(s.score, s.scoreVotes, s.scoreSource, t.year) };
 }
+
+// ───────────────────────── hidden gems ─────────────────────────
+
+/** "Demon Slayer: Mt. Natagumo Arc" → "demon slayer" · "Toy Story 3" → "toy story" (titles that share it are one franchise). */
+export function franchiseKey(title: string): string {
+  const t = (title || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').trim();
+  const head = t.split(/\s*(?::|\s[-–—]|\(|\bpart\b|\bchapter\b)/)[0];
+  return head.replace(/\s+(\d+|ii|iii|iv|v|vi)$/, '').replace(/[^a-z0-9 ]+/g, '').replace(/\s+/g, ' ').trim();
+}
+
+/** Sequel-looking titles: "… 2", "… III", "… Part Two", "… Chapter 2". */
+export const looksLikeSequel = (title: string) => /\s(\d|ii|iii|iv|vi?)$|\bpart (\d|two|three|four|ii|iii)\b|\bchapter (\d|two|three|ii|iii)\b/i.test((title || '').trim());
+
+export const GEM_MIN_VOTES = 300; // fewer IMDb votes than this → rating not reliable yet
+export const GEM_MAX_VOTES = 150000; // more than this → "everyone has seen it"
+
+/**
+ * Hidden-gem order: a high IMDb rating that's reliable (votes ≥ 300) but from a title that isn't famous
+ * (≤ 150K votes, extra credit the fewer people know it) and isn't a franchise entry / sequel. null = not a gem.
+ * 8.0 with 3K votes ≈ 7.5 · 8.0 with 20K ≈ 7.9 · 8.0 with 100K ≈ 7.6 (fame penalty) · 8.5 with 400 ≈ 6.9 (not enough votes yet).
+ */
+const INDIAN = new Set(['ta', 'te', 'ml', 'kn', 'hi', 'bn', 'mr', 'pa', 'gu', 'or', 'as', 'ur']);
+
+export function gemScoreOf(
+  t: { imdbRating: number | null; imdbVotes: number | null; franchise: boolean; language?: string | null; year?: number | null },
+  thisYear = new Date().getFullYear(),
+): number | null {
+  const r = t.imdbRating;
+  const v = t.imdbVotes || 0;
+  if (r == null || t.franchise || v < GEM_MIN_VOTES || r < 6.8) return null;
+  // the audience is in India: an Indian film with 15K+ IMDb votes is already well known here
+  const indian = INDIAN.has(t.language || '');
+  if (v > (indian ? 15000 : GEM_MAX_VOTES)) return null;
+  // a 9.3+ from under 10K votes is usually fan-voting, not a gem
+  if (r >= 9.3 && v < 10000) return null;
+  // new releases' ratings haven't settled (opening-week fans) — trust them less
+  const fresh = t.year != null && t.year >= thisYear - 1;
+  const m = fresh ? 5000 : 1500;
+  const bayes = (v * r + m * 6.5) / (v + m);
+  const knownAt = indian ? 4000 : 25000;
+  const fame = v > knownAt ? 0.6 * Math.log10(v / knownAt) : 0;
+  return Math.round((bayes - fame) * 1000) / 1000;
+}
+
+/** Shorter award names for slides/captions. */
+export const shortAward = (a: string) =>
+  a.replace(/^Academy Award for /, 'Oscar: ').replace(/^Golden Globe Award for /, 'Golden Globe: ').replace(/^BAFTA Award for /, 'BAFTA: ').replace(/ Award for Best Animated Feature( Film)?$/, ' (animation)').replace(/^Annecy Cristal for a Feature Film$/, 'Annecy Cristal').trim();

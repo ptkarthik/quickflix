@@ -1,6 +1,10 @@
 import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as os from 'node:os';
+import { spawn } from 'node:child_process';
+
+const FFMPEG: string | null = (() => { try { return require('ffmpeg-static'); } catch { return null; } })();
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -32,6 +36,8 @@ export interface ReelInput {
   requestId: string;
   /** Also show the Reel in the main feed grid (Instagram default: yes). */
   shareToFeed?: boolean;
+  /** the Reel's cover: this moment of the video, in milliseconds (Instagram's thumb_offset); default = Instagram's choice */
+  coverMs?: number;
 }
 
 export interface PublishResult {
@@ -247,7 +253,10 @@ export class InstagramService {
     if (done) return { mediaId: done.mediaId, permalink: done.permalink, postId: done.id };
     await this.refreshTokenIfDue();
 
-    const base = { media_type: 'REELS', caption: input.caption, share_to_feed: input.shareToFeed === false ? 'false' : 'true' };
+    // Reels made earlier (or elsewhere) may carry audio above Instagram's limit — re-pack the sound to spec (picture untouched)
+    input = { ...input, video: await this.conformReel(input.video) };
+    const base: Record<string, string> = { media_type: 'REELS', caption: input.caption, share_to_feed: input.shareToFeed === false ? 'false' : 'true' };
+    if (input.coverMs != null && Number.isFinite(input.coverMs) && input.coverMs >= 0) base.thumb_offset = String(Math.round(input.coverMs));
     let creationId: string | null = null;
     let via = 'direct upload';
     try {
@@ -260,7 +269,11 @@ export class InstagramService {
         signal: AbortSignal.timeout(10 * 60000),
       });
       const body: any = await res.json().catch(() => ({}));
-      if (!res.ok || body?.success === false || body?.error) throw new Error(body?.error?.message || body?.debug_info?.message || `upload HTTP ${res.status}`);
+      if (!res.ok || body?.success === false || body?.error) {
+        // Meta's reason in full (type / retriable) — "Request processing failed" alone says little
+        this.logger.warn(`[Instagram] Direct Reel upload answer: HTTP ${res.status} ${JSON.stringify(body).slice(0, 400)}`);
+        throw new Error(body?.error?.message || body?.debug_info?.message || `upload HTTP ${res.status}`);
+      }
       creationId = c.id;
     } catch (err: any) {
       if (/token|permission|rate limit/i.test(err?.message || '')) throw err; // the fallback can't fix these
@@ -284,8 +297,72 @@ export class InstagramService {
     return { mediaId, permalink, postId: row.id };
   }
 
-  /** Fallback only: 1-hour public link for Instagram to download the MP4 from (litterbox.catbox.moe, free, no key). */
+  /**
+   * Instagram's Reel spec: H.264 + AAC ≤128 kbps / ≤48 kHz, "faststart". Copies the picture, re-encodes only the sound
+   * (a few seconds). If ffmpeg isn't available or fails, the original is sent unchanged.
+   */
+  async conformReel(buf: Buffer): Promise<Buffer> {
+    if (!FFMPEG) return buf;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'igreel-'));
+    const src = path.join(dir, 'in.mp4');
+    const out = path.join(dir, 'out.mp4');
+    try {
+      fs.writeFileSync(src, buf);
+      await new Promise<void>((resolve, reject) => {
+        const p = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'copy',
+          '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', out], { windowsHide: true });
+        let err = '';
+        p.stderr.on('data', d => (err += d.toString()));
+        p.on('error', reject);
+        p.on('close', code => (code === 0 ? resolve() : reject(new Error(err.slice(-300) || `ffmpeg exit ${code}`))));
+      });
+      const fixed = fs.readFileSync(out);
+      return fixed.length > 1000 ? fixed : buf;
+    } catch (e: any) {
+      this.logger.warn(`[Instagram] Couldn't re-pack the Reel's sound (${e.message}); sending it as it is.`);
+      return buf;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * Fallback only: a short-lived public link Instagram downloads the MP4 from.
+   * uguu.se (direct MP4 link, deleted after 3 h, ≤128 MB) first, then litterbox.catbox.moe (1 h).
+   */
   private async hostVideo(buf: Buffer): Promise<string> {
+    const errors: string[] = [];
+    for (const host of [() => this.hostUguu(buf), () => this.hostLitterbox(buf)]) {
+      try {
+        const url = await host();
+        await this.checkDirectVideo(url);
+        return url;
+      } catch (e: any) {
+        errors.push(e.message);
+      }
+    }
+    throw new ServiceUnavailableException(`Couldn't post the Reel: Instagram's direct upload was refused and the backup video hosts failed (${errors.join(' · ').slice(0, 300)}). Try again in a minute, or use “Send to phone”.`);
+  }
+
+  private async hostUguu(buf: Buffer): Promise<string> {
+    if (buf.length > 128 * 1024 * 1024) throw new Error('uguu: over 128 MB');
+    const form = new FormData();
+    form.append('files[]', new Blob([new Uint8Array(buf)], { type: 'video/mp4' }), `reel-${Date.now()}.mp4`);
+    const res = await this.fetchImpl('https://uguu.se/upload?output=json', { method: 'POST', body: form, signal: AbortSignal.timeout(10 * 60000) });
+    const body: any = await res.json().catch(() => ({}));
+    const url: string | undefined = body?.files?.[0]?.url;
+    if (!res.ok || !body?.success || !url || !/^https:\/\/\S+\.mp4$/.test(url)) throw new Error(`uguu: HTTP ${res.status}`);
+    return url;
+  }
+
+  /** Instagram needs the link to give the MP4 itself (not a web page). */
+  private async checkDirectVideo(url: string) {
+    const res = await this.fetchImpl(url, { method: 'GET', headers: { Range: 'bytes=0-15' }, signal: AbortSignal.timeout(30000) });
+    const type = res.headers.get('content-type') || '';
+    if (!res.ok || !/video\/mp4|octet-stream/.test(type)) throw new Error(`${new URL(url).host}: link isn't a direct video (${res.status} ${type || 'no type'})`);
+  }
+
+  private async hostLitterbox(buf: Buffer): Promise<string> {
     const form = new FormData();
     form.append('reqtype', 'fileupload');
     form.append('time', '1h');
@@ -294,10 +371,10 @@ export class InstagramService {
     try {
       res = await this.fetchImpl('https://litterbox.catbox.moe/resources/internals/api.php', { method: 'POST', body: form, signal: AbortSignal.timeout(10 * 60000) });
     } catch (err: any) {
-      throw new ServiceUnavailableException(`Couldn't upload the video for Instagram: ${err.message}`);
+      throw new Error(`litterbox: ${err.message}`);
     }
     const text = (await res.text().catch(() => '')).trim();
-    if (!res.ok || !/^https:\/\/\S+\.mp4$/.test(text)) throw new ServiceUnavailableException(`Video host error: ${text.slice(0, 120) || `HTTP ${res.status}`}`);
+    if (!res.ok || !/^https:\/\/\S+\.mp4$/.test(text)) throw new Error(`litterbox: ${/<html/i.test(text) ? `HTTP ${res.status} (refused)` : text.slice(0, 120) || `HTTP ${res.status}`}`);
     return text;
   }
 

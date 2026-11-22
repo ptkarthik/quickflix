@@ -7,6 +7,7 @@ import { LookContent, LookFrame } from './PostLayout';
 import { metaBits } from '@/lib/postMeta';
 import type { PostItem } from '@/lib/postDomain';
 import { PostTheme, THEME_PRESETS, frameBackground, textureLayers, titleStyle } from '@/lib/themes';
+import { Backdrop, CoverArgs, coverDesign, outroDesign } from './SlideDesigns';
 
 export const SLIDE_W = 1080;
 export const SLIDE_H = 1350;
@@ -94,8 +95,11 @@ export function RatingPill({ text, accent, size = 34 }: { text: string; accent: 
 // ───────────────────────── cover ─────────────────────────
 
 export function CoverSlide({
-  kicker, heading, subheading, items, brand, total, theme, swipe = true,
+  kicker, heading, subheading, items, brand, total, theme, swipe = true, design, backdrop,
 }: {
+  /** a design id from SlideDesigns (already resolved — not 'auto'); default = the poster collage */
+  design?: string;
+  backdrop?: string;
   /** "Swipe for all N →" — carousel only (hidden in Reels) */
   swipe?: boolean;
   kicker: string;
@@ -108,24 +112,14 @@ export function CoverSlide({
 }) {
   const t = theme ?? brandTheme(brand);
   const posters = items.map(i => proxiedPoster(i.posterPath, 'w500')).filter(Boolean).slice(0, 6) as string[];
+  const d = coverDesign(design);
+  const args: CoverArgs = { kicker, heading, subheading, posters, total, handle: brand.handle, t, swipe };
   return (
     <div style={frameStyle(t)}>
-      <div style={{ position: 'absolute', inset: 0, display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gridAutoRows: 675, transform: 'rotate(-8deg) scale(1.25)', opacity: 0.55 }}>
-        {posters.length > 0
-          ? Array.from({ length: 9 }).map((_, i) => <img key={i} src={posters[i % posters.length]} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', filter: t.imageFilter }} />)
-          : null}
-      </div>
-      <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, ${t.bg[1]}59 0%, ${t.bg[1]}bf 45%, ${t.bg[1]} 78%)` }} />
+      {backdrop && d.id !== 'classic' && <Backdrop id={backdrop} t={t} />}
+      {d.render(args)}
       <Texture theme={t} />
-      <div style={{ position: 'absolute', left: 64, right: 64, bottom: 180 }}>
-        <div style={{ display: 'inline-block', background: t.accent, color: '#000', fontWeight: 900, fontSize: 34, padding: '10px 22px', borderRadius: 10, letterSpacing: 2, textTransform: 'uppercase', fontFamily: t.bodyFont }}>
-          {kicker}
-        </div>
-        <div style={{ ...titleStyle(t, 128), lineHeight: 0.95, marginTop: 28, textTransform: 'uppercase' }}>{heading}</div>
-        <div style={{ fontSize: 46, fontWeight: 600, marginTop: 28, color: 'rgba(255,255,255,0.85)' }}>{subheading}</div>
-        {swipe && <div style={{ fontSize: 32, fontWeight: 600, marginTop: 36, color: t.accent }}>Swipe for all {total} →</div>}
-      </div>
-      <Footer brand={brand} theme={t} />
+      {d.id !== 'newspaper' && <Footer brand={brand} theme={t} />}
     </div>
   );
 }
@@ -188,16 +182,20 @@ export function TitleSlide({
 
 // ───────────────────────── outro ─────────────────────────
 
-export function OutroSlide({ brand, line, theme }: { brand: SlideBrand; line: string; theme?: PostTheme }) {
+export function OutroSlide({ brand, line, theme, design, backdrop, sub = '' }: {
+  brand: SlideBrand; line: string; theme?: PostTheme;
+  /** a design id from SlideDesigns (resolved); default = Like · Comment · Save */
+  design?: string; backdrop?: string;
+  /** optional second line (some designs show it) */
+  sub?: string;
+}) {
   const t = theme ?? brandTheme(brand);
+  const d = outroDesign(design);
   return (
-    <div style={{ ...frameStyle(t), display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', background: `radial-gradient(circle at 50% 35%, ${t.accent}40, ${t.bg[1]} 65%)` }}>
+    <div style={{ ...frameStyle(t), ...(d.id === 'classic' ? { background: `radial-gradient(circle at 50% 35%, ${t.accent}40, ${t.bg[1]} 65%)` } : {}) }}>
+      {backdrop && d.id !== 'classic' && <Backdrop id={backdrop} t={t} />}
       <Texture theme={t} />
-      <div style={{ ...titleStyle(t, 92), padding: '0 80px', position: 'relative' }}>{line}</div>
-      <div style={{ marginTop: 48, display: 'flex', gap: 28, fontSize: 40, fontWeight: 700, position: 'relative' }}>
-        <span>❤️ Like</span><span>💬 Comment</span><span>📌 Save</span>
-      </div>
-      <div style={{ marginTop: 70, fontSize: 56, fontWeight: 900, color: t.accent, position: 'relative', fontFamily: t.titleFont }}>Follow {brand.handle}</div>
+      {d.render({ line, sub, handle: brand.handle, t })}
     </div>
   );
 }

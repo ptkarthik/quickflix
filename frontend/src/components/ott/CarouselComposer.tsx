@@ -12,12 +12,16 @@ import { AiCaptionCopy, displayTitle, posterUrl, proxiedPoster } from '@/lib/ott
 import type { PostDomain, PostItem } from '@/lib/postDomain';
 import { CoverSlide, ImageSlide, OutroSlide, SLIDE_H, SLIDE_W, SlideBrand, TitleSlide } from './OttSlides';
 import { InstagramPublish } from './InstagramPublish';
-import { ReelMaker } from './ReelMaker';
+import { ReelMaker, musicMoodFor } from './ReelMaker';
+import { SendToPhone } from './SendToPhone';
 import { trailerTitleOf } from './YouTubeMarker';
+import { reelFilmOf } from '@/lib/reelHooks';
 import { FacebookPhotoPublish } from './SocialPublish';
 import { InstagramPreview, PicturePicker, SlideStrip, SlideView } from './CarouselTools';
 import { InfoKind, InfoSlide, InfoSlideEditor, KIND_LABEL, SlideStyle, TitleSlideNode, newInfoSlide, newPhotoSlide } from './TitleSlides';
 import { PhotoPicker } from './PhotoPicker';
+import { DEFAULT_DESIGN, SlideDesignChoice, outroSubFor, resolveBackdrop, resolveCover, resolveOutro } from './SlideDesigns';
+import { DesignControls, DesignGallery } from './DesignGallery';
 import { AiCaptionBar } from './AiCaptionBar';
 import { WhereResult, captionWithWhereList, whereApi, whereShort, whereSlideText } from '@/lib/where';
 import { ThemePicker } from './ThemePicker';
@@ -143,7 +147,7 @@ export function CarouselComposer({
   // What's on each title slide (your layout for this desk's carousels, remembered)
   const { look, setLook, reset: resetLook, copyToAllDesks } = usePostLook(domain.kind, 'slide');
   const [lookOpen, setLookOpen] = useState(false);
-  const [reelOpen, setReelOpen] = useState(false);
+  const [reelOpen, setReelOpen] = useState<false | 'manual' | 'auto'>(false);
   /** true only while the Reel's pictures are being drawn */
   const [reelMode, setReelMode] = useState(false);
   /** Page numbers on slides: titles only (matches the rank badges), all slides, or none — remembered. */
@@ -270,6 +274,20 @@ export function CarouselComposer({
   };
   const postTheme = themeForItem(leadItem, themeChoice);
 
+  // ── cover & end slide designs: 'auto' = a different one per post (carousel covers never give the films away) ──
+  const [design, setDesign] = useState<SlideDesignChoice>(DEFAULT_DESIGN);
+  const [gallery, setGallery] = useState<null | 'cover' | 'outro'>(null);
+  const dSeed = `${domain.kind}|${slug}|${cover.heading}`;
+  const coverId = resolveCover(design.cover, dSeed, reelMode);
+  const coverBg = resolveBackdrop(design.coverBg, dSeed, 'cover');
+  const outroId = resolveOutro(design.outro, dSeed);
+  const outroBg = resolveBackdrop(design.outroBg, dSeed, 'outro');
+  const outroSub = design.outroSub === 'auto' ? outroSubFor(dSeed) : design.outroSub === 'none' ? '' : design.outroSub;
+  const coverNode = (id: string) => (
+    <CoverSlide design={id} backdrop={coverBg} kicker={reelMode ? noSwipe(cover.kicker) : cover.kicker} heading={reelMode ? noSwipe(cover.heading) || cover.heading : cover.heading} subheading={reelMode && /^swipe/i.test(coverSub) ? '' : coverSub} items={slideItems.map(withPicture)} brand={brand} total={slideItems.length} theme={themeOf('cover')} swipe={!reelMode && slideItems.length > 0} />
+  );
+  const outroNode = (id: string) => <OutroSlide design={id} backdrop={outroBg} sub={outroSub} brand={brand} line={outroLine} theme={themeOf('outro')} />;
+
   // Reels reuse these slides, but "Swipe for all N →", page numbers (2/5) and "swipe" wording are carousel-only.
   const noSwipe = (s: string) => s.replace(/^\s*swipe (for|through)\s*(all\s*)?/i, '').replace(/\s*→\s*$/, '').replace(/\bin \d+ slides\b/i, '').trim();
   const slideViews: SlideView[] = keys.map((k, i) => {
@@ -282,10 +300,10 @@ export function CarouselComposer({
     if (k === 'cover') {
       return {
         key: k, kind: 'cover', label: 'Cover',
-        node: <CoverSlide kicker={reelMode ? noSwipe(cover.kicker) : cover.kicker} heading={reelMode ? noSwipe(cover.heading) || cover.heading : cover.heading} subheading={reelMode && /^swipe/i.test(coverSub) ? '' : coverSub} items={slideItems.map(withPicture)} brand={brand} total={slideItems.length} theme={theme} swipe={!reelMode && slideItems.length > 0} />,
+        node: coverNode(coverId),
       };
     }
-    if (k === 'outro') return { key: k, kind: 'outro', label: 'Follow slide', node: <OutroSlide brand={brand} line={outroLine} theme={theme} /> };
+    if (k === 'outro') return { key: k, kind: 'outro', label: 'Follow slide', node: outroNode(outroId) };
     if (k.startsWith('c:')) {
       const c = customSlides.find(x => `c:${x.id}` === k)!;
       if (c.info) {
@@ -387,7 +405,11 @@ export function CarouselComposer({
               className="flex items-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
               <Eye className="w-4 h-4" /> Preview on Instagram
             </button>
-            <button onClick={() => setReelOpen(true)} disabled={!!exporting || totalSlides === 0} title="Turn these slides into an Instagram Reel (video, optional music)"
+            <button onClick={() => setReelOpen('auto')} disabled={!!exporting || totalSlides === 0} title="One click: these slides as a Reel with music that suits the film — then Post to Instagram"
+              className="flex items-center gap-2 rounded-lg bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:brightness-110 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
+              🎵 Reel with music
+            </button>
+            <button onClick={() => setReelOpen('manual')} disabled={!!exporting || totalSlides === 0} title="Turn these slides into an Instagram Reel (video, optional music)"
               className="flex items-center gap-2 rounded-lg bg-pink-600 hover:bg-pink-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
               <Clapperboard className="w-4 h-4" /> Make Reel
             </button>
@@ -421,6 +443,7 @@ export function CarouselComposer({
                 : caption.length > 2200 ? 'Caption is longer than 2200 characters.' : null
             }
           />
+          {!publishBlocked && <SendToPhone render={renderAll} caption={caption} title={cover.heading} />}
           </div>
         )}
 
@@ -505,6 +528,16 @@ export function CarouselComposer({
                 </div>
               );
             }
+            if (s.kind === 'cover' || s.kind === 'outro') {
+              const isCover = s.kind === 'cover';
+              return (
+                <div className="space-y-1" style={{ width: SLIDE_W * PREVIEW_SCALE }}>
+                  {themeSelect}
+                  <DesignControls part={isCover ? 'cover' : 'outro'} value={design} onChange={setDesign} width={SLIDE_W * PREVIEW_SCALE}
+                    resolved={isCover ? { design: coverId, backdrop: coverBg } : { design: outroId, backdrop: outroBg }} onBrowse={() => setGallery(isCover ? 'cover' : 'outro')} />
+                </div>
+              );
+            }
             if (s.kind !== 'custom') return themeSelect;
             const c = customSlides.find(x => `c:${x.id}` === s.key);
             if (!c) return themeSelect;
@@ -536,6 +569,11 @@ export function CarouselComposer({
           }}
         />
 
+        {gallery && (
+          <DesignGallery part={gallery} current={gallery === 'cover' ? coverId : outroId}
+            render={id => (gallery === 'cover' ? coverNode(id) : outroNode(id))}
+            onPick={id => setDesign(d => (gallery === 'cover' ? { ...d, cover: id } : { ...d, outro: id }))} onClose={() => setGallery(null)} />
+        )}
         {photoFor && (() => {
           const r = items.find(x => x.id === photoFor);
           if (!r) return null;
@@ -648,7 +686,7 @@ export function CarouselComposer({
             </Overlay>
           );
         })()}
-        {reelOpen && <ReelMaker renderImages={renderForReel} caption={caption} slideCount={totalSlides} slug={slug} title={cover.heading} handle={brand.handle} accent={postTheme.accent} kind={`${publishKind}-reel`} trailerTitles={items.map(trailerTitleOf)} onClose={() => setReelOpen(false)} />}
+        {reelOpen && <ReelMaker renderImages={renderForReel} caption={caption} slideCount={totalSlides} slug={slug} title={cover.heading} handle={brand.handle} accent={postTheme.accent} kind={`${publishKind}-reel`} trailerTitles={items.map(trailerTitleOf)} autoMake={reelOpen === 'auto'} mood={musicMoodFor(slideItems.map(r => r.genres || '').join(','))} slideLabels={slideViews.map(v => (v.kind === 'title' ? v.label : ''))} pictureSources={items.map(r => ({ label: displayTitle(r), load: (q?: string) => domain.images(r.id, q) }))} films={slideItems.map(r => reelFilmOf(r, displayTitle(r)))} onClose={() => setReelOpen(false)} />}
         {previewOpen && (
           <InstagramPreview slides={slideViews} handle={brand.handle} accent={brand.accent} caption={caption} onMove={moveSlide} onClose={() => setPreviewOpen(false)} />
         )}

@@ -1,10 +1,12 @@
 'use client';
 import React, { useEffect, useState } from 'react';
 import { CalendarClock, CheckCheck, Clapperboard, ImagePlus, Inbox, Loader2, Plus, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
-import { LANGUAGES, TRUST_STYLE, Trust, addDays, fmtRange, todayIst, weekStart } from '@/lib/ott';
+import { LANGUAGES, TRUST_STYLE, Trust, addDays, fmtDate, fmtRange, languageLabel, todayIst, weekStart } from '@/lib/ott';
+import { PosterGrid, ViewToggle, useDeskView, type GridItem } from '@/components/ott/PosterGrid';
 import { CinemaRelease, NOW_IN_CINEMAS_DAYS, cinemaApi, cinemaBucket } from '@/lib/cinema';
 import { CinemaRow } from '@/components/cinema/CinemaRow';
 import { CinemaPostBuilder } from '@/components/cinema/CinemaPostBuilder';
+import { OttFilterBar, OttScopeProvider, useOttScope } from '@/components/ott/OttFilters';
 
 type Tab = 'queue' | 'upcoming' | 'now' | 'post';
 type When = 'UPCOMING' | 'NOW' | 'TBA' | 'OLDER' | 'ALL';
@@ -72,6 +74,8 @@ export default function CinemaDeskPage() {
   /** Film opened in the post editor from its row ("Post" button). */
   const [postTarget, setPostTarget] = useState<string | null>(null);
   const makePost = (id: string) => { setPostTarget(id); setTab('post'); };
+  /** grid (posters, like World) / list — remembered */
+  const [view, setView] = useDeskView('cinemaDesk.view', ['grid', 'list']);
 
   const fetchRows = () =>
     cinemaApi.list().then(
@@ -87,10 +91,14 @@ export default function CinemaDeskPage() {
   const toggle = (id: string) => setSelected(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   const langOk = (r: CinemaRelease) => !langFilter.length || (r.language && langFilter.includes(r.language)) || (r.alsoIn || '').split(',').some(l => langFilter.includes(l));
-  const pending = rows.filter(r => r.status === 'PENDING');
-  const approved = rows.filter(r => r.status === 'APPROVED');
-  const rejected = rows.filter(r => r.status === 'REJECTED');
-  const pendingConfirmed = pending.filter(r => r.trust === 'CONFIRMED' && r.releaseDate);
+  // one India-OTT label load + filter for the whole desk (grid and list filter the same way)
+  const scope = useOttScope('cinema', rows.filter(r => r.status !== 'REJECTED' || showRejected).map(r => r.id));
+  const shown = rows.filter(r => scope.match(r.id, r.title));
+  const approvedAll = rows.filter(r => r.status === 'APPROVED');
+  const pending = shown.filter(r => r.status === 'PENDING');
+  const approved = shown.filter(r => r.status === 'APPROVED');
+  const rejected = shown.filter(r => r.status === 'REJECTED');
+  const pendingConfirmed = rows.filter(r => r.status === 'PENDING').filter(r => r.trust === 'CONFIRMED' && r.releaseDate);
 
   const bucketOf = (r: CinemaRelease): When => {
     const b = cinemaBucket(r, today);
@@ -140,7 +148,22 @@ export default function CinemaDeskPage() {
     await load();
   };
 
-  const list = (items: CinemaRelease[], selectable: boolean) => (
+  const toGrid = (r: CinemaRelease): GridItem => ({
+    id: r.id, title: r.title, poster: r.posterPath, status: r.status as GridItem['status'], trust: r.trust, rating: r.myRating,
+    flag: r.previousDate && r.dateChangedAt ? 'Date changed' : null,
+    line: [r.releaseDate ? fmtDate(r.releaseDate, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Date TBA', languageLabel(r.language), r.certificate].filter(Boolean).join(' · '),
+  });
+  const gridStatus = async (id: string, status: 'APPROVED' | 'REJECTED') => {
+    const r = rows.find(x => x.id === id);
+    if (!r) return;
+    if (status === 'APPROVED' && r.trust !== 'CONFIRMED' && r.trust !== 'CORROBORATED' && !confirm(`"${r.title}" is ${TRUST_STYLE[r.trust].label.toUpperCase()}:\n${r.trustReason || ''}\n\nApprove only if you verified it yourself.`)) return;
+    replace(await cinemaApi.update(id, { status }));
+  };
+  const list = (items: CinemaRelease[], selectable: boolean) => view === 'grid' ? (
+    <PosterGrid ottDomain="cinema" items={items.map(toGrid)} onStatus={gridStatus} onPost={makePost}
+      selected={selectable ? selected : undefined} onToggleSelect={selectable ? toggle : undefined}
+      detail={id => { const r = rows.find(x => x.id === id); return r ? <div className="rounded-xl border border-slate-800 overflow-hidden bg-slate-950"><CinemaRow key={r.id + r.updatedAt} r={r} today={today} onChanged={replace} onRemoved={removeRow} onMakePost={() => makePost(r.id)} /></div> : null; }} />
+  ) : (
     <div className="rounded-xl border border-slate-800 divide-y divide-slate-800 overflow-hidden">
       {items.map(r => (
         <CinemaRow key={r.id + r.updatedAt} r={r} today={today} onChanged={replace} onRemoved={removeRow} onMakePost={() => makePost(r.id)}
@@ -191,7 +214,15 @@ export default function CinemaDeskPage() {
         </nav>
       </header>
 
+      <OttScopeProvider scope={scope}>
       <div className="flex-1 overflow-y-auto p-6">
+        {!loading && !error && tab !== 'post' && (
+          <div className="mb-4">
+            <OttFilterBar scope={scope} total={tab === 'queue' ? rows.filter(r => r.status === 'PENDING').length
+              : approvedAll.filter(r => { const b = cinemaBucket(r, today); return tab === 'now' ? b === 'now' : b === 'upcoming' || b === 'tba'; }).length}
+              items={(tab === 'queue' ? queue : tab === 'upcoming' ? upcoming : nowShowing).map(r => ({ id: r.id, title: r.title, when: r.releaseDate ? fmtDate(r.releaseDate, { day: 'numeric', month: 'short' }) : null }))} />
+          </div>
+        )}
         {loading ? (
           <div className="flex justify-center py-20"><Loader2 className="w-8 h-8 animate-spin text-indigo-400" /></div>
         ) : error ? (
@@ -200,9 +231,10 @@ export default function CinemaDeskPage() {
             <button onClick={load} className="rounded-md bg-indigo-600 px-4 py-2 text-sm">Retry</button>
           </div>
         ) : (
-          <div className={`space-y-4 ${tab === 'post' ? '' : 'max-w-6xl'}`}>
+          <div className={`space-y-4 ${tab === 'post' || view === 'grid' ? '' : 'max-w-6xl'}`}>
             {tab !== 'post' && langsPresent.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
+                <span className="order-last ml-auto"><ViewToggle view={view} setView={setView} options={['grid', 'list']} /></span>
                 <span className="text-xs text-slate-500 mr-1">Language:</span>
                 {langsPresent.map(l => (
                   <button key={l.code} onClick={() => setLangFilter(f => (f.includes(l.code) ? f.filter(x => x !== l.code) : [...f, l.code]))} className={chip(langFilter.includes(l.code))}>{l.label}</button>
@@ -266,18 +298,19 @@ export default function CinemaDeskPage() {
             )}
 
             {tab === 'post' && (
-              approved.length === 0 ? (
+              approvedAll.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-700 p-10 text-center space-y-2">
                   <p className="text-slate-300 font-semibold">No approved films yet.</p>
                   <p className="text-sm text-slate-500">Posts only ever use films you approved. Approve the films you trust in the Review Queue (try “Approve all ✅ Confirmed”), then come back.</p>
                 </div>
               ) : (
-                <CinemaPostBuilder key={postTarget || 'none'} approved={approved} all={rows} initialSingleId={postTarget} onChanged={replace} />
+                <CinemaPostBuilder key={postTarget || 'none'} approved={approvedAll} all={rows} initialSingleId={postTarget} onChanged={replace} />
               )
             )}
           </div>
         )}
       </div>
+      </OttScopeProvider>
     </div>
   );
 }

@@ -145,6 +145,13 @@ export default function GrowthPage() {
             <>
               <section className="rounded-xl border border-indigo-900/60 bg-indigo-950/30 p-4 space-y-2">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-white"><Lightbulb className="w-4 h-4 text-amber-300" /> What your numbers say</h3>
+                {a.bestSlot && (
+                  <p className="rounded-lg border border-emerald-800/60 bg-emerald-950/30 px-3 py-2 text-sm text-emerald-200">
+                    ⏰ Your best slot so far: <b>{a.bestSlot.weekday}, {a.bestSlot.daypart}</b> — next one{' '}
+                    <b>{new Date(a.bestSlot.next).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} IST</b>.
+                    <span className="block text-[11px] text-emerald-300/70">From {a.bestSlot.posts.weekday} {a.bestSlot.weekday} post(s) and {a.bestSlot.posts.daypart} in that time of day{a.within ? ` (${a.within}s)` : ''} — a hint, not a rule; keep testing other slots too.</span>
+                  </p>
+                )}
                 {a.findings.length ? (
                   <ul className="space-y-1.5 text-sm text-slate-200">
                     {a.findings.map(f => (

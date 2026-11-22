@@ -1,4 +1,4 @@
-import type { WorldFilter, WorldKind } from './world';
+import type { RatingBy, WorldFilter, WorldKind } from './world';
 
 /**
  * Ready-made recommendation lists — the formats movie pages usually post
@@ -16,10 +16,22 @@ export interface ListPreset {
   /** "{n}" is replaced with the number of titles. */
   heading: string;
   filter: WorldFilter;
+  /** cover kicker (default "Movie picks" / "Series picks") */
+  kicker?: string;
+  /** cover line under the heading; "{n}" = number of titles */
+  sub?: string;
+  /** rating shown on slides & caption */
+  ratingBy?: RatingBy;
+  /** show the award on each title */
+  awards?: boolean;
 }
 
-export type PresetGroup = 'Movie genres' | 'Series' | 'All-time & years' | 'World cinema' | 'Indian cinema' | 'Special picks' | 'Where to watch';
-export const PRESET_GROUPS: PresetGroup[] = ['Movie genres', 'Series', 'All-time & years', 'World cinema', 'Indian cinema', 'Special picks', 'Where to watch'];
+export type PresetGroup = 'Hidden gems' | 'IMDb & Rotten Tomatoes' | 'Animation worldwide' | 'Movie genres' | 'Series' | 'All-time & years' | 'World cinema' | 'Indian cinema' | 'Special picks' | 'Where to watch';
+export const PRESET_GROUPS: PresetGroup[] = ['Hidden gems', 'IMDb & Rotten Tomatoes', 'Animation worldwide', 'Movie genres', 'Series', 'All-time & years', 'World cinema', 'Indian cinema', 'Special picks', 'Where to watch'];
+
+/** Hidden gem = high IMDb rating (≥300 votes so it's reliable) but ≤150K votes, not a franchise entry or sequel — ranked by the gem score. */
+const GEM: WorldFilter = { gems: 'true', sort: 'gem' };
+const GEM_SUB = '{n} gems most people missed';
 
 const MOVIE = { minVotes: '500', minRating: '6.5' };
 const SERIES = { minVotes: '150', minRating: '7' };
@@ -29,7 +41,64 @@ export function listPresets(year: number): ListPreset[] {
   const m = (id: string, emoji: string, label: string, heading: string, filter: WorldFilter, n = 3): ListPreset => ({ id, group: 'Movie genres', emoji, label, kind: 'movie', n, heading, filter: { ...MOVIE, ...filter } });
   const s = (id: string, emoji: string, label: string, heading: string, filter: WorldFilter, n = 5): ListPreset => ({ id, group: 'Series', emoji, label, kind: 'tv', n, heading, filter: { ...SERIES, ...filter } });
   const p = (group: PresetGroup, kind: WorldKind, id: string, emoji: string, label: string, heading: string, filter: WorldFilter, n = 5): ListPreset => ({ id, group, emoji, label, kind, n, heading, filter });
+  const g = (id: string, emoji: string, label: string, heading: string, filter: WorldFilter, extra: Partial<ListPreset> = {}, kind: WorldKind = 'movie'): ListPreset =>
+    ({ id, group: 'Hidden gems', emoji, label, kind, n: 5, heading, filter: { ...GEM, ...filter }, kicker: 'Hidden gems', sub: GEM_SUB, ...extra });
+  const r = (id: string, emoji: string, label: string, heading: string, filter: WorldFilter, extra: Partial<ListPreset> = {}, kind: WorldKind = 'movie'): ListPreset =>
+    ({ id, group: 'IMDb & Rotten Tomatoes', emoji, label, kind, n: 5, heading, filter, ...extra });
+  const imdb = (filter: WorldFilter): WorldFilter => ({ ratedBy: 'imdb', sort: 'imdb', ...filter });
+  const rt = (filter: WorldFilter): WorldFilter => ({ ratedBy: 'rt', sort: 'rt', ...filter });
+  const a = (id: string, flag: string, label: string, adjective: string, language: string): ListPreset => ({
+    id: `anim-${id}`, group: 'Animation worldwide', emoji: flag, label, kind: 'movie', n: 5, heading: `{n} Best ${adjective} Animated Films`,
+    filter: { genre: 'Animation', language, ratedBy: 'imdb', sort: 'imdb', minImdbVotes: '200' }, kicker: 'Animation worldwide', ratingBy: 'imdb',
+  });
+  // festival-winner lists rank by IMDb, not the gem score (a winner may be a sequel or a bit better known)
+  const winners: WorldFilter = { gems: undefined, awarded: 'true', maxImdbVotes: '100000', ratedBy: 'imdb', sort: 'imdb' };
   return [
+    // ── hidden gems: IMDb-rated, not famous, not franchise entries ──
+    g('hidden-gems', '💎', 'Hidden gem movies', '{n} Hidden Gems You Probably Missed', {}),
+    g('gem-animation', '🎨', 'Animated gems', '{n} Animated Gems You’ve Never Heard Of', { genre: 'Animation' }),
+    g('gem-animation-world', '🌏', 'Animation beyond Hollywood & Japan', '{n} Animated Gems from Around the World', { genre: 'Animation', notLanguage: 'en,ja' }),
+    g('gem-anime', '🇯🇵', 'Anime gems (no franchises)', '{n} Underrated Anime Movies', { genre: 'Animation', language: 'ja' }),
+    g('gem-animation-awarded', '🏆', 'Award-winning animation', '{n} Award-Winning Animated Films You Missed', { ...winners, genre: 'Animation', minImdbVotes: '500' }, { awards: true, ratingBy: 'imdb', sub: '{n} festival winners worth hunting down' }),
+    g('gem-festival', '🎖️', 'Festival winners', '{n} Festival Winners Worth Hunting Down', { ...winners, excludeGenre: 'Animation', minImdbVotes: '1000' }, { awards: true, ratingBy: 'imdb', sub: '{n} award winners most people missed' }),
+    g('gem-world', '🌍', 'World cinema gems', '{n} Hidden Gems from World Cinema', { notLanguage: 'en' }),
+    g('gem-thriller', '🔪', 'Thriller gems', '{n} Underrated Thrillers', { genre: 'Thriller|Crime' }),
+    g('gem-mystery', '🔍', 'Mystery gems', '{n} Underrated Mystery Movies', { genre: 'Mystery' }),
+    g('gem-scifi', '🚀', 'Sci-fi gems', '{n} Underrated Sci-Fi Movies', { genre: 'Science Fiction' }),
+    g('gem-horror', '👻', 'Horror gems', '{n} Underrated Horror Movies', { genre: 'Horror' }),
+    g('gem-drama', '🎭', 'Drama gems', '{n} Underrated Dramas That Hit Hard', { genre: 'Drama', excludeGenre: 'Animation' }),
+    g('gem-comedy', '😂', 'Comedy gems', '{n} Underrated Comedies', { genre: 'Comedy', excludeGenre: 'Animation' }),
+    g('gem-romance', '💖', 'Romance gems', '{n} Underrated Romantic Movies', { genre: 'Romance' }),
+    g('gem-indian', '🇮🇳', 'Indian gems', '{n} Underrated Indian Movies', { language: 'ta,ml,te,hi,kn,bn,mr' }),
+    g('gem-critics', '🍅', 'Critics loved, few watched', '{n} Gems Critics Loved (90%+ on Rotten Tomatoes)', { ratedBy: 'rt', minRt: '90', sort: 'rt' }, { ratingBy: 'rt', sub: '{n} critic favourites most people missed' }),
+    g('hidden-series', '📺', 'Underrated series', '{n} Underrated Series', { excludeGenre: 'Documentary,Kids' }, {}, 'tv'),
+
+    // ── one source only: IMDb or Rotten Tomatoes ──
+    r('imdb-animation', '⭐', 'Top IMDb animations', '{n} Highest-Rated Animated Movies on IMDb', imdb({ genre: 'Animation', minImdbVotes: '25000' }), { kicker: 'Rated on IMDb', ratingBy: 'imdb' }),
+    r('imdb-animation-world', '🌏', 'Top IMDb animations (not English)', '{n} Highest-Rated Non-English Animated Movies on IMDb', imdb({ genre: 'Animation', notLanguage: 'en', minImdbVotes: '3000' }), { kicker: 'Rated on IMDb', ratingBy: 'imdb' }),
+    r('rt-animation', '🍅', 'Rotten Tomatoes animations', '{n} Animated Movies with 95%+ on Rotten Tomatoes', rt({ genre: 'Animation', minRt: '95' }), { kicker: 'Rotten Tomatoes', ratingBy: 'rt' }),
+    r('both-animation', '🏅', 'Loved by IMDb & critics', '{n} Animated Movies Loved by Audiences & Critics', { genre: 'Animation', ratedBy: 'rt', minRt: '90', minRating: '7.5', minImdbVotes: '5000', sort: 'imdb' }, { kicker: 'IMDb + Rotten Tomatoes', ratingBy: 'both' }),
+    r('imdb-movies', '⭐', 'Top IMDb movies', '{n} Highest-Rated Movies on IMDb', imdb({ minImdbVotes: '100000' }), { kicker: 'Rated on IMDb', ratingBy: 'imdb' }),
+    r('rt-movies', '🍅', 'Rotten Tomatoes 100%', '{n} Movies with a Perfect 100% on Rotten Tomatoes', rt({ minRt: '100', minImdbVotes: '5000' }), { kicker: 'Rotten Tomatoes', ratingBy: 'rt' }),
+    r('imdb-thriller', '🔪', 'Top IMDb thrillers', '{n} Highest-Rated Thrillers on IMDb', imdb({ genre: 'Thriller', minImdbVotes: '50000' }), { kicker: 'Rated on IMDb', ratingBy: 'imdb' }),
+    r('rt-horror', '👻', 'Rotten Tomatoes horror', '{n} Horror Movies Critics Loved (Rotten Tomatoes)', rt({ genre: 'Horror', minRt: '90', minImdbVotes: '2000' }), { kicker: 'Rotten Tomatoes', ratingBy: 'rt' }),
+    r('imdb-world', '🌍', 'Top IMDb world cinema', '{n} Highest-Rated Non-English Movies on IMDb', imdb({ notLanguage: 'en', minImdbVotes: '30000' }), { kicker: 'Rated on IMDb', ratingBy: 'imdb' }),
+    r('imdb-series', '📺', 'Top IMDb series', '{n} Highest-Rated Series on IMDb', imdb({ minImdbVotes: '50000' }), { kicker: 'Rated on IMDb', ratingBy: 'imdb' }, 'tv'),
+
+    // ── animation from every corner (IMDb-rated) ──
+    a('fr', '🇫🇷', 'French animation', 'French', 'fr'),
+    a('zh', '🇨🇳', 'Chinese animation', 'Chinese', 'zh,cn'),
+    a('ko', '🇰🇷', 'Korean animation', 'Korean', 'ko'),
+    a('ru', '🇷🇺', 'Russian & Soviet animation', 'Russian', 'ru'),
+    a('es', '🇪🇸', 'Spanish-language animation', 'Spanish-Language', 'es'),
+    a('fa', '🇮🇷', 'Iranian animation', 'Iranian', 'fa'),
+    a('tr', '🇹🇷', 'Turkish animation', 'Turkish', 'tr'),
+    a('in', '🇮🇳', 'Indian animation', 'Indian', 'hi,ta,te,ml,kn,bn,mr'),
+    a('eu-east', '🇵🇱', 'Eastern European animation', 'Eastern European', 'pl,cs,sk,hu,ro,bg,uk,et,lv,lt,sr,hr'),
+    a('nordic', '🇩🇰', 'Nordic animation', 'Nordic', 'da,sv,no,fi,is'),
+    a('europe', '🇪🇺', 'More European animation', 'European', 'it,de,nl,pt,el,ca,eu'),
+    a('ja', '🇯🇵', 'Japanese animation', 'Japanese', 'ja'),
+
     // ── movie genres ──
     m('crime', '🕵️', 'Crime', 'Top {n} Crime Movies', { genre: 'Crime' }),
     m('action', '💥', 'Action', 'Top {n} Action Movies', { genre: 'Action' }),
@@ -94,8 +163,6 @@ export function listPresets(year: number): ListPreset[] {
     p('Indian cinema', 'movie', 'ta-action', '💥', 'Tamil action', 'Top {n} Tamil Action Movies', { language: 'ta', genre: 'Action', ...INDIAN }),
 
     // ── special picks ──
-    p('Special picks', 'movie', 'hidden-gems', '💎', 'Hidden gems', '{n} Hidden Gems You Probably Missed', { minRating: '7.3', minVotes: '150', maxVotes: '2000' }, 5),
-    p('Special picks', 'tv', 'hidden-series', '💎', 'Underrated series', '{n} Underrated Series', { minRating: '7.5', minVotes: '50', maxVotes: '500' }, 5),
     p('Special picks', 'movie', 'short', '⏱️', 'Under 100 minutes', '{n} Great Movies Under 100 Minutes', { maxRuntime: '99', minVotes: '500', minRating: '7' }, 5),
     p('Special picks', 'movie', 'epic', '🏔️', 'Epic (2.5 h+)', '{n} Epic Movies Worth Every Minute', { minRuntime: '150', minVotes: '1000' }, 5),
     p('Special picks', 'movie', 'horror-night', '🕯️', 'Horror night', '{n} Movies for a Horror Night', { genre: 'Horror', minVotes: '300', minRating: '6.8' }, 5),
@@ -112,4 +179,4 @@ export function listPresets(year: number): ListPreset[] {
 }
 
 /** The filter a preset searches with (always ranked best-first). */
-export const presetFilter = (p: ListPreset): WorldFilter => ({ ...p.filter, kind: p.kind, sort: 'score' });
+export const presetFilter = (p: ListPreset): WorldFilter => ({ sort: 'score', ...p.filter, kind: p.kind });

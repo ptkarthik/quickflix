@@ -55,6 +55,12 @@ describe('free sources', () => {
     const mirzapur = rankOf(8.4, 95000, 'IMDb')!;
     expect(mirzapur).toBeGreaterThan(tiny);
     expect(rankOf(null, 10, 'IMDb')).toBeNull();
+    // opening-week fan voting: a 2026 film at 9.8 from 5K votes must not beat The Shawshank Redemption
+    const shawshank = rankOf(9.3, 3266690, 'IMDb', 1994, 2026)!;
+    expect(rankOf(9.8, 5029, 'IMDb', 2026, 2026)!).toBeLessThan(shawshank);
+    expect(rankOf(10, 2135, 'IMDb', 2026, 2026)!).toBeLessThan(rankOf(8.6, 40000, 'IMDb', 2019, 2026)!);
+    // an older Tamil classic with 12K votes still ranks well
+    expect(rankOf(8.7, 12000, 'IMDb', 1987, 2026)!).toBeGreaterThan(8);
     expect(scoreFields({ imdbRating: 8.4, imdbVotes: 95000 })).toMatchObject({ score: 8.4, scoreSource: 'IMDb' });
   });
 });

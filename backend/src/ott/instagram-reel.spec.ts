@@ -25,6 +25,8 @@ function setup(opts: { resumableFails?: boolean } = {}) {
       return opts.resumableFails ? ({ ok: false, status: 400, json: async () => ({ debug_info: { message: 'unsupported' } }) } as any) : ok({ success: true });
     }
     if (url.includes('litterbox.catbox.moe')) return { ok: true, status: 200, text: async () => 'https://litter.catbox.moe/abc123.mp4\n' } as any;
+    if (url.includes('uguu.se/upload')) return ok({ success: true, files: [{ url: 'https://h.uguu.se/AbCdEf.mp4' }] });
+    if (url.startsWith('https://h.uguu.se/')) return { ok: true, status: 206, headers: new Headers({ 'content-type': 'video/mp4' }) } as any;
     if (method === 'POST' && url.includes('/media_publish')) return ok({ id: 'MEDIA9' });
     if (method === 'POST' && url.includes('/media')) return ok({ id: 'C1' });
     if (url.includes('fields=status_code')) return ok({ status_code: 'FINISHED' });
@@ -62,14 +64,13 @@ describe('Instagram Reels', () => {
     expect(rows[0]).toMatchObject({ kind: 'single-reel', releaseId: 'r1', mediaId: 'MEDIA9' });
   });
 
-  it('falls back to a 1-hour temporary link when the direct upload is refused', async () => {
+  it('falls back to a temporary direct link (uguu.se) when the direct upload is refused', async () => {
     const { svc, calls } = setup({ resumableFails: true });
     await svc.publishReel({ video: MP4, caption: 'x', kind: 'world', requestId: 'q2', shareToFeed: false });
-    const host = calls.find(c => c.url.includes('litterbox'));
-    expect(host).toBeTruthy();
-    expect((host!.body as FormData).get('time')).toBe('1h');
+    expect(calls.some(c => c.url.includes('uguu.se/upload'))).toBe(true);
+    expect(calls.some(c => c.url === 'https://h.uguu.se/AbCdEf.mp4')).toBe(true); // checked it's the video itself
     const second = calls.filter(c => c.method === 'POST' && /\/1784\/media$/.test(new URL(c.url).pathname))[1];
-    expect(second.body).toContain('video_url=https%3A%2F%2Flitter.catbox.moe%2Fabc123.mp4');
+    expect(second.body).toContain('video_url=https%3A%2F%2Fh.uguu.se%2FAbCdEf.mp4');
     expect(second.body).toContain('share_to_feed=false');
   });
 

@@ -1,6 +1,9 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { CriticsService } from './critics.service';
 import { WhereService } from './where.service';
+import { TamilLabel, tamilLabel } from './where.util';
+import { TalkingPointsService } from './talking-points.service';
+import { readLang, readLength } from './talking-points.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { OttAiService, THEATRE, safeAiLine, CAPTION_LANGUAGES, CAPTION_TONES } from '../ott/ott-ai.service';
 import { LANGUAGE_LABELS } from '../ott/ott-text.util';
@@ -40,6 +43,7 @@ export class ExtrasService {
     private readonly imdbFile: ImdbDatasetService,
     private readonly critics: CriticsService,
     private readonly where: WhereService,
+    private readonly points: TalkingPointsService,
   ) {}
 
   /** Where to watch (India), re-checked live — legal sources only. */
@@ -47,6 +51,54 @@ export class ExtrasService {
     const domain = this.domain(domainIn);
     const m = await this.meta(domain, id);
     return this.where.forTitle(m.kind, m.tmdbId, { force, worldId: domain === 'world' ? id : null });
+  }
+
+  /**
+   * Where to watch in India for a page of titles (the grids): the last JustWatch-India check when it's under 3 days
+   * old — streaming / free services only count as an OTT label; rent / buy are listed apart. Titles without a recent
+   * check are checked in the background (`pending`); ask again in a few seconds.
+   */
+  async whereBatch(domainIn: string, idsIn: unknown) {
+    const domain = this.domain(domainIn);
+    const ids = (Array.isArray(idsIn) ? idsIn : []).filter((x): x is string => typeof x === 'string' && !!x).slice(0, 120);
+    const refs: Array<{ id: string; kind: 'movie' | 'tv'; tmdbId: number | null; language: string | null; alsoIn?: string | null }> =
+      domain === 'ott' ? (await this.prisma.ottRelease.findMany({ where: { id: { in: ids } }, select: { id: true, tmdbId: true, contentType: true, language: true, dubLanguage: true } })).map(r => ({ id: r.id, kind: r.contentType === 'tv' ? 'tv' : 'movie', tmdbId: r.tmdbId, language: r.dubLanguage || r.language }))
+        : domain === 'cinema' ? (await this.prisma.cinemaRelease.findMany({ where: { id: { in: ids } }, select: { id: true, tmdbId: true, language: true, alsoIn: true } })).map(r => ({ id: r.id, kind: 'movie' as const, tmdbId: r.tmdbId, language: r.language, alsoIn: r.alsoIn }))
+          : (await this.prisma.worldTitle.findMany({ where: { id: { in: ids } }, select: { id: true, tmdbId: true, kind: true, language: true } })).map(r => ({ id: r.id, kind: r.kind === 'tv' ? 'tv' : 'movie', tmdbId: r.tmdbId, language: r.language }));
+    // Tamil dubs announced on the OTT desk (any desk's title can match by TMDB id)
+    const tmdbIds = refs.map(r => r.tmdbId).filter((x): x is number => !!x);
+    const dubs = tmdbIds.length ? await this.prisma.ottRelease.findMany({ where: { tmdbId: { in: tmdbIds }, dubLanguage: 'ta', status: { not: 'REJECTED' } }, select: { tmdbId: true, platform: true } }) : [];
+    const marks = this.where.tamilMarks();
+    type Label = { status: string; stream: string[]; free: string[]; rent: string[]; checkedAt: string; link: string | null };
+    const out: Record<string, { where: Label | 'pending' | 'unlinked'; tamil: TamilLabel | null }> = {};
+    const todo: Array<{ kind: 'movie' | 'tv'; tmdbId: number }> = [];
+    for (const r of refs) {
+      const key = r.tmdbId ? `${r.kind}-${r.tmdbId}` : '';
+      const w = r.tmdbId ? this.where.gridCached(r.kind, r.tmdbId) : null;
+      const dub = r.tmdbId ? dubs.find(d => d.tmdbId === r.tmdbId) : null;
+      const tamil = tamilLabel({ language: r.language, alsoIn: r.alsoIn, dubAnnounced: dub ? { platform: dub.platform } : null, trailer: w?.tamilTrailer || null, mark: key ? marks[key] || null : null });
+      if (!r.tmdbId) { out[r.id] = { where: 'unlinked', tamil }; continue; }
+      if (!w) { out[r.id] = { where: 'pending', tamil }; todo.push({ kind: r.kind, tmdbId: r.tmdbId }); continue; }
+      out[r.id] = {
+        tamil,
+        where: {
+          status: w.status, link: w.link, checkedAt: w.checkedAt,
+          stream: w.stream.map(s => s.name), free: [...w.free.map(s => s.name), ...w.official.map(o => (o.source === 'archive' ? 'Internet Archive' : `YouTube (${o.channel || 'official'})`))],
+          rent: [...new Set([...w.rent, ...w.buy].map(s => s.name))],
+        },
+      };
+    }
+    if (todo.length) this.where.enqueue(todo);
+    return out;
+  }
+
+  /** your own check of the app: Tamil audio on {platform}, or {none: true} (checked — no Tamil), or null to clear */
+  async setTamil(domainIn: string, id: string, body: { platform?: unknown; none?: unknown }) {
+    const domain = this.domain(domainIn);
+    const m = await this.meta(domain, id);
+    if (!m.tmdbId) throw new BadRequestException('Link it to TMDB first (Find poster).');
+    const platform = typeof body?.platform === 'string' ? body.platform.trim() : '';
+    return { mark: this.where.setTamilMark(m.kind, m.tmdbId, platform ? { platform } : body?.none === true ? { none: true } : null) };
   }
 
   checkSourceLink(url: string) {
@@ -280,6 +332,22 @@ export class ExtrasService {
     }
     const saved = await this.prisma.titleExtra.upsert({ where: { domain_refId: { domain, refId: id } }, create: { domain, refId: id, ...data }, update: data });
     return { ...saved, criticChips: this.critics.chips(domain, id) };
+  }
+
+  // ───────────────────────── Reel talking points ─────────────────────────
+
+  /** Hooks + timed pointers for a talking Reel about this title (cached 14 days; `force` builds them again). */
+  async talkingPoints(domainIn: string, id: string, body: { length?: unknown; lang?: unknown; ai?: unknown }, force = false) {
+    const domain = this.domain(domainIn);
+    const m = await this.meta(domain, id);
+    const row = await this.prisma.titleExtra.findUnique({ where: { domain_refId: { domain, refId: id } } });
+    return this.points.get(domain, id, {
+      ...m, imdbId: m.imdbId || row?.imdbId || null, wikiTitle: row?.wikiTitle || null,
+      imdbRating: row?.imdbRating ?? null, rtCritics: row?.rtCritics ?? null, metascore: row?.metascore ?? null, awards: row?.awards || null,
+    }, {
+      length: readLength(body?.length), lang: readLang(body?.lang), ai: body?.ai !== false, force,
+      wikiByImdb: async imdb => (await this.wikipediaByImdb(imdb))?.title || null,
+    });
   }
 
   // ───────────────────────── AI one-liners ─────────────────────────

@@ -259,7 +259,8 @@ export function DayPostMaker({ subject, date, handle, onClose }: { subject: DayS
           </div>
         </div>
       </div>
-      {reel && <ReelMaker renderImages={async () => [await render()]} caption={caption} slideCount={1} title={title} handle={handle} accent={theme.accent} kind={`onthisday-${subject.type}`} releaseId={key} slug={title.replace(/[^\w]+/g, '-').toLowerCase()} onClose={() => setReel(false)} />}
+      {reel && <ReelMaker renderImages={async () => [await render()]} caption={caption} slideCount={1} title={title} handle={handle} accent={theme.accent} kind={`onthisday-${subject.type}`} releaseId={key} slug={title.replace(/[^\w]+/g, '-').toLowerCase()} onClose={() => setReel(false)}
+        films={subject.type === 'film' ? [{ title: subject.film.title, year: subject.film.year ? String(subject.film.year) : undefined, genres: subject.film.genres, date: subject.film.releaseDate, poster: subject.film.posterPath, kind: 'world' }] : []} />}
     </div>
     </Overlay>
   );

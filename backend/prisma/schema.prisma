@@ -344,6 +344,9 @@ model WorldTitle {
   providersIn        String?   // JSON: [{name, type}] — where to watch in India (TMDB/JustWatch)
   metascore          Int?      // Metacritic (OMDb / Wikidata)
   extRatings         String?   // JSON: other free sources {tvmaze, anilist, mal, letterboxd, …: {value, votes, url, via}}
+  collection         String?   // TMDB collection (franchise) name; "" = checked, standalone film
+  awards             String?   // festival / animation awards won (Wikidata), "|"-separated
+  gemScore           Float?    // hidden-gem order (high IMDb rating, not famous, not a franchise entry); null = not a gem
   rank               Float?    // "Best rated" order: score weighted by votes, so 9.9 from 5 votes doesn't top the list
   tvStatus           String?   // tv: Returning Series / Ended / Canceled (TMDB)
   imdbType           String?   // IMDb's own title type: movie, tvMovie, tvSpecial, tvEpisode, tvMiniSeries, short, video …
@@ -367,6 +370,7 @@ model WorldTitle {
   @@index([kind, tmdbRating])
   @@index([kind, score])
   @@index([kind, rank])
+  @@index([kind, gemScore])
   @@index([imdbId])
 }
 

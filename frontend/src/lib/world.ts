@@ -33,6 +33,12 @@ export interface WorldTitle {
   metascore?: number | null;
   /** JSON: other free sources {tvmaze, anilist, mal, letterboxd, …: {label, value, votes, url, via}} */
   extRatings?: string | null;
+  /** TMDB collection (franchise); "" = standalone */
+  collection?: string | null;
+  /** festival / animation awards won (Wikidata), "|"-separated */
+  awards?: string | null;
+  /** hidden-gem order; null = not a gem */
+  gemScore?: number | null;
   rank?: number | null;
   tvStatus?: string | null;
   score: number | null;
@@ -74,7 +80,31 @@ export interface WorldFilter {
   noDocs?: string;
   /** only titles free (with ads) to stream in India */
   freeIn?: string;
+  /** hidden gems only (high IMDb rating, not famous, not a franchise entry) */
+  gems?: string;
+  /** one source only: imdb (minRating = IMDb's) | rt (Rotten Tomatoes critics %) */
+  ratedBy?: string;
+  minRt?: string;
+  minImdbVotes?: string;
+  maxImdbVotes?: string;
+  /** won a festival / animation award */
+  awarded?: string;
+  /** languages to leave out, comma list */
+  notLanguage?: string;
+  /** score | votes | popular | year | title | gem | imdb | rt */
   sort?: string;
+}
+
+export type RatingBy = 'auto' | 'imdb' | 'rt' | 'both';
+export const RATING_BYS: Array<{ id: RatingBy; label: string }> = [
+  { id: 'auto', label: 'Auto (IMDb, else TMDB)' },
+  { id: 'imdb', label: 'IMDb only' },
+  { id: 'rt', label: 'Rotten Tomatoes' },
+  { id: 'both', label: 'IMDb + Rotten Tomatoes' },
+];
+export interface GemStatus {
+  running: boolean; step?: string; startedAt?: string; finishedAt?: string; error?: string;
+  collectionsChecked?: number; awarded?: number; scored?: number; gems?: number; rtFilled?: number; scanAdded?: number; scanAt?: string; awardsAt?: string;
 }
 
 export interface Facet { value: string; n: number }
@@ -146,6 +176,17 @@ export const langName = (code?: string | null) => {
 export const fmtVotes = (n?: number | null) => (!n ? '' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n));
 /** "IMDb 8.4" / "TMDB 7.9" — always with the source. */
 export const scoreLabel = (t: Pick<WorldTitle, 'score' | 'scoreSource'>) => (t.score != null && t.scoreSource ? `${t.scoreSource} ${t.score.toFixed(1)}` : '');
+/** The rating a slide / caption shows: "IMDb 8.1" · "🍅 96%" · "IMDb 8.1 · 🍅 96%" (falls back to the usual label). */
+export function ratingLabel(t: Pick<WorldTitle, 'score' | 'scoreSource' | 'imdbRating' | 'rtCritics'>, by: RatingBy = 'auto') {
+  const imdb = t.imdbRating != null ? `IMDb ${t.imdbRating.toFixed(1)}` : '';
+  const rt = t.rtCritics != null ? `🍅 ${t.rtCritics}%` : '';
+  if (by === 'imdb') return imdb || scoreLabel(t);
+  if (by === 'rt') return rt || imdb || scoreLabel(t);
+  if (by === 'both') return [imdb || scoreLabel(t), rt].filter(Boolean).join(' · ');
+  return scoreLabel(t);
+}
+/** First award, short: "🏆 Annecy Cristal" */
+export const awardLabel = (t: Pick<WorldTitle, 'awards'>) => (t.awards ? `🏆 ${t.awards.split('|')[0]}` : '');
 export const lengthLabel = (t: Pick<WorldTitle, 'kind' | 'runtime' | 'seasons'>) =>
   t.kind === 'tv'
     ? t.seasons ? `${t.seasons} season${t.seasons > 1 ? 's' : ''}` : 'Series'
@@ -223,11 +264,12 @@ export function worldSingleCaption(t: WorldTitle, o: { rating: number | null; re
   ]);
 }
 
-export function worldListCaption(items: WorldTitle[], o: { heading: string; notes: Record<string, string>; numbered: boolean; handle: string; extraTags: string; cta: string; ai?: AiCaptionCopy | null }) {
+export function worldListCaption(items: WorldTitle[], o: { heading: string; notes: Record<string, string>; numbered: boolean; handle: string; extraTags: string; cta: string; ai?: AiCaptionCopy | null; ratingBy?: RatingBy; showAwards?: boolean }) {
   const cta = worldCtaOf(o.cta);
   const lines = items.map((t, i) => {
     const where = streamingIn(t)[0];
-    const facts = [scoreLabel(t) ? `⭐ ${scoreLabel(t)}` : '', where].filter(Boolean).join(' • ');
+    const r = ratingLabel(t, o.ratingBy);
+    const facts = [r ? (r.startsWith('🍅') ? r : `⭐ ${r}`) : '', o.showAwards ? awardLabel(t) : '', where].filter(Boolean).join(' • ');
     const note = o.notes[t.id]?.trim() || o.ai?.teasers[t.id];
     return `${o.numbered ? `${i + 1}.` : '🎬'} ${t.title}${t.year ? ` (${t.year})` : ''}${facts ? ` — ${facts}` : ''}${note ? `\n   ${note}` : ''}`;
   });
@@ -283,6 +325,8 @@ export const worldApi = {
   scan: (body: { kind: WorldKind; language?: string; country?: string; genreId?: number; yearFrom?: number; yearTo?: number; minVotes?: number; sort?: string; pages?: number }) =>
     apiFetch('/world/scan', post(body), 0).then(r => json<{ started: boolean; scan: ScanStatus }>(r)),
   scanStatus: () => apiFetch('/world/scan/status').then(r => json<ScanStatus>(r)),
+  gemsStatus: () => apiFetch('/world/gems/status').then(r => json<GemStatus>(r)),
+  gemsRun: (body: { scan?: boolean; awards?: boolean } = {}) => apiFetch('/world/gems/run', post(body), 0).then(r => json<GemStatus>(r)),
   scanLanguages: (body: { kinds?: WorldKind[]; perLanguage?: number; minVotes?: number; languages?: string[] } = {}) =>
     apiFetch('/world/scan/languages', post(body), 0).then(r => json<{ started: boolean; scan: ScanStatus }>(r)),
   languages: () => apiFetch('/world/languages').then(r => json<WorldLanguage[]>(r)),

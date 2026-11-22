@@ -22,6 +22,28 @@ export interface AutoCutOptions {
   style: AutoStyle;
   skipStart: number;
   skipEnd: number;
+  /** a template's rhythm: one clip per length, in order (overrides count / length) */
+  lengths?: number[];
+}
+
+/**
+ * Clips that follow a template's rhythm: the best moments (same scoring as below), one per wanted length, in story
+ * order; each clip is cut to its length (a short shot can run into the next one, never past the next clip).
+ */
+export function pickRhythm(a: TrailerAnalysis, duration: number, o: AutoCutOptions & { lengths: number[] }): TrailerClip[] {
+  const lengths = o.lengths.filter(l => Number.isFinite(l) && l > 0).slice(0, 40).map(l => Math.min(8, Math.max(0.4, l)));
+  if (!lengths.length) return [];
+  const sorted = [...lengths].sort((x, y) => x - y);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  const picks = pickClips(a, duration, { ...o, lengths: undefined, count: lengths.length, length: Math.max(1, median) }, 40);
+  const lo = Math.min(o.skipStart, duration * 0.2);
+  const hi = Math.max(lo + 1, duration - Math.min(o.skipEnd, duration * 0.2));
+  return picks.map((p, i) => {
+    const want = lengths[i] ?? median;
+    const limit = Math.min(picks[i + 1]?.start ?? hi, hi);
+    const start = Math.max(lo, Math.min(p.start, limit - want));
+    return { start: +start.toFixed(2), end: +Math.min(start + want, limit).toFixed(2) };
+  }).filter(c => c.end - c.start >= 0.3);
 }
 
 const SCENE = 0.3;
@@ -65,9 +87,10 @@ export function parseAnalysis(stderr: string): TrailerAnalysis {
 const overlaps = (a: number, b: number, c: number, d: number) => a < d && c < b;
 
 /** Choose clips from the analysis. Pure + deterministic, so the same trailer always gives the same picks. */
-export function pickClips(a: TrailerAnalysis, duration: number, o: AutoCutOptions): TrailerClip[] {
-  const count = Math.max(1, Math.min(12, Math.round(o.count)));
-  const len = Math.max(1, Math.min(8, o.length));
+export function pickClips(a: TrailerAnalysis, duration: number, o: AutoCutOptions, maxCount = 12): TrailerClip[] {
+  if (o.lengths?.length) return pickRhythm(a, duration, { ...o, lengths: o.lengths });
+  const count = Math.max(1, Math.min(maxCount, Math.round(o.count)));
+  const len = Math.max(1, Math.min(10, o.length));
   const lo = Math.min(o.skipStart, duration * 0.2);
   const hi = Math.max(lo + len, duration - Math.min(o.skipEnd, duration * 0.2));
   const minLen = Math.min(1, len);

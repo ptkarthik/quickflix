@@ -31,3 +31,18 @@ describe('voice-over + webcam', () => {
     expect(f).toContain('[mainV]null[vout]');
   });
 });
+
+describe('voice-over on other video shapes', () => {
+  const { pipBox: box } = jest.requireActual('./voiceover.util') as typeof import('./voiceover.util');
+  const { probeFromStderr } = jest.requireActual('./trailer-reel.util') as typeof import('./trailer-reel.util');
+  it('the webcam bubble is placed in a wide video too', () => {
+    const b = box({ shape: 'circle', pos: 'br', size: 380 }, { w: 1920, h: 1080 });
+    expect(b.w).toBe(380);
+    expect(b.x + b.w).toBeLessThanOrEqual(1920);
+    expect(b.y + b.h).toBeLessThanOrEqual(1080);
+    expect(box({ shape: 'circle', pos: 'tr', size: 380 })).toEqual({ w: 380, h: 380, x: 1080 - 48 - 380, y: 170 });
+  });
+  it('reads the video size', () => {
+    expect(probeFromStderr('Duration: 00:00:10.00\n  Stream #0:0(und): Video: h264 (High), yuv420p(tv, bt709), 1920x1080 [SAR 1:1 DAR 16:9], 30 fps').size).toEqual({ w: 1920, h: 1080 });
+  });
+});

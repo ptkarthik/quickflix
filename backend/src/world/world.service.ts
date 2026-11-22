@@ -1,7 +1,9 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, OnApplicationBootstrap, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { PrismaService } from '../prisma/prisma.service';
-import { NON_SCRIPTED_TV, WorldFacts, WorldKind, mapTmdbDetails, mapTmdbListItem, scoreFields } from './world.util';
+import { NON_SCRIPTED_TV, WorldFacts, WorldKind, mapTmdbDetails, mapTmdbListItem, RANK_VERSION, scoreFields } from './world.util';
 import { parseOmdbFull } from '../extras/extras.util';
 import { FEATURE_TYPES, ImdbDatasetService } from './imdb-dataset.service';
 
@@ -33,7 +35,18 @@ export interface WorldFilter {
   noDocs?: string | boolean;
   /** only titles free (with ads) to stream in India */
   freeIn?: string | boolean;
-  sort?: string; // score | votes | year | title | newest
+  /** hidden gems only: high IMDb rating, not famous, not a franchise entry (see GemsService) */
+  gems?: string | boolean;
+  /** rank & filter by one source only: imdb (minRating = IMDb rating) | rt (Rotten Tomatoes critics %) */
+  ratedBy?: string;
+  minRt?: string | number;
+  minImdbVotes?: string | number;
+  maxImdbVotes?: string | number;
+  /** won a festival / animation award (Wikidata) */
+  awarded?: string | boolean;
+  /** languages to leave out, comma list (e.g. "en,ja" = beyond Hollywood & Japan) */
+  notLanguage?: string;
+  sort?: string; // score | votes | year | title | newest | gem | imdb | rt
 }
 
 export interface ScanInput {
@@ -88,12 +101,25 @@ export class WorldService implements OnApplicationBootstrap, OnModuleDestroy {
     clearInterval(this.timer);
   }
 
-  /** Weighted "Best rated" value for rows that don't have one yet (one-off after the column was added). */
+  /**
+   * Weighted "Best rated" value: rows without one, and every row again when the formula changes or a new year
+   * starts (last year's releases stop counting as "new").
+   */
   async backfillRank() {
-    const rows = await this.prisma.worldTitle.findMany({ where: { rank: null, score: { not: null } }, select: { id: true, imdbRating: true, imdbVotes: true, tmdbRating: true, tmdbVotes: true } });
+    const marker = path.join(process.cwd(), 'data', 'world-rank-version.txt');
+    const want = `${RANK_VERSION}-${new Date().getFullYear()}`;
+    let all = false;
+    try {
+      all = fs.readFileSync(marker, 'utf8').trim() !== want;
+    } catch {
+      all = true;
+    }
+    const rows = await this.prisma.worldTitle.findMany({ where: all ? { score: { not: null } } : { rank: null, score: { not: null } }, select: { id: true, year: true, imdbRating: true, imdbVotes: true, tmdbRating: true, tmdbVotes: true } });
     for (let i = 0; i < rows.length; i += 500) {
       await this.prisma.$transaction(rows.slice(i, i + 500).map(r => this.prisma.worldTitle.update({ where: { id: r.id }, data: scoreFields(r) })));
     }
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, want);
     if (rows.length) this.logger.log(`[World] ranked ${rows.length} titles`);
   }
 
@@ -175,7 +201,7 @@ export class WorldService implements OnApplicationBootstrap, OnModuleDestroy {
 
   // ───────────────────────── TMDB / OMDb ─────────────────────────
 
-  private async tmdb(path: string, params: Record<string, string | number | undefined> = {}) {
+  async tmdb(path: string, params: Record<string, string | number | undefined> = {}) {
     const key = process.env.TMDB_API_KEY;
     if (!key) throw new ServiceUnavailableException('TMDB_API_KEY is missing in backend/.env');
     const q = new URLSearchParams({ api_key: key });
@@ -284,7 +310,18 @@ export class WorldService implements OnApplicationBootstrap, OnModuleDestroy {
     if (f.freeIn === true || f.freeIn === 'true') and.push({ providersIn: { contains: '"type":"free"' } });
     if (num(f.yearFrom)) and.push({ year: { gte: num(f.yearFrom) } });
     if (num(f.yearTo)) and.push({ year: { lte: num(f.yearTo) } });
-    if (num(f.minRating)) and.push({ score: { gte: num(f.minRating) } });
+    const on = (v: unknown) => v === true || v === 'true';
+    const notLangs = (f.notLanguage || '').split(',').map(s => s.trim()).filter(Boolean);
+    if (notLangs.length) and.push({ OR: [{ language: null }, { language: { notIn: notLangs } }] });
+    if (on(f.gems)) and.push({ gemScore: { not: null } });
+    if (on(f.awarded)) and.push({ AND: [{ awards: { not: null } }, { awards: { not: '' } }] });
+    if (f.ratedBy === 'imdb') and.push({ imdbRating: { not: null } });
+    if (f.ratedBy === 'rt') and.push({ rtCritics: { not: null } });
+    if (num(f.minRt)) and.push({ rtCritics: { gte: num(f.minRt) } });
+    if (num(f.minImdbVotes)) and.push({ imdbVotes: { gte: num(f.minImdbVotes) } });
+    if (num(f.maxImdbVotes)) and.push({ imdbVotes: { lte: num(f.maxImdbVotes) } });
+    // "IMDb only" lists: the minimum rating is IMDb's own, not the mixed IMDb/TMDB score
+    if (num(f.minRating)) and.push(f.ratedBy === 'imdb' ? { imdbRating: { gte: num(f.minRating) } } : { score: { gte: num(f.minRating) } });
     if (num(f.minVotes)) and.push({ tmdbVotes: { gte: num(f.minVotes) } });
     if (num(f.maxVotes)) and.push({ tmdbVotes: { lte: num(f.maxVotes) } });
     if (num(f.minRuntime)) and.push({ runtime: { gte: num(f.minRuntime) } });
@@ -326,6 +363,12 @@ export class WorldService implements OnApplicationBootstrap, OnModuleDestroy {
         return [{ score: { sort: 'desc', nulls: 'last' } }, { scoreVotes: { sort: 'desc', nulls: 'last' } }];
       case 'popular':
         return [{ popularity: { sort: 'desc', nulls: 'last' } }];
+      case 'gem':
+        return [{ gemScore: { sort: 'desc', nulls: 'last' } }, { rank: { sort: 'desc', nulls: 'last' } }];
+      case 'imdb':
+        return [{ imdbRating: { sort: 'desc', nulls: 'last' } }, { imdbVotes: { sort: 'desc', nulls: 'last' } }];
+      case 'rt':
+        return [{ rtCritics: { sort: 'desc', nulls: 'last' } }, { imdbVotes: { sort: 'desc', nulls: 'last' } }];
       default: // best rated: score weighted by votes
         return [{ rank: { sort: 'desc', nulls: 'last' } }, { scoreVotes: { sort: 'desc', nulls: 'last' } }];
     }
@@ -343,6 +386,19 @@ export class WorldService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /** How many titles each filter matches (for the ready-made list gallery). */
+  /** Labelled ratings (IMDb when known, else TMDB) for titles from the other desks, matched by TMDB id. */
+  async scores(items: Array<{ tmdbId: number; kind: string }>) {
+    const list = (items || []).slice(0, 500).filter(i => Number.isInteger(Number(i?.tmdbId)));
+    const out: Record<string, { score: number | null; source: string | null; votes: number | null; rank: number | null }> = {};
+    for (const kind of ['movie', 'tv']) {
+      const ids = list.filter(i => (i.kind === 'tv' ? 'tv' : 'movie') === kind).map(i => Number(i.tmdbId));
+      if (!ids.length) continue;
+      const rows = await this.prisma.worldTitle.findMany({ where: { kind, tmdbId: { in: ids } }, select: { tmdbId: true, score: true, scoreSource: true, scoreVotes: true, rank: true } });
+      for (const r of rows) out[`${kind}:${r.tmdbId}`] = { score: r.score, source: r.scoreSource, votes: r.scoreVotes, rank: r.rank };
+    }
+    return out;
+  }
+
   async counts(filters: WorldFilter[]) {
     return Promise.all((filters || []).slice(0, 80).map(f => this.prisma.worldTitle.count({ where: this.where(f) })));
   }
@@ -474,7 +530,7 @@ export class WorldService implements OnApplicationBootstrap, OnModuleDestroy {
     this.enrichBatch().catch(() => null);
   }
 
-  private async runScanPages(input: ScanInput & { kind: WorldKind; pages: number }) {
+  async runScanPages(input: ScanInput & { kind: WorldKind; pages: number }) {
     const g = await this.genres(input.kind);
     const dateKey = input.kind === 'movie' ? 'primary_release_date' : 'first_air_date';
     for (let page = 1; page <= input.pages; page++) {

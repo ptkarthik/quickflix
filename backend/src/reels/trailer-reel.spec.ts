@@ -3,8 +3,9 @@ import { probeFromStderr, trailerReelArgs, trailerReelSeconds } from './trailer-
 describe('trailer reels', () => {
   it('reads duration and streams from ffmpeg output', () => {
     const s = 'Duration: 00:02:31.45, start: 0.0\n  Stream #0:0(und): Video: h264\n  Stream #0:1(und): Audio: aac';
-    expect(probeFromStderr(s)).toEqual({ duration: 151.45, hasAudio: true, hasVideo: true });
+    expect(probeFromStderr(s)).toEqual({ duration: 151.45, hasAudio: true, hasVideo: true, hdr: false });
     expect(probeFromStderr('Duration: 00:00:10.00\n Stream #0:0: Video: h264').hasAudio).toBe(false);
+    expect(probeFromStderr('Duration: 00:00:10.00\n Stream #0:0: Video: hevc (Main 10), yuv420p10le(tv, bt2020nc/bt2020/arib-std-b67)').hdr).toBe(true);
   });
 
   it('cuts the clips in order, adds intro and mixes music under the trailer sound', () => {

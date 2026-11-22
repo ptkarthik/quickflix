@@ -149,7 +149,35 @@ export function analyse(posts: PostStats[], full: boolean) {
   if (posts.length < 6) findings.push({ text: `Only ${posts.length} post(s) so far — patterns become reliable after about 10–15 posts. Keep posting and check back.`, strength: 'early' });
 
   const top = [...posts].sort((a, b) => scoreOf(b, full) - scoreOf(a, full)).slice(0, 5);
-  return { unit, within: main || null, byFormat, byKind, byWeekday, byDaypart, byHashtags, byLength, findings, top };
+  return { unit, within: main || null, byFormat, byKind, byWeekday, byDaypart, byHashtags, byLength, findings, top, bestSlot: bestSlot(byWeekday, byDaypart) };
+}
+
+/** When each time-of-day group starts (IST hour) — the slot to aim for. */
+const DAYPART_START: Record<string, number> = { 'Late night (12–6 AM)': 0, 'Morning (6 AM–12 PM)': 6, 'Afternoon (12–5 PM)': 12, 'Evening (5–9 PM)': 17, 'Night (9 PM–12 AM)': 21 };
+
+export interface BestSlot { weekday: string; daypart: string; posts: { weekday: number; daypart: number }; next: string }
+
+/**
+ * Your best day + best time of day so far (highest median, at least `minPosts` posts each) and the next time that
+ * slot comes round (IST), as an ISO time. null until there are enough posts to compare.
+ */
+export function bestSlot(byWeekday: Group[], byDaypart: Group[], now = new Date(), minPosts = 2): BestSlot | null {
+  const best = (gs: Group[]) => gs.filter(g => g.posts >= minPosts).sort((a, b) => b.median - a.median)[0];
+  const d = best(byWeekday);
+  const t = best(byDaypart);
+  if (!d || !t || !(t.label in DAYPART_START)) return null;
+  const wd = WEEKDAYS.indexOf(d.label);
+  if (wd < 0) return null;
+  const hour = DAYPART_START[t.label];
+  const istNow = new Date(now.getTime() + IST * 60000);
+  for (let i = 0; i <= 7; i++) {
+    const day = new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate() + i, hour));
+    if (day.getUTCDay() !== wd) continue;
+    const at = new Date(day.getTime() - IST * 60000);
+    if (at.getTime() <= now.getTime()) continue;
+    return { weekday: d.label, daypart: t.label, posts: { weekday: d.posts, daypart: t.posts }, next: at.toISOString() };
+  }
+  return null;
 }
 
 /** Follower snapshots (one per day) → growth over 7 / 30 days. */

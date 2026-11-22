@@ -404,13 +404,14 @@ export const ottApi = {
     return apiFetch('/ott/instagram/publish', { method: 'POST', body: form }, 0).then(r => json<{ mediaId: string; permalink: string | null }>(r));
   },
   /** One request only — a retried publish could post twice. */
-  instagramReel: (video: Blob, meta: { caption: string; kind: string; releaseId?: string; requestId: string; shareToFeed: boolean }) => {
+  instagramReel: (video: Blob, meta: { caption: string; kind: string; releaseId?: string; requestId: string; shareToFeed: boolean; coverMs?: number }) => {
     const form = new FormData();
     form.append('video', video, 'reel.mp4');
     form.append('caption', meta.caption);
     form.append('kind', meta.kind);
     form.append('requestId', meta.requestId);
     form.append('shareToFeed', String(meta.shareToFeed));
+    if (meta.coverMs != null) form.append('coverMs', String(Math.round(meta.coverMs)));
     if (meta.releaseId) form.append('releaseId', meta.releaseId);
     return apiFetch('/ott/instagram/reel', { method: 'POST', body: form }, 0).then(r => json<{ mediaId: string; permalink: string | null }>(r));
   },

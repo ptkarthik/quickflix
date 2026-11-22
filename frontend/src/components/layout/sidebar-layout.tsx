@@ -1,11 +1,29 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, Film, PlusCircle, Settings, Palette, Tv, Inbox, Clapperboard, Globe, MonitorPlay, CalendarHeart, TrendingUp, Flame } from 'lucide-react';
+import { Home, Film, PlusCircle, Settings, Palette, Tv, Inbox, Clapperboard, Globe, MonitorPlay, CalendarHeart, TrendingUp, Flame, Library, Drama } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useEffect } from 'react';
+import { apiFetch } from '@/lib/api';
+
+/** First visit in a browser: put your connected Instagram username on the slides instead of the "@yourhandle" placeholder. */
+function useSeedBrandHandle() {
+  useEffect(() => {
+    let raw: string | null = null;
+    try { raw = localStorage.getItem('ott.brand'); } catch { return; }
+    let brand: { handle?: string; accent?: string } = {};
+    try { brand = raw ? JSON.parse(raw) : {}; } catch {}
+    if (brand.handle && brand.handle !== '@yourhandle') return; // yours — never overwritten
+    apiFetch('/ott/instagram/status').then(r => r.json()).then((j: { username?: string | null }) => {
+      if (!j?.username) return;
+      try { localStorage.setItem('ott.brand', JSON.stringify({ accent: '#FACC15', ...brand, handle: `@${j.username}` })); } catch {}
+    }).catch(() => null);
+  }, []);
+}
 
 export function SidebarLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  useSeedBrandHandle();
 
   return (
     <div className="flex h-screen bg-black text-slate-100 overflow-hidden font-sans">
@@ -65,6 +83,20 @@ export function SidebarLayout({ children }: { children: React.ReactNode }) {
           )}>
             <Globe className={cn("w-5 h-5", pathname === '/world' ? "text-indigo-400" : "")} />
             <span>World Movies & Series</span>
+          </Link>
+          <Link href="/characters" className={cn(
+            "flex items-center space-x-3 px-3 py-2 rounded-md transition-colors",
+            pathname === '/characters' ? "bg-slate-900 text-white font-medium" : "text-slate-300 hover:bg-slate-900 hover:text-white"
+          )}>
+            <Drama className={cn("w-5 h-5", pathname === '/characters' ? "text-indigo-400" : "")} />
+            <span>Characters</span>
+          </Link>
+          <Link href="/library" className={cn(
+            "flex items-center space-x-3 px-3 py-2 rounded-md transition-colors",
+            pathname === '/library' ? "bg-slate-900 text-white font-medium" : "text-slate-300 hover:bg-slate-900 hover:text-white"
+          )}>
+            <Library className={cn("w-5 h-5", pathname === '/library' ? "text-indigo-400" : "")} />
+            <span>Library</span>
           </Link>
           <Link href="/trends" className={cn(
             "flex items-center space-x-3 px-3 py-2 rounded-md transition-colors",

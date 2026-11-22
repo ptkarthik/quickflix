@@ -150,6 +150,8 @@ export class CinemaService implements OnApplicationBootstrap, OnModuleDestroy {
     await this.prisma.cinemaRelease.delete({ where: { id } }).catch(() => {
       throw new NotFoundException('Release not found');
     });
+    // its one-liner / ratings / where-to-watch go with it
+    await this.prisma.titleExtra.deleteMany({ where: { domain: 'cinema', refId: id } }).catch(() => null);
     return { deleted: true };
   }
 

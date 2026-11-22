@@ -23,11 +23,14 @@ import { ThemePicker } from './ThemePicker';
 import { DEFAULT_CHOICE, PostTheme, ThemeChoice, resolveTheme } from '@/lib/themes';
 import { mediaApi, useCustomThemes, usePalettes } from '@/lib/useThemes';
 import { InstagramPublish } from './InstagramPublish';
-import { ReelMaker } from './ReelMaker';
+import { ReelMaker, musicMoodFor } from './ReelMaker';
+import { reelFilmOf } from '@/lib/reelHooks';
+import { SendToPhone } from './SendToPhone';
 import { trailerTitleOf } from './YouTubeMarker';
 import { FacebookPhotoPublish } from './SocialPublish';
 import { MAIN, TitleSlideNode, TitleSlides, TitleSlidesApi, newInfoSlide, newPhotoSlide, useTitleSlides } from './TitleSlides';
 import { WhereToWatch } from './WhereToWatch';
+import { TalkingPoints } from './TalkingPoints';
 import { WhereOpts, WhereResult, captionWithWhere, whereApi, whereLines, whereSlideText } from '@/lib/where';
 import { InstagramPreview, SlideView } from './CarouselTools';
 import { AiCaptionBar } from './AiCaptionBar';
@@ -332,7 +335,7 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
   const [imageStatusFull, setImageStatus] = useState<{ url: string | null; state: 'checking' | 'ok' | 'error' }>({ url: image, state: 'checking' });
   const imageStatus = imageStatusFull.url === image ? imageStatusFull.state : 'checking';
   const [copied, setCopied] = useState(false);
-  const [reelOpen, setReelOpen] = useState(false);
+  const [reelOpen, setReelOpen] = useState<false | 'manual' | 'auto'>(false);
   const [editedCaption, setEditedCaption] = useState<string | null>(null);
   const postRef = useRef<HTMLDivElement>(null);
   // Optional extra slides about this title (story, highlights …) → the post becomes a carousel.
@@ -647,6 +650,10 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
         <Section title="7 · More slides about this title (optional)" right={extraSlides > 0 ? <span className="text-[11px] text-emerald-400">Carousel · {extraSlides + 1} slides</span> : undefined}>
           <TitleSlides domainKind={domain.kind} release={release} extra={extra} rating={rating} review={review} image={image} theme={theme} brand={brand} apiRef={slidesApi} state={titleSlides.state} setState={titleSlides.setState} loadImages={q => domain.images(release.id, q)} />
         </Section>
+
+        <Section title="8 · Reel talking points (for your video)">
+          <TalkingPoints domain={domain.kind} id={release.id} title={displayTitle(release)} />
+        </Section>
       </div>
 
       {/* preview stays on screen while you scroll the controls */}
@@ -660,7 +667,11 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
               <Plus className="w-4 h-4" /> {extraSlides > 0 ? `Add ${extraSlides + 1} slides to carousel` : 'Add to carousel'}
             </button>
           )}
-          <button onClick={() => setReelOpen(true)} disabled={exporting || imageStatus === 'error'} title="Turn this post into an Instagram Reel (video, optional music)"
+          <button onClick={() => setReelOpen('auto')} disabled={exporting || imageStatus === 'error'} title="One click: this post as a Reel with music that suits the film — then Post to Instagram"
+            className="flex items-center gap-2 rounded-lg bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:brightness-110 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
+            🎵 Reel with music
+          </button>
+          <button onClick={() => setReelOpen('manual')} disabled={exporting || imageStatus === 'error'} title="Turn this post into an Instagram Reel (video, optional music)"
             className="flex items-center gap-2 rounded-lg bg-pink-600 hover:bg-pink-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
             <Clapperboard className="w-4 h-4" /> Make Reel
           </button>
@@ -670,7 +681,7 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
           </button>
           </div>
         </div>
-        {reelOpen && <ReelMaker renderImages={() => renderAll(true)} caption={caption} slideCount={1 + extraSlides} title={displayTitle(release)} handle={brand.handle} accent={theme.accent} kind={world ? 'world-single' : cinema ? 'cinema-single' : 'single'} releaseId={release.id} trailerTitles={[trailerTitleOf(release)]} slug={release.title.replace(/[^\w]+/g, '-').toLowerCase()} onClose={() => setReelOpen(false)} />}
+        {reelOpen && <ReelMaker renderImages={() => renderAll(true)} caption={caption} slideCount={1 + extraSlides} title={displayTitle(release)} handle={brand.handle} accent={theme.accent} kind={world ? 'world-single' : cinema ? 'cinema-single' : 'single'} releaseId={release.id} trailerTitles={[trailerTitleOf(release)]} slug={release.title.replace(/[^\w]+/g, '-').toLowerCase()} autoMake={reelOpen === 'auto'} mood={musicMoodFor(release.genres)} slideLabels={Array.from({ length: 1 + extraSlides }, () => displayTitle(release))} pictureSources={[{ label: displayTitle(release), load: q => domain.images(release.id, q) }]} films={[reelFilmOf(release, displayTitle(release))]} onClose={() => setReelOpen(false)} />}
         <InstagramPublish
           renderImages={() => renderAll()}
           caption={caption}
@@ -681,6 +692,7 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
             caption.length > 2200 ? 'Caption is longer than 2200 characters.' : null
           }
         />
+        <SendToPhone render={() => renderAll()} caption={caption} title={displayTitle(release)} />
         <FacebookPhotoPublish
           renderImages={() => renderAll()}
           caption={caption}

@@ -95,3 +95,27 @@ describe('ott-text.util (rule-based headline parsing)', () => {
     expect(makeDedupeKey('Panchayat', 1)).toBe('panchayat');
   });
 });
+
+describe('extractTitle — headline fragments seen in the review queue (Nov 2026)', () => {
+  it('keeps the film name, not the sentence around it', () => {
+    expect(extractTitle('Prithviraj Sukumaran and Kareena Kapoor’s Daayra OTT release date confirmed')).toBe('Daayra');
+    expect(extractTitle('Vijay Deverakonda and Rashmika Mandanna’s Film Ranabaali OTT release')).toBe('Ranabaali');
+    expect(extractTitle('Crazy Kalyanam: Anupama Parameswaran’s rom-com OTT release on Aha')).toBe('Crazy Kalyanam');
+    expect(extractTitle('Buzz: Anupama Parameswaran’s Crazy Kalyanam OTT release date')).toBe('Crazy Kalyanam');
+    expect(extractTitle('The Odyssey OTT: Christopher Nolan’s Epic streaming on Prime Video')).toBe('The Odyssey');
+    expect(extractTitle("India's first AI kids' movie 'Khushi' OTT release date")).toBe('Khushi');
+    expect(extractTitle('Kannada movie Premada Oorali released on OTT')).toBe('Premada Oorali');
+    expect(extractTitle('The Third Murder released on OTT')).toBe('The Third Murder');
+    expect(extractTitle('Tamil Debut Haiku OTT release date announced')).toBe('Haiku');
+    expect(extractTitle('O Saathi Re to arrive on OTT')).toBe('O Saathi Re');
+  });
+  it('drops court-case and other non-title headlines', () => {
+    expect(extractTitle('Madras High Court Refuses To Stop OTT release of film')).toBeUndefined();
+    expect(extractTitle('Madras High Court Rejects Plea To Restrain OTT release')).toBeUndefined();
+  });
+  it('still leaves real titles alone', () => {
+    expect(extractTitle('Hindi Medium OTT release date')).toBe('Hindi Medium');
+    expect(extractTitle("Rajinikanth's 'Jailer 2' now streaming on Prime Video")).toBe('Jailer 2');
+    expect(extractTitle('Kantara Chapter 1 now streaming on Prime Video')).toBe('Kantara Chapter 1');
+  });
+});

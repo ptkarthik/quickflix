@@ -192,4 +192,35 @@ export const extrasApi = {
     apiFetch(`/extras/${domain}/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => json<TitleExtra>(r)),
   lookup: (domain: string, id: string, force = false) => apiFetch(`/extras/${domain}/${id}/lookup${force ? '?force=true' : ''}`, { method: 'POST' }, 0).then(r => json<TitleExtra>(r)),
   ai: (domain: string, id: string, body: { language: string; tone: string }) => apiFetch(`/extras/${domain}/${id}/ai-oneliners`, post(body), 0).then(r => json<{ options: string[]; model: string }>(r)),
+  /** Reel talking points: hooks + timed pointers with sources (cached; `force` writes them again). */
+  talkingPoints: (domain: string, id: string, body: { length: PointsLength; lang: PointsLang; ai?: boolean }, force = false) =>
+    apiFetch(`/extras/${domain}/${id}/talking-points${force ? '?force=true' : ''}`, post(body), 0).then(r => json<TalkingPoints>(r)),
 };
+
+export type PointsLength = 60 | 90 | 180;
+export type PointsLang = 'en' | 'mix' | 'ta';
+export interface PointSource { label: string; url: string | null }
+export interface TalkingPoints {
+  title: string; year: number | null; kind: 'movie' | 'tv'; length: PointsLength; lang: PointsLang; builtAt: string;
+  ai: boolean; model?: string; message?: string;
+  hooks: Array<{ text: string; style: string }>;
+  sections: Array<{ id: string; title: string; seconds: number; points: Array<{ text: string; source?: PointSource | null }>; say?: string }>;
+  reelRefs: Array<{ title: string; channel: string; views: number; url: string }>;
+  /** everything found about the title, with sources */
+  facts: Array<{ topic: string; text: string; source: PointSource }>;
+  sources: PointSource[];
+  notes: string[];
+}
+
+/** Talking points as plain text — for your phone's notes or a teleprompter app. */
+export function talkingPointsText(t: TalkingPoints): string {
+  const lines = [`${t.title}${t.year ? ` (${t.year})` : ''} — Reel talking points (~${t.length === 180 ? '3 min' : `${t.length} s`})`, '', 'HOOKS'];
+  t.hooks.forEach((h, i) => lines.push(`${i + 1}. ${h.text}`));
+  for (const s of t.sections) {
+    lines.push('', `${s.title.toUpperCase()} — ~${s.seconds}s`);
+    s.points.forEach(p => lines.push(`• ${p.text}`));
+    if (s.say) lines.push(`  Say: “${s.say}”`);
+  }
+  if (t.sources.length) lines.push('', 'SOURCES', ...t.sources.map(s => `- ${s.label}${s.url ? `: ${s.url}` : ''}`));
+  return lines.join('\n');
+}

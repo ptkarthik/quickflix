@@ -116,9 +116,12 @@ const TRAILING_NOISE = new Set([
   'locks', 'lock', 'its', 'gets', 'get', 'finally', 'officially', 'reportedly', 'film', 'films', 'movie', 'movies',
   'series', 'web', 'show', 'on', 'which', 'tamil', 'telugu', 'malayalam', 'kannada', 'hindi', 'marathi', 'bengali',
   'dubbed', 'version', 'new', 'upcoming', 'release', 'now', 'is', 'has', 'set', 'confirmed', 'announced', 'date',
+  'released', 'arrive', 'arrives', 'to', 'debut', 'premieres',
 ]);
-const LEADING_NOISE = /^(?:exclusive|breaking|confirmed|official|watch|update|know|have you heard\??|is the|is|when is|where to watch|days before|ahead of|now streaming|streaming now|out now|ott)\s*[:\-|?]?\s+/i;
-const JUNK_IN_TITLE = /\b(when and where|here'?s|everything|all you need|explained|reportedly|crore|deal|box office|cost it|reacts|guide to|the best|starring|novel|adapted)\b|[;?]/i;
+const LEADING_NOISE = /^(?:exclusive|breaking|confirmed|official|watch|update|know|buzz|report|reports|have you heard\??|is the|is|when is|where to watch|days before|ahead of|now streaming|streaming now|out now|ott)\s*[:\-|?]?\s+/i;
+const JUNK_IN_TITLE = /\b(when and where|here'?s|everything|all you need|explained|reportedly|crore|deal|box office|cost it|reacts|guide to|the best|starring|novel|adapted|high court|supreme court|plea|petition|refuses to|rejects)\b|[;?]/i;
+// "Kannada movie Premada Oorali" / "Tamil debut Haiku" → the title after it (but "Hindi Medium" stays)
+const LANG_LEAD = /^(?:tamil|telugu|malayalam|kannada|hindi|marathi|bengali|punjabi|gujarati)\s+(?:debut\s+)?(?:movie|film|web series|series|debut)\s+/i;
 const BAD_START = /^(\d+\s|top\b|best\b|new\b|latest\b|this\b|friday\b|weekend\b|upcoming\b|how\b|why\b|what\b|which\b)/i;
 
 /**
@@ -146,7 +149,8 @@ export function extractTitle(headline: string): string | undefined {
   // 2) Unquoted: strip lead-ins and actor possessives, then take the shortest valid pattern match.
   const s = h
     .replace(LEADING_NOISE, '')
-    .replace(/^(?:[A-Z][\w.\-]*\s+){0,2}[A-Z][\w.\-]*['’]s\s+(?:(?:new|upcoming|latest)\s+)?(?:(?:web\s+)?series|film|movie|show)?\s*/, '');
+    // "Rajinikanth's" / "Vijay Deverakonda and Rashmika Mandanna’s Film" / "India's first AI kids' movie"
+    .replace(/^(?:[A-Z][\w.\-]*\s+){0,2}[A-Z][\w.\-]*(?:\s+(?:and|&)\s+(?:[A-Z][\w.\-]*\s+){0,2}[A-Z][\w.\-]*)?['’]s\s+(?:(?:new|upcoming|latest)\s+)?(?:(?:web\s+)?series|[Ff]ilm|[Mm]ovie|show)?\s*/, '');
   const patterns: RegExp[] = [
     /^(.{2,80}?)\s+(?:ott|digital)\s+(?:release|premiere|debut|date|streaming|rights|platform)/i,
     /^(.{2,80}?)\s+(?:is\s+)?(?:now\s+)?streaming\s+(?:on|from|now|in)\b/i,
@@ -166,6 +170,15 @@ export function extractTitle(headline: string): string | undefined {
 export function cleanTitle(raw: string): string | undefined {
   let t = raw.replace(LEADING_NOISE, '').replace(/^['"‘’“”\s]+|['"‘’“”\s:\-|,–]+$/g, '').trim();
 
+  // "first AI kids' movie 'Khushi" -> "Khushi" (the quoted name is the title)
+  const quoted = t.match(/(?:^|\s)['‘"“]([^'’"”‘“]{2,60})$/);
+  if (quoted) t = quoted[1].trim();
+  t = t.replace(LANG_LEAD, '');
+  // "The Odyssey OTT: Christopher Nolan’s Epic" -> "The Odyssey"
+  t = t.replace(/\s+OTT\b.*$/i, '').trim();
+  // "Crazy Kalyanam: Anupama Parameswaran’s rom-com" -> "Crazy Kalyanam"
+  t = t.replace(/\s*:\s+[^:]*['’]s\b.*$/, '').trim();
+
   // "Jailer 2: How an Early OTT Release..." -> "Jailer 2"
   t = t.replace(/\s*:\s+(how|why|what|when|where|here|is|did|will|the reason)\b.*$/i, '').trim();
 
@@ -177,6 +190,8 @@ export function cleanTitle(raw: string): string | undefined {
   if (t.length < 2 || t.length > 60) return undefined;
   if (t.split(/\s+/).length > 7) return undefined;
   if (JUNK_IN_TITLE.test(t) || BAD_START.test(t)) return undefined;
+  // a name, not a title: "Anupama Parameswaran’s" · a sentence fragment: "first AI kids…"
+  if (/['’]s$/.test(t) || /^[a-z]/.test(t)) return undefined;
   if (!/[A-Za-z\u0900-\u0dff]/.test(t)) return undefined;
   return t;
 }

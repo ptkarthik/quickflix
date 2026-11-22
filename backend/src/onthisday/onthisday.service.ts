@@ -52,7 +52,13 @@ export class OnThisDayService implements OnApplicationBootstrap, OnModuleDestroy
       return null;
     }
   }
-  private fresh = (c: DayCache | null) => !!c && Date.now() - new Date(c.fetchedAt).getTime() < STALE_DAYS * 86400000;
+  /** A day where Wikidata failed (down / network blip) is retried — after 30 min if empty, 2 h if partial — not kept for 14 days. */
+  private fresh = (c: DayCache | null) => {
+    if (!c) return false;
+    const age = Date.now() - new Date(c.fetchedAt).getTime();
+    if (c.errors?.length) return age < (c.people.length ? 2 * 3600000 : 30 * 60000); // part of it failed: try again soon
+    return age < STALE_DAYS * 86400000;
+  };
 
   private enqueue(mmdd: string, force = false, front = false) {
     if (!force && this.fresh(this.read(mmdd))) return;
@@ -149,8 +155,10 @@ export class OnThisDayService implements OnApplicationBootstrap, OnModuleDestroy
     }
     fs.mkdirSync(DIR, { recursive: true });
     const cache: DayCache = { mmdd, fetchedAt: new Date().toISOString(), people, errors };
-    // Don't overwrite a good day with an empty failed one.
-    if (people.length || !this.read(mmdd)) fs.writeFileSync(this.file(mmdd), JSON.stringify(cache));
+    // Don't overwrite a good day with a worse (partly failed) one — but do mark it as checked so it isn't retried in a loop.
+    const old = this.read(mmdd);
+    if (!old || !errors.length || people.length >= old.people.length) fs.writeFileSync(this.file(mmdd), JSON.stringify(cache));
+    else fs.writeFileSync(this.file(mmdd), JSON.stringify({ ...old, fetchedAt: cache.fetchedAt, errors: old.errors?.length ? old.errors : errors }));
     this.logger.log(`[OnThisDay] ${mmdd}: ${people.length} people in ${Math.round((Date.now() - t0) / 1000)} s${errors.length ? ` (${errors.join('; ')})` : ''}`);
   }
 

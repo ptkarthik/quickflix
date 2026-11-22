@@ -1,6 +1,7 @@
 /**
  * Pure helpers for Reels: the free music library and the ffmpeg command line.
  */
+import { REEL, Size, fitOnBlur } from './shape.util';
 
 export interface MusicTrack {
   id: string;
@@ -104,6 +105,8 @@ export interface ReelOptions {
   effect?: Effect;
   /** music: none, or a file given as an ffmpeg input */
   audio?: { path: string; start: number; volume: number; fadeOut: number } | null;
+  /** the video's shape (default the 9:16 Reel) */
+  size?: Size;
 }
 
 export const FPS = 30;
@@ -138,20 +141,18 @@ export function ffmpegArgs(slidePaths: string[], o: ReelOptions, outPath: string
   else args.push('-f', 'lavfi', '-t', String(total), '-i', 'anullsrc=r=44100:cl=stereo');
 
   const f: string[] = [];
+  const size = o.size || REEL;
   for (let i = 0; i < n; i++) {
     const frames = Math.round(o.durations[i] * FPS);
-    f.push(`[${i}:v]split=2[bg${i}][fg${i}]`);
-    f.push(`[bg${i}]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},gblur=sigma=40,eq=brightness=-0.18:saturation=1.1[bgb${i}]`);
     const style = o.motionStyle === 'alt' ? (i % 2 ? 'out' : 'in') : o.motionStyle || 'in';
     const zoom =
       style === 'out' ? `z='1.08-0.08*on/${frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
         : style === 'pan' ? `z='1.1':x='(iw-iw/zoom)*(${i % 2 ? '1-' : ''}on/${frames})':y='ih/2-(ih/zoom/2)'`
           : `z='1+0.07*on/${frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`;
-    const fg = o.motion
-      ? `[fg${i}]scale=2160:2700,zoompan=${zoom}:d=1:s=1080x1350:fps=${FPS}[fgz${i}]`
-      : `[fg${i}]scale=1080:1350[fgz${i}]`;
-    f.push(fg);
-    f.push(`[bgb${i}][fgz${i}]overlay=(W-w)/2:(H-h)/2:shortest=1,fps=${FPS},format=yuv420p,setsar=1,settb=1/${FPS}[v${i}]`);
+    // any picture (a 4:5 post slide, a 9:16 story slide) whole on a blurred copy of itself, in the video's shape;
+    // the slow move works on the whole frame (drawn twice the size so it doesn't wobble)
+    const move = o.motion ? `,zoompan=${zoom}:d=1:s=${size.w}x${size.h}:fps=${FPS}` : '';
+    f.push(fitOnBlur(`[${i}:v]`, size, `${move},fps=${FPS},format=yuv420p,setsar=1,settb=1/${FPS}[v${i}]`, `p${i}`, o.motion ? 2 : 1, 'gblur=sigma=40,eq=brightness=-0.18:saturation=1.1'));
   }
   const fx = effectFilter(o.effect);
   const VOUT = fx ? 'vraw' : 'vout';
@@ -174,7 +175,8 @@ export function ffmpegArgs(slidePaths: string[], o: ReelOptions, outPath: string
   } else f.push(`[${audioIndex}:a]anull[aout]`);
 
   args.push('-filter_complex', f.join(';'), '-map', '[vout]', '-map', '[aout]');
-  args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-profile:v', 'high', '-level', '4.1');
-  args.push('-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-t', total.toFixed(3), '-movflags', '+faststart', outPath);
+  args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-maxrate', '8M', '-bufsize', '16M', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-profile:v', 'high', '-level', '4.1');
+  // Instagram Reels spec: AAC ≤128 kbps, ≤48 kHz — above that the official upload fails ("Request processing failed")
+  args.push('-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2', '-t', total.toFixed(3), '-movflags', '+faststart', outPath);
   return args;
 }

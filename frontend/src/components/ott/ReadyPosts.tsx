@@ -1,17 +1,18 @@
 'use client';
 /* eslint-disable @next/next/no-img-element */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowUp, Check, CheckCircle2, Loader2, Pencil, RefreshCw, RotateCcw, Search, ShieldCheck, Trash2, X, Zap } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, Check, CheckCircle2, Loader2, Pencil, RefreshCw, RotateCcw, ShieldCheck, Trash2, X, Zap } from 'lucide-react';
 import { AiCaptionCopy, OTT_CTAS, OttRelease, addDays, ottApi, ottCtaOf, picksCaption, posterUrl, todayIst, weekStart, weeklyCaption } from '@/lib/ott';
 import { CinemaRelease, cinemaApi } from '@/lib/cinema';
 import { CINEMA_CTAS, CinemaPostKind, cinemaDateLine, cinemaListCaption, ctaOf, recentDateChange } from '@/lib/cinemaCaptions';
-import { WORLD_CTAS, WorldTitle, scoreLabel, worldApi, worldCtaOf, worldListCaption } from '@/lib/world';
+import { WORLD_CTAS, WorldTitle, awardLabel, ratingLabel, worldApi, worldCtaOf, worldListCaption } from '@/lib/world';
 import { CINEMA_DOMAIN, OTT_DOMAIN, PostItem, WORLD_DOMAIN, cinemaPostItem, worldPostItem } from '@/lib/postDomain';
 import { DEFAULT_CHOICE, ThemeChoice } from '@/lib/themes';
-import { Desk, Dropped, ReadyInput, ReadyPost, ReadyStatus, buildCinema, buildOtt, buildWorld, cinemaMisfit, keepPeriods, ottMisfit, readyApi, usable, worldMisfit } from '@/lib/readyPosts';
+import { Desk, Dropped, ReadyInput, ReadyPost, ReadyStatus, buildCinema, buildOtt, buildWorld, cinemaMisfit, keepPeriods, ottMisfit, readyApi, usable, worldMisfit, worldPresetOf } from '@/lib/readyPosts';
 import { SlideBrand } from './OttSlides';
 import { CarouselComposer, CustomSlide, TitleSlideExtras } from './CarouselComposer';
 import { ClickToScroll } from './ClickToScroll';
+import { TitleFinder } from './TitleFinder';
 
 type Row = Omit<ReadyPost, 'status'> & { status: ReadyStatus };
 const DOMAIN = { ott: OTT_DOMAIN, cinema: CINEMA_DOMAIN, world: WORLD_DOMAIN };
@@ -130,7 +131,10 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
     );
   }
 
-  const todo = (rows || []).filter(r => r.status === 'READY' || r.status === 'NEEDS_OK');
+  // posts from an earlier week/day are only still here because you edited them — mark them and put them last
+  const current = new Set(keepPeriods(desk, today));
+  const isOld = (r: Row) => !current.has(r.periodKey);
+  const todo = (rows || []).filter(r => r.status === 'READY' || r.status === 'NEEDS_OK').sort((a, b) => Number(isOld(a)) - Number(isOld(b)));
   const posted = (rows || []).filter(r => r.status === 'POSTED').sort((a, b) => (b.postedAt || '').localeCompare(a.postedAt || ''));
   const shown = view === 'posted' ? posted : todo;
   const groups = ['All', ...new Set(todo.map(r => r.group))];
@@ -179,17 +183,17 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3">
-          {list.map(r => <ReadyCard key={r.id} r={r} onOpen={() => setOpenId(r.id)} onDelete={() => dismiss(r)} />)}
+          {list.map(r => <ReadyCard key={r.id} r={r} old={view === 'todo' && isOld(r)} onOpen={() => setOpenId(r.id)} onDelete={() => dismiss(r)} />)}
         </div>
       )}
     </div>
   );
 }
 
-function ReadyCard({ r, onOpen, onDelete }: { r: Row; onOpen: () => void; onDelete: () => void }) {
+function ReadyCard({ r, old, onOpen, onDelete }: { r: Row; old?: boolean; onOpen: () => void; onDelete: () => void }) {
   const pics = (r.preview || []).slice(0, 5);
   return (
-    <div className={`group flex flex-col rounded-xl border bg-slate-900/70 p-3 ${r.status === 'NEEDS_OK' ? 'border-amber-700/60' : r.status === 'POSTED' ? 'border-emerald-800/60' : 'border-slate-800 hover:border-slate-600'}`}>
+    <div className={`group flex flex-col rounded-xl border bg-slate-900/70 p-3 ${old ? 'opacity-60 ' : ''}${r.status === 'NEEDS_OK' ? 'border-amber-700/60' : r.status === 'POSTED' ? 'border-emerald-800/60' : 'border-slate-800 hover:border-slate-600'}`}>
       <button onClick={onOpen} className="text-left space-y-2">
         <div className="flex h-24 gap-1 overflow-hidden rounded-md bg-slate-950">
           {pics.length === 0 && <div className="flex-1" />}
@@ -207,6 +211,7 @@ function ReadyCard({ r, onOpen, onDelete }: { r: Row; onOpen: () => void; onDele
         {r.status === 'NEEDS_OK' && <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-300">Needs your OK</span>}
         {r.status === 'POSTED' && <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-emerald-300">Posted {r.postedAt ? new Date(r.postedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : ''}</span>}
         {r.edited && <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-sky-300">Edited by you</span>}
+        {old && <span className="rounded bg-red-500/20 px-1.5 py-0.5 text-red-300" title={`Made for ${r.windowFrom && r.windowTo ? `${r.windowFrom} – ${r.windowTo}` : `the week of ${r.periodKey}`} — kept only because you edited it. Its “this week” dates are out of date; delete it or check before posting.`}>Out of date · {r.windowFrom ? r.windowFrom.slice(5) : r.periodKey.slice(5)}</span>}
         {r.dropped.length > 0 && <span className="rounded bg-red-500/20 px-1.5 py-0.5 text-red-300" title={r.dropped.map(d => `${d.title}: ${d.why}`).join('\n')}>{r.dropped.length} dropped</span>}
         <span className="ml-auto flex gap-1 opacity-70 group-hover:opacity-100">
           {r.permalink && <a href={r.permalink} target="_blank" rel="noreferrer" className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-200 hover:bg-slate-700">View</a>}
@@ -246,8 +251,7 @@ function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand, extraT
   const [status, setStatus] = useState<ReadyStatus>(post.status);
   const [save, setSave] = useState<'saved' | 'saving' | 'error' | null>(null);
   const [world, setWorld] = useState<Map<string, WorldTitle>>(new Map());
-  const [q, setQ] = useState('');
-  const [hits, setHits] = useState<PostItem[]>([]);
+  const [finder, setFinder] = useState(true);
   const [busy, setBusy] = useState(false);
 
   // World titles: load the post's titles
@@ -288,22 +292,19 @@ function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand, extraT
   }, [editKey]);
 
   const move = (i: number, d: -1 | 1) => setIds(xs => { const n = [...xs]; const j = i + d; if (j < 0 || j >= n.length) return xs; [n[i], n[j]] = [n[j], n[i]]; return n; });
-  const remove = (id: string) => setIds(xs => xs.filter(x => x !== id));
+  /** "Top 3 …" / "3 movies worth…" follow the number of titles (only that number changes) */
+  const recount = (from: number, to: number) => {
+    if (from === to) return;
+    const re = new RegExp(`(^|\\D)${from}(?=\\D|$)`);
+    const words = (x: string) => x.replace(/\b1 (movies|titles|films)\b/, (_, w: string) => `1 ${w.slice(0, -1)}`).replace(/\b(\d+) (movie|title|film)\b(?!s)/, (m0, n: string, w: string) => (n === '1' ? m0 : `${n} ${w}s`));
+    setHeading(h => h.replace(re, `$1${to}`));
+    setSub(x => words(x.replace(re, `$1${to}`)));
+  };
+  const remove = (id: string) => { if (ids.includes(id)) recount(ids.length, ids.length - 1); setIds(xs => xs.filter(x => x !== id)); };
   const addId = (it: PostItem) => {
     if (it.world) setWorld(m => new Map(m).set(it.world!.id, it.world!));
+    if (!ids.includes(it.id)) recount(ids.length, ids.length + 1);
     setIds(xs => (xs.includes(it.id) ? xs : [...xs, it.id]));
-    setQ(''); setHits([]);
-  };
-  const search = async (text: string) => {
-    setQ(text);
-    const f = text.trim().toLowerCase();
-    if (f.length < 2) { setHits([]); return; }
-    if (desk === 'ott') setHits(allOtt.filter(r => usable(r) && r.title.toLowerCase().includes(f)).slice(0, 8) as PostItem[]);
-    else if (desk === 'cinema') setHits(allCinema.filter(r => usable(r) && r.title.toLowerCase().includes(f)).slice(0, 8).map(cinemaPostItem));
-    else {
-      const res = await worldApi.list({ q: text.trim(), take: 8, sort: 'score' }).catch(() => null);
-      setHits((res?.items || []).map(worldPostItem));
-    }
   };
 
   const unapproved: Array<{ id: string; title: string; year?: number | null }> = ids
@@ -355,10 +356,14 @@ function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand, extraT
   const caption = (ordered: PostItem[], ai: AiCaptionCopy | null) => {
     if (desk === 'ott') return style === 'weekly' ? headLine(weeklyCaption(ordered, from, to, brand.handle, extraTags, ai, cta)) : picksCaption(ordered, heading, notes, brand.handle, extraTags, ai, cta);
     if (desk === 'cinema') return headLine(cinemaListCaption(cinemaKind, ordered, { from, to, month: (post.windowFrom || today).slice(0, 7), heading, notes, handle: brand.handle, extraTags, cta, today, ai }));
-    return worldListCaption(ordered.map(o => o.world!).filter(Boolean), { heading, notes, numbered, handle: brand.handle, extraTags, cta, ai });
+    return worldListCaption(ordered.map(o => o.world!).filter(Boolean), { heading, notes, numbered, handle: brand.handle, extraTags, cta, ai, ratingBy: worldPresetOf(post.templateId)?.ratingBy, showAwards: !!worldPresetOf(post.templateId)?.awards });
   };
   const titleExtras = (r: PostItem, rank: number): TitleSlideExtras => {
-    if (desk === 'world') return { rank: numbered ? rank : undefined, note: notes[r.id] || undefined, ratingText: r.world ? scoreLabel(r.world) : undefined };
+    if (desk === 'world') {
+      const pre = worldPresetOf(post.templateId);
+      const award = pre?.awards && r.world ? awardLabel(r.world) : '';
+      return { rank: numbered ? rank : undefined, note: notes[r.id] || award || undefined, ratingText: r.world ? ratingLabel(r.world, pre?.ratingBy) : undefined };
+    }
     if (desk === 'ott') return numbered ? { rank, note: notes[r.id] } : { note: notes[r.id] || undefined };
     const ch = cinemaKind === 'postponed' ? recentDateChange(r.cinema, today) : null;
     const day = (d?: string | null) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }) : '');
@@ -446,25 +451,14 @@ function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand, extraT
             })}
           </ol>
         </ClickToScroll>
-        <div className="relative">
-          <div className="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-950 px-2">
-            <Search className="w-3.5 h-3.5 text-slate-500" />
-            <input value={q} onChange={e => search(e.target.value)} placeholder={desk === 'world' ? 'Add a title — search the database…' : 'Add a title from this desk…'} className="w-full bg-transparent py-1.5 text-sm outline-none" />
-          </div>
-          {hits.length > 0 && (
-            <ul className="mt-1 space-y-0.5 rounded-md border border-slate-700 bg-slate-950 p-1">
-              {hits.map(h => (
-                <li key={h.id}>
-                  <button onClick={() => addId(h)} disabled={ids.includes(h.id)} className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-slate-800 disabled:opacity-40">
-                    {h.posterPath ? <img src={posterUrl(h.posterPath, 'w342') || ''} alt="" className="h-9 w-6 rounded object-cover" /> : <span className="h-9 w-6 rounded bg-slate-800" />}
-                    <span className="flex-1 truncate">{h.title}{h.world?.year ? ` (${h.world.year})` : ''}</span>
-                    {h.world && <span className="text-[10px] text-slate-500">{scoreLabel(h.world)}{h.world.status !== 'APPROVED' ? ' · not approved' : ''}</span>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+      </section>
+
+      <section className="space-y-2 rounded-xl border border-indigo-900/60 bg-slate-900/60 p-4">
+        <button onClick={() => setFinder(v => !v)} className="flex w-full items-center justify-between text-left">
+          <span className="text-xs font-bold uppercase tracking-wider text-slate-400">➕ Find titles to add</span>
+          <span className="text-[11px] text-slate-500">{finder ? 'Hide' : 'Show'}</span>
+        </button>
+        {finder && <TitleFinder desk={desk} templateId={post.templateId} windowFrom={post.windowFrom} windowTo={post.windowTo} inPost={ids} onAdd={addId} ott={allOtt} cinema={allCinema} />}
       </section>
     </>
   );

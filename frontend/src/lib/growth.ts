@@ -38,6 +38,8 @@ export interface GrowthData {
     unit: string;
     within: string | null;
     byFormat: Group[]; byKind: Group[]; byWeekday: Group[]; byDaypart: Group[]; byHashtags: Group[]; byLength: Group[];
+    /** your best day + time so far and when it next comes round (IST) */
+    bestSlot?: { weekday: string; daypart: string; posts: { weekday: number; daypart: number }; next: string } | null;
     findings: Finding[];
     top: PostStats[];
   };

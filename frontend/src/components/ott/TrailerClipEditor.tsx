@@ -1,10 +1,67 @@
 'use client';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Link2, Loader2, Play, Plus, Scissors, Upload, Wand2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, LayoutTemplate, Link2, Loader2, Play, Plus, Scissors, Upload, Wand2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { ReelTemplate, templatesApi } from '@/lib/reelTemplates';
 import { TrailerTitle, YouTubeMarker } from './YouTubeMarker';
 
 export interface Clip { start: number; end: number }
+
+/**
+ * Cut the trailer like a template made from a viral Short: the same shot lengths in the same order (stretched to
+ * the Reel length you choose); the app picks the moments (shot changes + loudness, no AI).
+ */
+function TemplateCut({ file, hasClips, onClips, onNote }: { file: File; hasClips: boolean; onClips: (c: Clip[]) => void; onNote: (n: string | null) => void }) {
+  const [list, setList] = useState<ReelTemplate[] | null>(null);
+  const [id, setId] = useState('');
+  const [seconds, setSeconds] = useState(0);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { templatesApi.list().then(l => { setList(l); if (l[0]) setId(l[0].id); }).catch(() => setList([])); }, []);
+  if (!list) return null;
+  if (!list.length) return <p className="text-[11px] text-slate-500">Tip: open <b>Viral reels</b> → <b>Make template</b> on a Short you like — then you can cut this trailer to the same rhythm here.</p>;
+  const t = list.find(x => x.id === id) || list[0];
+  const cut = async () => {
+    if (hasClips && !window.confirm('Replace your clips with the template’s cuts?')) return;
+    setBusy(true);
+    onNote(null);
+    try {
+      const { lengths } = await templatesApi.rhythm(t.id, seconds || undefined);
+      if (!lengths.length) throw new Error('This template has no cuts to follow (one long shot) — pick another.');
+      const fd = new FormData();
+      fd.append('video', file, file.name);
+      fd.append('options', JSON.stringify({ lengths, style: t.shots.length / t.duration > 0.5 ? 'action' : 'balanced' }));
+      const res = await apiFetch('/reels/trailer/auto', { method: 'POST', body: fd }, 0);
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.message || `Failed (${res.status})`);
+      const picked: Clip[] = j.clips || [];
+      onClips(picked);
+      const total = picked.reduce((a, c) => a + (c.end - c.start), 0);
+      onNote(picked.length
+        ? `Cut like “${t.title.slice(0, 50)}”: ${picked.length} shots, ${total.toFixed(1)} s${picked.length < lengths.length ? ` (the trailer had room for ${picked.length} of ${lengths.length})` : ''}. Hook: ${t.hook.pattern || t.hook.text || '—'}`
+        : 'Couldn’t find moments in this video for that rhythm — try another template.');
+    } catch (e) {
+      onNote(e instanceof Error ? e.message : 'Cutting failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const sel = 'rounded-md bg-slate-950 border border-slate-700 px-2 py-1 text-xs';
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-fuchsia-900/60 bg-fuchsia-950/20 px-2 py-1.5 text-xs">
+      <button onClick={cut} disabled={busy} className="flex items-center gap-1 rounded-md bg-fuchsia-700 hover:bg-fuchsia-600 disabled:opacity-50 px-2.5 py-1.5 text-white">
+        {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LayoutTemplate className="w-3.5 h-3.5" />} {busy ? 'Cutting to the rhythm…' : 'Cut like a template'}
+      </button>
+      <select value={t.id} onChange={e => setId(e.target.value)} className={`${sel} max-w-64`} title="Templates you made in Viral reels">
+        {list.map(x => <option key={x.id} value={x.id}>{x.title.slice(0, 60)} · {x.shots.length} shots · {Math.round(x.duration)}s</option>)}
+      </select>
+      <select value={seconds} onChange={e => setSeconds(Number(e.target.value))} className={sel} title="How long your Reel's trailer part should be">
+        <option value={0}>Same length ({Math.round(t.duration)} s)</option>
+        {[15, 20, 30, 45, 60, 90].map(s => <option key={s} value={s}>{s} s</option>)}
+      </select>
+      <span className="text-[11px] text-slate-500">same shot lengths in the same order · no AI</span>
+    </div>
+  );
+}
 
 const fmt = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 
@@ -89,7 +146,7 @@ export function TrailerClipEditor({ file, onFile, clips, onClips, titles = [] }:
   };
 
   const now = () => ref.current?.currentTime ?? 0;
-  const add = (c: Clip) => onClips([...clips, { start: Math.max(0, +c.start.toFixed(2)), end: +Math.min(c.end, duration || c.end).toFixed(2) }].slice(0, 12));
+  const add = (c: Clip) => onClips([...clips, { start: Math.max(0, +c.start.toFixed(2)), end: +Math.min(c.end, duration || c.end).toFixed(2) }].slice(0, 40));
   const play = (c: Clip) => {
     const v = ref.current;
     if (!v) return;
@@ -142,7 +199,7 @@ export function TrailerClipEditor({ file, onFile, clips, onClips, titles = [] }:
         onTimeUpdate={e => { if (stopAt.current != null && e.currentTarget.currentTime >= stopAt.current) { e.currentTarget.pause(); stopAt.current = null; } }} />
       <div className="flex flex-wrap items-center gap-2">
         <button onClick={() => { const t = now(); add({ start: t, end: t + len }); }} className="flex items-center gap-1 rounded-md bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1.5 text-white"><Plus className="w-3.5 h-3.5" /> Add clip from here</button>
-        <select value={len} onChange={e => setLen(Number(e.target.value))} className={sel} title="Clip length">{[1.5, 2, 3, 4, 5, 6, 8].map(v => <option key={v} value={v}>{v} s</option>)}</select>
+        <select value={len} onChange={e => setLen(Number(e.target.value))} className={sel} title="Clip length">{[1.5, 2, 3, 4, 5, 6, 8, 10].map(v => <option key={v} value={v}>{v} s</option>)}</select>
         <span className="text-slate-600">or</span>
         {markStart == null
           ? <button onClick={() => setMarkStart(now())} className="flex items-center gap-1 rounded-md bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5"><Scissors className="w-3.5 h-3.5" /> Mark start</button>
@@ -161,6 +218,7 @@ export function TrailerClipEditor({ file, onFile, clips, onClips, titles = [] }:
         </select>
         <span className="text-[11px] text-slate-500">each ≈ {len} s · no AI — uses shot changes + loudness</span>
       </div>
+      <TemplateCut file={file} hasClips={clips.length > 0} onClips={onClips} onNote={setAutoNote} />
       {autoNote && <p className="text-[11px] text-violet-300">{autoNote}</p>}
       <ul className="space-y-1">
         {clips.map((c, i) => (

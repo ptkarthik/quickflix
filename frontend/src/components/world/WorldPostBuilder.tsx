@@ -8,7 +8,7 @@ import { ArrowDown, ArrowUp, Check, Loader2, RefreshCw, X } from 'lucide-react';
 import { posterUrl } from '@/lib/ott';
 import { WORLD_DOMAIN, worldPostItem } from '@/lib/postDomain';
 import {
-  WORLD_CTAS, WorldFacets, WorldFilter, WorldKind, WorldTitle, langName, scoreLabel, streamingIn, suggestHeading, worldApi, worldCtaOf, worldListCaption,
+  RATING_BYS, RatingBy, WORLD_CTAS, WorldFacets, WorldFilter, WorldKind, WorldTitle, awardLabel, langName, ratingLabel, scoreLabel, streamingIn, suggestHeading, worldApi, worldCtaOf, worldListCaption,
 } from '@/lib/world';
 import { SlideBrand } from '@/components/ott/OttSlides';
 import { SinglePostEditor } from '@/components/ott/SinglePostEditor';
@@ -58,6 +58,9 @@ export function WorldPostBuilder({ initialSingle, facets, onChanged }: { initial
   const [subEdited, setSubEdited] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [numbered, setNumbered] = useState(true);
+  /** which rating the slides & caption show (a preset sets it; you can change it) */
+  const [ratingBy, setRatingBy] = useState<RatingBy>('auto');
+  const [showAwards, setShowAwards] = useState(false);
   const [cta, setCta] = useState('watched');
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -141,6 +144,8 @@ export function WorldPostBuilder({ initialSingle, facets, onChanged }: { initial
     setNotes({});
     setPreset(p);
     setHeadingEdited(null);
+    setRatingBy(p.ratingBy || 'auto');
+    setShowAwards(!!p.awards);
     setN(p.n);
     setFilter(presetFilter(p));
     const r = await worldApi.list({ ...presetFilter(p), take: 60 }).catch(() => null);
@@ -186,8 +191,8 @@ export function WorldPostBuilder({ initialSingle, facets, onChanged }: { initial
 
   const kindWordOf = (n: number) => (filter.kind === 'tv' ? 'series' : filter.kind === 'movie' ? (n === 1 ? 'movie' : 'movies') : n === 1 ? 'title' : 'titles');
   const kindWord = kindWordOf(picks.length);
-  const coverKicker = kickerEdited ?? (filter.kind === 'tv' ? 'Series picks' : filter.kind === 'movie' ? 'Movie picks' : 'Our picks');
-  const coverSub = subEdited ?? `${picks.length} ${kindWord} worth your time`;
+  const coverKicker = kickerEdited ?? preset?.kicker ?? (filter.kind === 'tv' ? 'Series picks' : filter.kind === 'movie' ? 'Movie picks' : 'Our picks');
+  const coverSub = subEdited ?? (preset?.sub && picks.length ? preset.sub.replace('{n}', String(picks.length)) : `${picks.length} ${kindWord} worth your time`);
   const controls = (
     <>
       <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4">
@@ -250,6 +255,12 @@ export function WorldPostBuilder({ initialSingle, facets, onChanged }: { initial
           onReset={() => { setHeadingEdited(null); setKickerEdited(null); setSubEdited(null); }}
         />
         <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={numbered} onChange={e => setNumbered(e.target.checked)} /> Numbered ranking (1, 2, 3…)</label>
+        <label className="flex items-center gap-2 text-xs text-slate-300">Rating shown
+          <select value={ratingBy} onChange={e => setRatingBy(e.target.value as RatingBy)} className="rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-xs text-white">
+            {RATING_BYS.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={showAwards} onChange={e => setShowAwards(e.target.checked)} /> Show awards won (🏆, when known)</label>
         {picks.length === 0 && <p className="text-sm text-slate-500">Add titles above, or use “Add top {n}”.</p>}
         <ol className="space-y-2">
           {picks.map((t, i) => (
@@ -288,16 +299,16 @@ export function WorldPostBuilder({ initialSingle, facets, onChanged }: { initial
         brand={brand}
         controlsTop={<>{modeSwitch}<PresetGallery activeId={preset?.id || null} n={n} onN={setN} onPick={pickPreset} />{brandSection}</>}
         controls={controls}
-        cover={{ kicker: coverKicker, heading, subheading: subEdited ?? `${items.length} ${kindWordOf(items.length)} worth your time` }}
+        cover={{ kicker: coverKicker, heading, subheading: subEdited ?? (preset?.sub && items.length ? preset.sub.replace('{n}', String(items.length)) : `${items.length} ${kindWordOf(items.length)} worth your time`) }}
         outroLine={worldCtaOf(cta).outro}
         titleExtras={(r, rank) => {
           const w = r.world!;
-          return { rank: numbered ? rank : undefined, note: notes[w.id] || undefined, ratingText: scoreLabel(w) };
+          return { rank: numbered ? rank : undefined, note: notes[w.id] || (showAwards ? awardLabel(w) : '') || undefined, ratingText: ratingLabel(w, ratingBy) };
         }}
         includeOutro={includeOutro} setIncludeOutro={setIncludeOutro}
         hideCover={hideCover} setHideCover={setHideCover}
         customSlides={customSlides} setCustomSlides={setCustomSlides}
-        captionTemplate={(ordered, ai) => worldListCaption(ordered.map(o => o.world!).filter(Boolean), { heading, notes, numbered, handle: brand.handle, extraTags, cta, ai })}
+        captionTemplate={(ordered, ai) => worldListCaption(ordered.map(o => o.world!).filter(Boolean), { heading, notes, numbered, handle: brand.handle, extraTags, cta, ai, ratingBy, showAwards })}
         aiRequest={(ordered, tone, language) => WORLD_DOMAIN.aiCaption({ kind: 'picks', releaseIds: ordered.map(r => r.id), tone, language, heading })}
         captionKey="bulk"
         publishKind="world-picks"

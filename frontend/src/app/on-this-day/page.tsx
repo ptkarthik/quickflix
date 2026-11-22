@@ -95,6 +95,60 @@ function FilmCard({ f, checked, onMake }: { f: DayFilm; checked: boolean; onMake
   );
 }
 
+/** The headline name of a day: the best-known Tamil person, else the best-known Indian one (Wikipedia links = how known). */
+function topName(d: DayData): string | null {
+  const all = [...d.birthdays, ...d.remembering].sort((a, b) => b.sitelinks - a.sitelinks);
+  return (all.find(p => p.industry === 'ta') || all.find(p => p.scope === 'india'))?.name || null;
+}
+
+/**
+ * The next 7 days at a glance — how many birthdays, remembrance days and milestone anniversaries, and the
+ * biggest Tamil name — so you can plan posts ahead. Click a day to open it.
+ */
+function WeekAhead({ selected, onPick, current }: { selected: string; onPick: (d: string) => void; current: DayData | null }) {
+  const [fetched, setFetched] = useState<Record<string, DayData | null>>({});
+  const start = todayIso();
+  // the open day comes from the page; the others load one at a time once it's in (so they never slow it down)
+  const days: Record<string, DayData | null> = current ? { ...fetched, [current.date.slice(0, 10)]: current } : fetched;
+  const started = !!current;
+  useEffect(() => {
+    if (!started) return;
+    let live = true;
+    (async () => {
+      for (let i = 0; i < 7 && live; i++) {
+        const d = shift(start, i);
+        const r = await onThisDayApi.get(d).catch(() => null);
+        if (live) setFetched(m => ({ ...m, [d]: r }));
+      }
+    })();
+    return () => { live = false; };
+  }, [start, started]);
+  return (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+      {Array.from({ length: 7 }, (_, i) => shift(start, i)).map(d => {
+        const x = days[d];
+        const name = x?.ready ? topName(x) : null;
+        const weekday = new Date(`${d}T12:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+        return (
+          <button key={d} type="button" onClick={() => onPick(d)}
+            className={`rounded-lg border px-2.5 py-2 text-left text-xs ${d === selected ? 'border-indigo-400 bg-indigo-950/50' : 'border-slate-800 bg-slate-900/60 hover:border-slate-600'}`}>
+            <div className="font-semibold text-white">{d === start ? 'Today' : weekday}</div>
+            {x === undefined ? <div className="text-slate-500">…</div>
+              : x === null ? <div className="text-amber-400">didn’t load</div>
+                : !x.ready ? <div className="text-slate-500">preparing…</div>
+                  : (
+                    <>
+                      <div className="text-slate-400">🎂 {x.birthdays.length} · 🌸 {x.remembering.length} · ⭐ {x.films.filter(f => f.milestone).length}</div>
+                      {name && <div className="truncate text-orange-300" title={name}>{name}</div>}
+                    </>
+                  )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function OnThisDayPage() {
   const [date, setDate] = useState(todayIso);
   const [data, setData] = useState<DayData | null>(null);
@@ -143,6 +197,8 @@ export default function OnThisDayPage() {
           {date !== todayIso() && <button onClick={() => setDate(todayIso())} className="rounded-md bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 text-sm">Today</button>}
         </div>
       </div>
+
+      <WeekAhead selected={date} onPick={setDate} current={data} />
 
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
         <span className="text-base font-semibold text-white">{fmtDay(date, false)}</span>

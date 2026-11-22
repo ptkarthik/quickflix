@@ -148,7 +148,7 @@ export function FacebookPhotoPublish({ renderImages, caption, kind, releaseId, d
 }
 
 /** Reel → Facebook Reel and/or YouTube Short (inside the Reel maker, after the video is made). */
-export function VideoPublish({ video, caption, defaultTitle, kind, releaseId }: { video: Blob; caption: string; defaultTitle: string; kind: string; releaseId?: string }) {
+export function VideoPublish({ video, caption, defaultTitle, kind, releaseId, coverAt }: { video: Blob; caption: string; defaultTitle: string; kind: string; releaseId?: string; /** seconds into the video for the Instagram cover (the post's cover slide) */ coverAt?: number | null }) {
   const [status, reload] = useStatus();
   const fb = status?.facebook;
   const yt = status?.youtube;
@@ -211,7 +211,7 @@ export function VideoPublish({ video, caption, defaultTitle, kind, releaseId }: 
             const ch = confirm.channel;
             try {
               const r = ch === 'instagram'
-                ? await ottApi.instagramReel(video, { caption, kind, releaseId, requestId: confirm.requestId, shareToFeed })
+                ? await ottApi.instagramReel(video, { caption, kind, releaseId, requestId: confirm.requestId, shareToFeed, coverMs: coverAt != null ? coverAt * 1000 : undefined })
                 : ch === 'facebook'
                   ? await publishApi.facebookReel(video, { caption, kind, releaseId, requestId: confirm.requestId })
                   : await publishApi.youtubeShort(video, { title, description: caption, privacy, kind, releaseId, requestId: confirm.requestId });

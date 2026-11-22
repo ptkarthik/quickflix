@@ -18,6 +18,18 @@ export class ExtrasController {
     return this.extras.whereToWatch(domain, id, force === 'true');
   }
 
+  /** Where to watch in India for many titles (grid labels): {ids} → id → services | 'pending' | 'unlinked' */
+  @Post(':domain/where-batch')
+  whereBatch(@Param('domain') domain: string, @Body() body: { ids?: unknown }) {
+    return this.extras.whereBatch(domain, body?.ids);
+  }
+
+  /** your own check: {platform: "Netflix"} = Tamil audio there · {none: true} = checked, no Tamil · {} = clear */
+  @Post(':domain/:id/tamil')
+  tamil(@Param('domain') domain: string, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+    return this.extras.setTamil(domain, id, body || {});
+  }
+
   @Post(':domain/batch')
   batch(@Param('domain') domain: string, @Body() body: { ids: string[] }) {
     return this.extras.batch(domain, body?.ids || []);
@@ -43,6 +55,12 @@ export class ExtrasController {
   @Post(':domain/:id/lookup')
   lookup(@Param('domain') domain: string, @Param('id') id: string, @Query('force') force?: string) {
     return this.extras.lookup(domain, id, force === 'true');
+  }
+
+  /** Reel talking points: hooks + timed pointers (story, performances, characters, craft, legacy …) with sources. Body {length: 60|90|180, lang: en|mix, ai?}. */
+  @Post(':domain/:id/talking-points')
+  talkingPoints(@Param('domain') domain: string, @Param('id') id: string, @Body() body: Record<string, unknown>, @Query('force') force?: string) {
+    return this.extras.talkingPoints(domain, id, body || {}, force === 'true');
   }
 
   @Post(':domain/:id/ai-oneliners')

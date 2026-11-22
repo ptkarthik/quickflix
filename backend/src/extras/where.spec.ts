@@ -36,7 +36,7 @@ describe('where to watch', () => {
 
   it('cleans service names', () => {
     expect(cleanServiceName('Amazon Prime Video')).toBe('Prime Video');
-    expect(cleanServiceName('Lionsgate Play Amazon Channel')).toBe('Lionsgate Play');
+    expect(cleanServiceName('Lionsgate Play Amazon Channel')).toBe('Lionsgate Play (Prime add-on)'); // paid on top of Prime — not included
   });
 
   it('checks links: licensed / youtube / unknown', () => {
@@ -47,5 +47,37 @@ describe('where to watch', () => {
     expect(checkSourceLink('https://some-movies-download.example/film').verdict).toBe('unknown');
     expect(checkSourceLink('https://evilnetflix.com/x').verdict).toBe('unknown');
     expect(checkSourceLink('not a link').verdict).toBe('invalid');
+  });
+});
+
+import { isAddOn } from './where.util';
+describe('Where to watch — add-on channels are never shown as the main service', () => {
+  it('names Prime / Apple TV add-ons, merges ad tiers', () => {
+    expect(cleanServiceName('MGM Plus Amazon Channel')).toBe('MGM Plus (Prime add-on)');
+    expect(cleanServiceName('Lionsgate Play Apple TV Channel')).toBe('Lionsgate Play (Apple TV add-on)');
+    expect(cleanServiceName('Amazon Prime Video with Ads')).toBe('Prime Video');
+    expect(cleanServiceName('Amazon Prime Video Free with Ads')).toBe('Prime Video (free with ads)');
+    expect(cleanServiceName('Netflix basic with Ads')).toBe('Netflix');
+    expect(isAddOn('MUBI (Prime add-on)')).toBe(true);
+    expect(isAddOn('Prime Video')).toBe(false);
+  });
+  it('lists the main services before add-ons', () => {
+    const w = parseWhere({ results: { IN: { flatrate: [{ provider_name: 'MGM Plus Amazon Channel', display_priority: 1 }, { provider_name: 'Netflix', display_priority: 5 }] } } });
+    expect(w.stream.map(s => s.name)).toEqual(['Netflix', 'MGM Plus (Prime add-on)']);
+  });
+});
+
+import { tamilLabel } from './where.util';
+describe('Where to watch — the Tamil label', () => {
+  const at = '2026-11-22T05:00:00Z';
+  it('goes from the strongest proof to the weakest, and never guesses', () => {
+    expect(tamilLabel({ language: 'te', mark: { platform: 'Netflix', at } })).toMatchObject({ kind: 'verified', platform: 'Netflix' });
+    expect(tamilLabel({ language: 'ta' })).toMatchObject({ kind: 'original' });
+    expect(tamilLabel({ language: 'te', mark: { none: true, at }, trailer: { name: 'RRR Trailer (Tamil)', url: 'u' } })).toMatchObject({ kind: 'none' });
+    expect(tamilLabel({ language: 'te', dubAnnounced: { platform: 'Prime Video' } })).toMatchObject({ kind: 'dub', platform: 'Prime Video' });
+    expect(tamilLabel({ language: 'kn', alsoIn: 'te,ta,hi' })).toMatchObject({ kind: 'dub' });
+    expect(tamilLabel({ language: 'te', trailer: { name: 'RRR Trailer (Tamil)', url: 'u' } })?.why).toContain('Official Tamil trailer');
+    expect(tamilLabel({ language: 'en' })).toBeNull();
+    expect(tamilLabel({ language: 'hi', alsoIn: 'te' })).toBeNull();
   });
 });

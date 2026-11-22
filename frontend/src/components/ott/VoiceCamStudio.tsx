@@ -6,7 +6,7 @@ import { apiFetch } from '@/lib/api';
 
 type Shape = 'circle' | 'box';
 type Pos = 'tr' | 'tl' | 'br' | 'bl' | 'bc';
-export interface ReelResult { blob: Blob; url: string; mb: number; seconds: string; credit: string }
+export interface ReelResult { blob: Blob; url: string; mb: number; seconds: string; credit: string; /** seconds into the Reel for its Instagram cover */ coverAt?: number | null }
 
 // Same placement maths as the backend (1080×1920 Reel): keeps the webcam clear of Instagram's top bar & caption area.
 const RW = 1080, RH = 1920, MX = 48, TOP = 170, BOTTOM = 330;
@@ -34,6 +34,7 @@ export function VoiceCamStudio({ base, onDone }: { base: ReelResult; onDone: (r:
   const [playSound, setPlaySound] = useState(false);
   const [voiceVolume, setVoiceVolume] = useState(1);
   const [bgVolume, setBgVolume] = useState(0.5);
+  const [clean, setClean] = useState<'strong' | 'light' | 'off'>('strong');
   const [phase, setPhase] = useState<'idle' | 'ready' | 'countdown' | 'intro' | 'reel'>('idle');
   const [count, setCount] = useState(0);
   const [rec, setRec] = useState<{ blob: Blob; url: string; split: number; hasCam: boolean; seconds: number; holds: Hold[] } | null>(null);
@@ -56,6 +57,27 @@ export function VoiceCamStudio({ base, onDone }: { base: ReelResult; onDone: (r:
   const timers = useRef<number[]>([]);
   const discard = useRef(false);
 
+  // Camera / mic choice — e.g. a phone used as a webcam (Windows "connected camera", DroidCam, Camo, Iriun…)
+  const [cams, setCams] = useState<MediaDeviceInfo[]>([]);
+  const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
+  const [camId, setCamId] = useState(() => { try { return localStorage.getItem('voicecam.cam') || ''; } catch { return ''; } });
+  const [micId, setMicId] = useState(() => { try { return localStorage.getItem('voicecam.mic') || ''; } catch { return ''; } });
+  const refreshDevices = async () => {
+    try {
+      const all = await navigator.mediaDevices.enumerateDevices();
+      setCams(all.filter(d => d.kind === 'videoinput' && d.deviceId));
+      setMics(all.filter(d => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'communications'));
+    } catch { /* no devices API */ }
+  };
+  useEffect(() => {
+    const first = window.setTimeout(refreshDevices, 0);
+    const md = navigator.mediaDevices;
+    md?.addEventListener?.('devicechange', refreshDevices);
+    return () => { clearTimeout(first); md?.removeEventListener?.('devicechange', refreshDevices); };
+  }, []);
+  const pickCam = (id: string) => { setCamId(id); try { localStorage.setItem('voicecam.cam', id); } catch { /* ignore */ } };
+  const pickMic = (id: string) => { setMicId(id); try { localStorage.setItem('voicecam.mic', id); } catch { /* ignore */ } };
+
   const stopTracks = () => { stream.current?.getTracks().forEach(t => t.stop()); stream.current = null; };
   const clearTimers = () => { timers.current.forEach(t => clearTimeout(t)); timers.current = []; if (holdTick.current) { clearInterval(holdTick.current); holdTick.current = null; } };
   useEffect(() => () => { clearTimers(); stopTracks(); }, []);
@@ -72,11 +94,20 @@ export function VoiceCamStudio({ base, onDone }: { base: ReelResult; onDone: (r:
   const open = async () => {
     setErr(null);
     try {
-      stream.current = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        video: cam ? { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } : false,
+      const want = (useIds: boolean): MediaStreamConstraints => ({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(useIds && micId ? { deviceId: { exact: micId } } : {}) },
+        video: cam ? { ...(useIds && camId ? { deviceId: { exact: camId } } : { facingMode: 'user' }), width: { ideal: 1920 }, height: { ideal: 1080 } } : false,
       });
+      try {
+        stream.current = await navigator.mediaDevices.getUserMedia(want(true));
+      } catch (e) {
+        // the chosen phone / mic isn't connected right now → fall back to the default devices
+        if ((e as Error).name !== 'OverconstrainedError' && (e as Error).name !== 'NotFoundError') throw e;
+        stream.current = await navigator.mediaDevices.getUserMedia(want(false));
+        setErr('The chosen camera / mic isn’t connected — using the default one. Connect your phone and press Record again.');
+      }
       setLiveCam(stream.current.getVideoTracks().length > 0);
+      refreshDevices(); // names show up only after the browser allows access
       setPhase('ready');
     } catch (e) {
       setErr((e as Error).name === 'NotAllowedError' ? 'The browser blocked the microphone / camera — allow it (the icon in the address bar) and try again.' : `Couldn’t start the ${cam ? 'camera / microphone' : 'microphone'}: ${(e as Error).message}`);
@@ -136,7 +167,7 @@ export function VoiceCamStudio({ base, onDone }: { base: ReelResult; onDone: (r:
     tPlay.current = null;
     holdsRef.current = [];
     holdStart.current = null;
-    const r = new MediaRecorder(s, mime ? { mimeType: mime, videoBitsPerSecond: 2_500_000 } : undefined);
+    const r = new MediaRecorder(s, mime ? { mimeType: mime, videoBitsPerSecond: 6_000_000 } : undefined);
     recorder.current = r;
     r.ondataavailable = e => { if (e.data.size) chunks.current.push(e.data); };
     r.onstart = () => {
@@ -180,11 +211,13 @@ export function VoiceCamStudio({ base, onDone }: { base: ReelResult; onDone: (r:
       const fd = new FormData();
       fd.append('reel', base.blob, 'reel.mp4');
       fd.append('rec', rec.blob, rec.blob.type.includes('audio') ? 'rec.webm' : 'rec.webm');
-      fd.append('options', JSON.stringify({ split: rec.split, intro: intro > 0, pip: rec.hasCam, shape, pos, size, mirror, voiceVolume, bgVolume, holds: rec.holds }));
+      fd.append('options', JSON.stringify({ split: rec.split, intro: intro > 0, pip: rec.hasCam, shape, pos, size, mirror, voiceVolume, bgVolume, clean, holds: rec.holds }));
       const res = await apiFetch('/reels/voiceover', { method: 'POST', body: fd }, 0);
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || `Failed (${res.status})`);
       const blob = await res.blob();
-      onDone({ blob, url: URL.createObjectURL(blob), mb: blob.size / 1e6, seconds: res.headers.get('X-Reel-Seconds') || '', credit: base.credit });
+      onDone({ blob, url: URL.createObjectURL(blob), mb: blob.size / 1e6, seconds: res.headers.get('X-Reel-Seconds') || '', credit: base.credit,
+        // the cover frame moves later by your talk-to-camera intro
+        coverAt: base.coverAt != null ? Math.round((base.coverAt + (intro > 0 ? rec.split : 0)) * 100) / 100 : null });
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -217,6 +250,20 @@ export function VoiceCamStudio({ base, onDone }: { base: ReelResult; onDone: (r:
             <label className="flex items-center gap-1.5" title="Like a selfie camera"><input type="checkbox" checked={mirror} onChange={e => setMirror(e.target.checked)} /> Mirror</label>
           </>
         )}
+        {cam && (
+          <label className="flex items-center gap-1.5" title="Using your phone as a webcam? Pick it here">Camera
+            <select value={camId} onChange={e => pickCam(e.target.value)} disabled={live} className={`${sel} max-w-[210px]`}>
+              <option value="">Default</option>
+              {cams.map((d, i) => <option key={d.deviceId} value={d.deviceId}>{d.label || `Camera ${i + 1}`}</option>)}
+            </select>
+          </label>
+        )}
+        <label className="flex items-center gap-1.5">Mic
+          <select value={micId} onChange={e => pickMic(e.target.value)} disabled={live} className={`${sel} max-w-[210px]`}>
+            <option value="">Default</option>
+            {mics.map((d, i) => <option key={d.deviceId} value={d.deviceId}>{d.label || `Microphone ${i + 1}`}</option>)}
+          </select>
+        </label>
         <label className="flex items-center gap-1.5" title="Use headphones, or the speaker sound gets into your mic"><input type="checkbox" checked={playSound} onChange={e => setPlaySound(e.target.checked)} /> <Headphones className="w-3.5 h-3.5" /> Hear the Reel while recording</label>
       </div>
       <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -232,6 +279,13 @@ export function VoiceCamStudio({ base, onDone }: { base: ReelResult; onDone: (r:
       </div>
       {rec && (
         <div className="space-y-2 rounded-md border border-slate-800 bg-slate-950/50 p-2 text-xs text-slate-300">
+          <label className="flex items-center gap-2" title="Removes fan / traffic / room noise from your recording">Clean my voice
+            <select value={clean} onChange={e => setClean(e.target.value as typeof clean)} className="rounded-md bg-slate-950 border border-slate-700 px-2 py-1 text-xs">
+              <option value="strong">Strong (AI noise removal)</option>
+              <option value="light">Light</option>
+              <option value="off">Off</option>
+            </select>
+          </label>
           <label className="flex items-center gap-2">Your voice <input type="range" min={0.4} max={2} step={0.1} value={voiceVolume} onChange={e => setVoiceVolume(Number(e.target.value))} /> {Math.round(voiceVolume * 100)}%</label>
           <label className="flex items-center gap-2">Music / trailer sound <input type="range" min={0} max={1.2} step={0.05} value={bgVolume} onChange={e => setBgVolume(Number(e.target.value))} /> {Math.round(bgVolume * 100)}% <span className="text-slate-500">(also dips automatically when you talk)</span></label>
           <button onClick={make} disabled={!!busy} className="flex items-center gap-1.5 rounded-md bg-pink-600 hover:bg-pink-700 disabled:opacity-50 px-3 py-1.5 font-semibold text-white">

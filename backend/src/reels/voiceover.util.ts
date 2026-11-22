@@ -17,12 +17,16 @@ export interface VoiceoverOptions {
   pip: { shape: CamShape; pos: CamPos; size: number } | null;
   mirror: boolean;
   voiceVolume: number;
+  /** noise removal filters for the voice (undefined = light FFT clean-up) */
+  clean?: string;
   /** level of the Reel's own sound (music / trailer) while you talk; it also ducks automatically under your voice */
   bgVolume: number;
   /** length of the Reel (from probing it) */
   reelSeconds: number;
   /** the Reel has an audio track */
   reelHasAudio: boolean;
+  /** the Reel's own size (feed / square / wide Reels keep their shape) — default 1080×1920 */
+  size?: { w: number; h: number };
   /** "Hold": at Reel time `at` you paused it and kept talking for `dur` seconds → that frame is held, the Reel gets longer */
   holds?: Hold[];
 }
@@ -76,15 +80,19 @@ const MARGIN_X = 48;
 const TOP = 170; // clear of Instagram's top bar
 const BOTTOM = 330; // clear of the caption / buttons at the bottom of a Reel
 
-export function pipBox(o: { shape: CamShape; pos: CamPos; size: number }) {
-  const w = Math.round(Math.max(200, Math.min(560, o.size)) / 2) * 2;
-  const h = o.shape === 'circle' ? w : Math.round((w * 4) / 3 / 2) * 2;
-  const x = o.pos === 'bl' || o.pos === 'tl' ? MARGIN_X : o.pos === 'bc' ? Math.round((W - w) / 2) : W - MARGIN_X - w;
-  const y = o.pos === 'tr' || o.pos === 'tl' ? TOP : H - BOTTOM - h;
+export function pipBox(o: { shape: CamShape; pos: CamPos; size: number }, frame: { w: number; h: number } = { w: W, h: H }) {
+  // sizes / margins are for the 1080×1920 Reel; other shapes (feed, square, wide) scale them
+  const k = Math.min(frame.w, frame.h) / W;
+  const even = (n: number) => Math.round(n / 2) * 2;
+  const w = even(Math.max(200, Math.min(560, o.size)) * k);
+  const h = o.shape === 'circle' ? w : even((w * 4) / 3);
+  const mx = Math.round(MARGIN_X * k);
+  const x = o.pos === 'bl' || o.pos === 'tl' ? mx : o.pos === 'bc' ? Math.round((frame.w - w) / 2) : frame.w - mx - w;
+  const y = o.pos === 'tr' || o.pos === 'tl' ? Math.round((TOP * frame.h) / H) : frame.h - Math.round((BOTTOM * frame.h) / H) - h;
   return { w, h, x, y };
 }
 
-const VOICE = (vol: number) => `highpass=f=80,afftdn=nf=-25,acompressor=threshold=0.1:ratio=3:attack=10:release=200,loudnorm=I=-16:TP=-1.5:LRA=11,volume=${vol.toFixed(2)},aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo`;
+const VOICE = (vol: number, clean?: string) => `${clean ?? 'highpass=f=80,afftdn=nf=-25'},acompressor=threshold=0.1:ratio=3:attack=10:release=200,loudnorm=I=-16:TP=-1.5:LRA=11,volume=${vol.toFixed(2)},aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo`;
 const NORM_A = 'aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo';
 
 export function voiceoverArgs(reelPath: string, recPath: string, o: VoiceoverOptions, outPath: string): string[] {
@@ -98,10 +106,14 @@ export function voiceoverArgs(reelPath: string, recPath: string, o: VoiceoverOpt
   const total = introLen + D;
   const f: string[] = holds.length ? holdFilters(holds, o.reelSeconds, o.reelHasAudio) : [];
   const flip = o.mirror ? 'hflip,' : '';
+  /** the Reel's own size (a feed / square / wide video keeps its shape) */
+  const frame = o.size || { w: W, h: H };
+  const FW = frame.w % 2 ? frame.w - 1 : frame.w;
+  const FH = frame.h % 2 ? frame.h - 1 : frame.h;
 
   // voice: the part recorded while the Reel played → cleaned, padded to the Reel's length
   f.push(`[1:a]asplit=2[recA][recB]`);
-  f.push(`[recA]atrim=start=${split.toFixed(3)},asetpts=PTS-STARTPTS,${VOICE(o.voiceVolume)},apad,atrim=0:${D.toFixed(3)},asplit=2[voiceMix][voiceKey]`);
+  f.push(`[recA]atrim=start=${split.toFixed(3)},asetpts=PTS-STARTPTS,${VOICE(o.voiceVolume, o.clean)},apad,atrim=0:${D.toFixed(3)},asplit=2[voiceMix][voiceKey]`);
   // the Reel's own sound, ducked under the voice
   if (o.reelHasAudio) {
     f.push(`${A0}${NORM_A},volume=${o.bgVolume.toFixed(2)}[bg]`);
@@ -114,7 +126,7 @@ export function voiceoverArgs(reelPath: string, recPath: string, o: VoiceoverOpt
 
   // picture: the Reel, with your webcam on top
   if (o.hasCam && o.pip) {
-    const b = pipBox(o.pip);
+    const b = pipBox(o.pip, frame);
     f.push(`[1:v]split=2[camA][camB]`);
     const cam = `[camA]trim=start=${split.toFixed(3)},setpts=PTS-STARTPTS,fps=${FPS},${flip}scale=${b.w}:${b.h}:force_original_aspect_ratio=increase,crop=${b.w}:${b.h}`;
     if (o.pip.shape === 'circle') {
@@ -133,11 +145,11 @@ export function voiceoverArgs(reelPath: string, recPath: string, o: VoiceoverOpt
   if (o.intro && introLen > 0.3) {
     if (o.hasCam) {
       const src = o.pip ? '[camB]' : '[1:v]';
-      f.push(`${src}trim=0:${introLen.toFixed(3)},setpts=PTS-STARTPTS,fps=${FPS},${flip}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},format=yuv420p,setsar=1[introV]`);
+      f.push(`${src}trim=0:${introLen.toFixed(3)},setpts=PTS-STARTPTS,fps=${FPS},${flip}scale=${FW}:${FH}:force_original_aspect_ratio=increase,crop=${FW}:${FH},format=yuv420p,setsar=1[introV]`);
     } else {
-      f.push(`color=c=black:s=${W}x${H}:r=${FPS}:d=${introLen.toFixed(3)},format=yuv420p,setsar=1[introV]`);
+      f.push(`color=c=black:s=${FW}x${FH}:r=${FPS}:d=${introLen.toFixed(3)},format=yuv420p,setsar=1[introV]`);
     }
-    f.push(`[recB]atrim=0:${introLen.toFixed(3)},asetpts=PTS-STARTPTS,${VOICE(o.voiceVolume)},apad,atrim=0:${introLen.toFixed(3)}[introA]`);
+    f.push(`[recB]atrim=0:${introLen.toFixed(3)},asetpts=PTS-STARTPTS,${VOICE(o.voiceVolume, o.clean)},apad,atrim=0:${introLen.toFixed(3)}[introA]`);
     f.push(`[introV][introA][mainV][mainA]concat=n=2:v=1:a=1[vout][aout]`);
   } else {
     f.push(`[recB]anullsink`);
@@ -151,8 +163,8 @@ export function voiceoverArgs(reelPath: string, recPath: string, o: VoiceoverOpt
     '-i', recPath,
     '-filter_complex', f.join(';'),
     '-map', '[vout]', '-map', '[aout]',
-    '-c:v', 'libx264', '-threads', '4', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-profile:v', 'high', '-level', '4.1',
-    '-c:a', 'aac', '-b:a', '160k', '-ar', '44100',
+    '-c:v', 'libx264', '-threads', '4', '-preset', 'veryfast', '-crf', '20', '-maxrate', '8M', '-bufsize', '16M', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-profile:v', 'high', '-level', '4.1',
+    '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
     '-t', total.toFixed(3), '-movflags', '+faststart', outPath,
   ];
 }

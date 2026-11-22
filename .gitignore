@@ -48,6 +48,7 @@ Thumbs.db
 *.db-journal
 *.db.backup-*
 dev.db.backup-*
+*.db.bak-*
 
 # Backend build output (rebuilt on start)
 backend/dist/

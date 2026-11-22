@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, Radar, Sparkles } from 'lucide-react';
 import { todayIst } from '@/lib/ott';
-import { worldApi } from '@/lib/world';
+import { GemStatus, worldApi } from '@/lib/world';
 import { ListPreset, PRESET_GROUPS, PresetGroup, listPresets, presetFilter } from '@/lib/worldPresets';
 
 /**
@@ -92,8 +92,59 @@ export function PresetGallery({ activeId, n, onN, onPick }: { activeId: string |
           );
         })}
       </div>
+      {(group === 'Hidden gems' || group === 'IMDb & Rotten Tomatoes' || group === 'Animation worldwide') && <GemFinder onDone={loadCounts} />}
       {msg && <p className="text-[11px] text-emerald-300">{msg}</p>}
       <p className="text-[11px] text-slate-500">Ranked by rating (IMDb when known, else TMDB — labelled on the post) with a minimum number of votes. Pick one, check the titles, then post.</p>
     </section>
+  );
+}
+
+const ago = (iso?: string) => {
+  if (!iso) return 'never';
+  const h = Math.round((Date.now() - Date.parse(iso)) / 3600000);
+  return h < 1 ? 'just now' : h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+};
+
+/**
+ * The hidden-gem finder (runs by itself daily; worldwide search & awards weekly): status + "search now".
+ * Sources: TMDB worldwide (50+ languages), Wikidata awards, IMDb's ratings file, Rotten Tomatoes via OMDb.
+ */
+function GemFinder({ onDone }: { onDone: () => void }) {
+  const [s, setS] = useState<GemStatus | null>(null);
+  useEffect(() => {
+    let stop = false;
+    let wasRunning = false;
+    const tick = () => worldApi.gemsStatus().then(x => {
+      if (stop) return;
+      setS(x);
+      if (wasRunning && !x.running) onDone();
+      wasRunning = x.running;
+    }, () => null);
+    tick();
+    const t = setInterval(tick, 5000);
+    return () => { stop = true; clearInterval(t); };
+  }, [onDone]);
+  const run = (scan: boolean) => worldApi.gemsRun({ scan, awards: scan }).then(setS, () => null);
+  return (
+    <div className="space-y-1.5 rounded-lg border border-emerald-800/50 bg-emerald-950/20 p-2.5 text-[11px] text-slate-300">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold text-emerald-300">💎 Gem finder</span>
+        {s?.running
+          ? <span className="flex items-center gap-1 text-emerald-300"><Loader2 className="w-3 h-3 animate-spin" /> {s.step || 'Working…'}</span>
+          : (
+            <span className="flex gap-1.5">
+              <button onClick={() => run(false)} className="rounded-md bg-slate-800 px-2 py-1 hover:bg-slate-700" title="Re-score gems, check franchises, fill Rotten Tomatoes">Refresh scores</button>
+              <button onClick={() => run(true)} className="rounded-md bg-emerald-700 px-2 py-1 font-semibold text-white hover:bg-emerald-600" title="Search TMDB in 50+ languages + refresh festival awards (takes a while, runs in the background)">Search worldwide now</button>
+            </span>
+          )}
+      </div>
+      {s && (
+        <p className="text-slate-400">
+          {s.gems != null ? `${s.gems.toLocaleString('en-IN')} hidden gems scored · ` : ''}{s.awarded != null ? `${s.awarded.toLocaleString('en-IN')} award winners · ` : ''}
+          worldwide search {ago(s.scanAt)} · awards {ago(s.awardsAt)}{s.rtFilled ? ` · ${s.rtFilled} Rotten Tomatoes scores added` : ''}{s.error ? ` · ⚠ ${s.error}` : ''}
+        </p>
+      )}
+      <p className="text-slate-500">Gem = rated high on IMDb (300+ votes) but not famous (≤150K votes), not a franchise entry or sequel. Runs by itself every day; new titles arrive as “not approved”.</p>
+    </div>
   );
 }

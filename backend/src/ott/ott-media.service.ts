@@ -185,6 +185,11 @@ export class OttMediaService {
     return [...map(seasonImgs?.posters, 'poster', 6), ...map(main?.posters, 'poster', 14), ...map(main?.backdrops, 'backdrop', 10)];
   }
 
+  /** One web picture search, on request (Character Spotlight: stills of a character). */
+  searchWeb(q: string) {
+    return this.webImages(q.slice(0, 160));
+  }
+
   private async webImages(q: string): Promise<{ images: ImageOption[]; error?: string }> {
     try {
       const res = await fetch(`https://www.bing.com/images/search?q=${encodeURIComponent(q)}&form=HDRSC2&first=1`, { headers: UA, signal: AbortSignal.timeout(15000) });

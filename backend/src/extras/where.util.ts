@@ -24,20 +24,29 @@ export interface WhereResult {
   status: 'stream' | 'free' | 'rent' | 'none';
   checkedAt: string;
   note?: string;
+  /** an official Tamil-language trailer / teaser on TMDB (a Tamil version exists — not proof a platform carries its audio) */
+  tamilTrailer?: { name: string; url: string } | null;
 }
 
 const LOGO = 'https://image.tmdb.org/t/p/w92';
 const ELSEWHERE = ['US', 'GB', 'CA', 'AU', 'SG', 'AE'];
 
-/** Services that list the same title twice (e.g. "Netflix basic with Ads", "… Amazon Channel") → one name. */
+/**
+ * One clear name per service: ad tiers merge into the service ("Netflix basic with Ads" → Netflix); an add-on
+ * channel you pay for ON TOP of Prime / Apple TV says so ("MGM Plus Amazon Channel" → "MGM Plus (Prime add-on)") —
+ * it is not included in a Prime subscription.
+ */
 export function cleanServiceName(n: string): string {
-  return n
+  const s = n.replace(/\s+/g, ' ').trim();
+  if (/^Amazon Prime Video Free with Ads$/i.test(s)) return 'Prime Video (free with ads)';
+  return s
     .replace(/\s+(basic|standard)?\s*with ads$/i, '')
     .replace(/^Amazon Prime Video$/i, 'Prime Video')
-    .replace(/\s+Amazon Channel$/i, '')
-    .replace(/\s+Apple TV Channel$/i, '')
+    .replace(/\s+Amazon Channel$/i, ' (Prime add-on)')
+    .replace(/\s+Apple TV Channel$/i, ' (Apple TV add-on)')
     .trim();
 }
+export const isAddOn = (name: string) => /\((?:Prime|Apple TV) add-on\)$/.test(name);
 
 function services(list: any[] | undefined): WhereService[] {
   const out: WhereService[] = [];
@@ -45,7 +54,8 @@ function services(list: any[] | undefined): WhereService[] {
     const name = typeof p?.provider_name === 'string' ? cleanServiceName(p.provider_name) : '';
     if (name && !out.some(o => o.name === name)) out.push({ name, logo: p.logo_path ? `${LOGO}${p.logo_path}` : null });
   }
-  return out;
+  // the main services first; paid add-on channels after them
+  return out.sort((a, b) => Number(isAddOn(a.name)) - Number(isAddOn(b.name)));
 }
 
 /** TMDB /{movie|tv}/{id}/watch/providers response → where to watch in `region`, plus a few other countries. */
@@ -136,4 +146,30 @@ export function checkSourceLink(raw: string, officialYoutubeChannels: string[] =
   const hit = LEGAL_SOURCES.find(([suffix]) => host === suffix || host.endsWith(`.${suffix}`));
   if (hit) return { ok: true, source: hit[1], verdict: 'licensed', message: `${hit[1]} — a licensed source.` };
   return { ok: false, source: null, verdict: 'unknown', message: 'Not a known licensed platform. Don’t share it unless you are sure the site has the rights — free “download” sites for new films are almost always pirated.' };
+}
+
+/** The Tamil label on a title — from the strongest proof to the weakest; null = unknown (never guessed). */
+export interface TamilLabel {
+  kind: 'original' | 'verified' | 'dub' | 'none';
+  /** why: "You checked: Tamil audio on Netflix (22 Nov)", "Official Tamil trailer on TMDB" … */
+  why: string;
+  platform?: string;
+  url?: string;
+}
+export function tamilLabel(i: {
+  language: string | null;
+  alsoIn?: string | null;
+  /** a Tamil dub announced on the OTT desk (news / official) */
+  dubAnnounced?: { platform: string | null } | null;
+  trailer?: { name: string; url: string } | null;
+  mark?: { platform: string; at: string } | { none: true; at: string } | null;
+}): TamilLabel | null {
+  const day = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  if (i.mark && 'platform' in i.mark) return { kind: 'verified', platform: i.mark.platform, why: `You checked: Tamil audio on ${i.mark.platform} (${day(i.mark.at)})` };
+  if (i.language === 'ta') return { kind: 'original', why: 'Originally in Tamil' };
+  if (i.mark && 'none' in i.mark) return { kind: 'none', why: `You checked: no Tamil audio (${day(i.mark.at)})` };
+  if (i.dubAnnounced) return { kind: 'dub', why: `Tamil dub announced${i.dubAnnounced.platform ? ` for ${i.dubAnnounced.platform}` : ''} — check the app’s audio menu`, platform: i.dubAnnounced.platform || undefined };
+  if ((i.alsoIn || '').split(',').map(s => s.trim()).includes('ta')) return { kind: 'dub', why: 'Released in Tamil too (cinema) — the OTT version may carry the Tamil audio; check the app' };
+  if (i.trailer) return { kind: 'dub', why: `Official Tamil trailer on TMDB (“${i.trailer.name}”) — a Tamil version exists; check the app’s audio menu`, url: i.trailer.url };
+  return null;
 }

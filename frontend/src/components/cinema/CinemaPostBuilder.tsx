@@ -14,6 +14,7 @@ import { CarouselComposer, CustomSlide, newCustomSlide } from '@/components/ott/
 import { BrandSection, ModeSwitch, usePersistentState } from '@/components/ott/PostBuilder';
 import { HeadingPicker } from '@/components/ott/HeadingPicker';
 import { ReadyPosts } from '@/components/ott/ReadyPosts';
+import { TitleFinder } from '@/components/ott/TitleFinder';
 
 type Mode = 'ready' | 'single' | CinemaPostKind;
 const MODES: Mode[] = ['ready', 'single', 'weekly', 'month', 'now', 'postponed', 'picks'];
@@ -171,14 +172,14 @@ export function CinemaPostBuilder({ approved, all, initialSingleId, onChanged }:
         {langs.length > 0 && <button onClick={() => setLangs([])} className="px-2 py-1 text-xs text-slate-500 hover:text-white">All languages</button>}
       </div>
 
-      {candidates.length === 0 ? (
+      {kind === 'picks' ? (
+        <section className="space-y-2"><h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Find titles</h3><TitleFinder desk="cinema" templateId="picks" inPost={pickIds} onAdd={it => setPickIds(ids => (ids.includes(it.id) ? ids : [...ids, it.id]))} cinema={approved} onlyApproved /></section>
+      ) : candidates.length === 0 ? (
         <p className="text-sm text-slate-500">No approved films for this. Approve films in the Review Queue first{kind === 'weekly' || kind === 'month' ? ', or pick another week/month' : ''}.</p>
       ) : (
         <ClickToScroll maxH="max-h-96" count={candidates.length} noun="films"><ul className="space-y-0.5">
           {candidates.map(r =>
-            kind === 'picks'
-              ? filmRow(r, pickIds.includes(r.id), () => setPickIds(ids => (ids.includes(r.id) ? ids.filter(x => x !== r.id) : [...ids, r.id])))
-              : filmRow(r, !excluded.has(r.id), () => setExcluded(ex => { const n = new Set(ex); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; })),
+            filmRow(r, !excluded.has(r.id), () => setExcluded(ex => { const n = new Set(ex); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; })),
           )}
         </ul></ClickToScroll>
       )}

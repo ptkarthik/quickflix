@@ -1,7 +1,7 @@
 'use client';
 import { ClickToScroll } from './ClickToScroll';
 import React, { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { LANGUAGES, OTT_CTAS, OttRelease, ottCtaOf, addDays, displayTitle, fmtDate, fmtRange, picksCaption, todayIst, weekStart, weeklyCaption } from '@/lib/ott';
 import { OTT_DOMAIN } from '@/lib/postDomain';
 import { SlideBrand } from './OttSlides';
@@ -9,6 +9,7 @@ import { SinglePostEditor } from './SinglePostEditor';
 import { CarouselComposer, CustomSlide, newCustomSlide } from './CarouselComposer';
 import { HeadingPicker } from './HeadingPicker';
 import { ReadyPosts } from './ReadyPosts';
+import { TitleFinder } from './TitleFinder';
 
 type Mode = 'ready' | 'weekly' | 'picks' | 'single';
 const MODE_LABEL: Record<Mode, string> = { ready: '⚡ Ready-made', single: 'Single title (editor)', weekly: 'This Week on OTT', picks: 'Top Picks' };
@@ -96,7 +97,6 @@ export function PostBuilder({ approved, all, initialSingleId, onChanged }: { app
   const [coverSub, setCoverSub] = useState<string | null>(null);
   const [pickIds, setPickIds] = useState<string[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
-  const [pickFilter, setPickFilter] = useState('');
 
   const weekItems = useMemo(
     () =>
@@ -126,10 +126,6 @@ export function PostBuilder({ approved, all, initialSingleId, onChanged }: { app
       [next[idx], next[j]] = [next[j], next[idx]];
       return next;
     });
-
-  const pickPool = approved
-    .filter(r => !pickFilter || r.title.toLowerCase().includes(pickFilter.toLowerCase()) || (r.platform || '').toLowerCase().includes(pickFilter.toLowerCase()))
-    .sort((a, b) => (b.releaseDate || '').localeCompare(a.releaseDate || ''));
 
   const modeSwitch = <ModeSwitch modes={['ready', 'single', 'weekly', 'picks'] as Mode[]} labels={MODE_LABEL} mode={mode} onChange={setMode} />;
   const brandSection = (
@@ -225,19 +221,8 @@ export function PostBuilder({ approved, all, initialSingleId, onChanged }: { app
             </li>
           ))}
         </ol>
-        <input value={pickFilter} onChange={e => setPickFilter(e.target.value)} className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-sm" placeholder="Search approved titles or platform…" />
-        <ClickToScroll maxH="max-h-64" count={pickPool.length} noun="titles"><ul className="space-y-1">
-          {pickPool.map(r => (
-            <li key={r.id}>
-              <button onClick={() => togglePick(r.id)}
-                className={`w-full flex items-center gap-2 text-left text-sm rounded-md px-2 py-1.5 ${pickIds.includes(r.id) ? 'bg-indigo-600/20 text-white' : 'hover:bg-slate-800 text-slate-300'}`}>
-                {pickIds.includes(r.id) ? <Check className="w-3.5 h-3.5 text-indigo-400" /> : <span className="w-3.5" />}
-                <span className="flex-1 truncate">{displayTitle(r)}</span>
-                <span className="text-xs text-slate-500">{r.platform || 'TBA'}</span>
-              </button>
-            </li>
-          ))}
-        </ul></ClickToScroll>
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 pt-2">Find titles</h3>
+        <TitleFinder desk="ott" templateId="picks" inPost={pickIds} onAdd={it => setPickIds(ids => (ids.includes(it.id) ? ids : [...ids, it.id]))} ott={approved} onlyApproved />
       </section>
     );
   const controls = <>{controls0}{ctaSection}</>;

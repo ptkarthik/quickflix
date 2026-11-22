@@ -211,7 +211,7 @@ export function NewsPostMaker({ story, handle, onClose }: { story: Story; handle
           </div>
         </div>
       </div>
-      {reel && <ReelMaker renderImages={async () => [await render()]} caption={caption} slideCount={1} title={headline.slice(0, 90)} handle={handle} accent={theme.accent} kind="news-reel" releaseId={`news:${story.id}`} slug={`news-${story.id}`} onClose={() => setReel(false)} />}
+      {reel && <ReelMaker renderImages={async () => [await render()]} caption={caption} slideCount={1} title={headline.slice(0, 90)} handle={handle} accent={theme.accent} kind="news-reel" releaseId={`news:${story.id}`} slug={`news-${story.id}`} films={[]} onClose={() => setReel(false)} />}
     </div>,
     document.body,
   );

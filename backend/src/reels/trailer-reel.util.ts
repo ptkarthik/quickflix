@@ -3,6 +3,7 @@
  * optional intro / outro picture, and the trailer's sound, music, both mixed, or silence.
  */
 import { Effect, FPS, H, W, effectFilter } from './reels.util';
+import { FunRender, funGraph } from './fun.util';
 
 export interface TrailerClip { start: number; end: number }
 export type TrailerAudio = 'trailer' | 'music' | 'mix' | 'none';
@@ -20,15 +21,25 @@ export interface TrailerReelOptions {
   /** your signature card ("Naan ungal Karthik — follow …"), at the start or the end (before the outro picture) */
   signature?: { path: string; seconds: number; at: 'start' | 'end' } | null;
   effect?: Effect;
+  /** timed captions over the trailer shots: transparent 1080×1920 PNGs (a template's caption style), times on the shots' timeline */
+  captions?: Array<{ path: string; start: number; end: number }>;
+  /** GIFs / stickers / sound effects at moments (from your Fun library), times on the shots' timeline */
+  fun?: FunRender[];
+  /** quick zoom punch-ins (start times, ~0.5 s each) */
+  zooms?: number[];
 }
 
 export const trailerReelSeconds = (o: Pick<TrailerReelOptions, 'clips' | 'intro' | 'outro' | 'signature'>) =>
   o.clips.reduce((a, c) => a + (c.end - c.start), 0) + (o.intro?.seconds || 0) + (o.outro?.seconds || 0) + (o.signature?.seconds || 0);
 
 /** Parse "Duration: 00:02:31.45" and whether an audio stream exists, from `ffmpeg -i file` output. */
-export function probeFromStderr(stderr: string): { duration: number | null; hasAudio: boolean; hasVideo: boolean } {
+export function probeFromStderr(stderr: string): { duration: number | null; hasAudio: boolean; hasVideo: boolean; hdr?: boolean; size?: { w: number; h: number } } {
   const m = stderr.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+  const d = stderr.match(/Stream #\S+.*Video:.*?, (\d{2,5})x(\d{2,5})/);
   return {
+    ...(d ? { size: { w: +d[1], h: +d[2] } } : {}),
+    // iPhone / Android HDR video (HLG or PQ) — needs converting or it looks washed out on Instagram
+    hdr: /Video:.*(arib-std-b67|smpte2084)/.test(stderr),
     duration: m ? +m[1] * 3600 + +m[2] * 60 + +m[3] : null,
     hasAudio: /Stream #\S+.*Audio:/.test(stderr),
     hasVideo: /Stream #\S+.*Video:/.test(stderr),
@@ -83,8 +94,34 @@ export function trailerReelArgs(trailerPath: string, o: TrailerReelOptions, outP
   const fx = effectFilter(o.effect);
   if (fx) f.push(`[clipv0]${fx},${NORM_V}[clipfx]`);
   else f.push(`[clipv0]null[clipfx]`);
-  if (o.overlay) f.push(`[clipfx][${overlayIdx}:v]overlay=0:0:format=auto,${NORM_V}[clipv]`);
-  else f.push(`[clipfx]null[clipv]`);
+  // zoom punch-ins: scale up for ~0.5 s, cropped back to the frame from the centre
+  let lv = '[clipfx]';
+  const zooms = (o.zooms || []).filter(z => Number.isFinite(z) && z >= 0).slice(0, 20);
+  if (zooms.length) {
+    const on = zooms.map(z => `between(t,${z.toFixed(2)},${(z + 0.5).toFixed(2)})`).join('+');
+    f.push(`${lv}scale=w='trunc(${W}*(1+0.2*min(1,${on}))/2)*2':h=-2:eval=frame,crop=${W}:${H}:'(iw-${W})/2':'(ih-${H})/2',${NORM_V}[clipz]`);
+    lv = '[clipz]';
+  }
+  // timed captions (pictures in the template's style)
+  (o.captions || []).forEach((c, i) => {
+    const ci = idx++;
+    args.push('-i', c.path);
+    f.push(`${lv}[${ci}:v]overlay=0:0:enable='between(t,${c.start.toFixed(2)},${c.end.toFixed(2)})':format=auto[cap${i}]`);
+    lv = `[cap${i}]`;
+  });
+  // GIFs / stickers over the shots, sound effects over the trailer's sound
+  let la = '[clipa]';
+  if (o.fun?.length) {
+    const g = funGraph(o.fun, idx, lv, la);
+    args.push(...g.args);
+    f.push(...g.filters);
+    idx = g.next;
+    lv = g.video;
+    la = g.audio;
+  }
+  if (la !== '[clipa]') { f.push(`${la}${NORM_A}[clipa2]`); la = '[clipa2]'; }
+  if (o.overlay) f.push(`${lv}[${overlayIdx}:v]overlay=0:0:format=auto,${NORM_V}[clipv]`);
+  else f.push(`${lv}${lv === '[clipfx]' ? 'null' : NORM_V}[clipv]`);
 
   const still = (inIdx: number, name: string, seconds: number) => {
     f.push(`[${inIdx}:v]split=2[${name}b][${name}f]`);
@@ -97,11 +134,11 @@ export function trailerReelArgs(trailerPath: string, o: TrailerReelOptions, outP
   if (o.intro) { still(introIdx, 'in', o.intro.seconds); parts.push('[inv][ina]'); }
   if (o.signature) still(sigIdx, 'sig', o.signature.seconds);
   if (o.signature?.at === 'start') parts.push('[sigv][siga]');
-  parts.push('[clipv][clipa]');
+  parts.push(`[clipv]${la}`);
   if (o.signature?.at === 'end') parts.push('[sigv][siga]');
   if (o.outro) { still(outroIdx, 'out', o.outro.seconds); parts.push('[outv][outa]'); }
   if (parts.length > 1) f.push(`${parts.join('')}concat=n=${parts.length}:v=1:a=1[vout][tra]`);
-  else { f.push('[clipv]null[vout]'); f.push('[clipa]anull[tra]'); }
+  else { f.push('[clipv]null[vout]'); f.push(`${la}anull[tra]`); }
 
   const fade = Math.min(o.fadeOut, total / 2);
   const tail = `atrim=0:${total.toFixed(3)}${fade > 0 ? `,afade=t=out:st=${(total - fade).toFixed(3)}:d=${fade.toFixed(2)}` : ''}`;
@@ -114,7 +151,7 @@ export function trailerReelArgs(trailerPath: string, o: TrailerReelOptions, outP
   } else f.push(`[tra]volume=${o.trailerVolume.toFixed(2)},${tail}[aout]`);
 
   args.push('-filter_complex', f.join(';'), '-map', '[vout]', '-map', '[aout]');
-  args.push('-c:v', 'libx264', '-threads', '4', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-profile:v', 'high', '-level', '4.1');
-  args.push('-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-t', total.toFixed(3), '-movflags', '+faststart', outPath);
+  args.push('-c:v', 'libx264', '-threads', '4', '-preset', 'veryfast', '-crf', '20', '-maxrate', '8M', '-bufsize', '16M', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-profile:v', 'high', '-level', '4.1');
+  args.push('-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2', '-t', total.toFixed(3), '-movflags', '+faststart', outPath);
   return args;
 }

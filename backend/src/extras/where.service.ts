@@ -19,9 +19,13 @@ export class WhereService {
     return path.join(DIR, `${kind}-${tmdbId}.json`);
   }
 
+  /** results saved by older rules (e.g. before Prime add-on channels were named as such) are checked again */
+  static readonly VERSION = 3; // 3: + official Tamil trailer
   private read(kind: string, tmdbId: number): WhereResult | null {
     try {
-      return JSON.parse(fs.readFileSync(this.file(kind, tmdbId), 'utf8'));
+      const r = JSON.parse(fs.readFileSync(this.file(kind, tmdbId), 'utf8')) as WhereResult & { v?: number };
+      // older rules: keep it only as "the last check" (offline fallback), never as fresh
+      return r.v === WhereService.VERSION ? r : { ...r, checkedAt: '1970-01-01T00:00:00.000Z' };
     } catch {
       return null;
     }
@@ -61,7 +65,15 @@ export class WhereService {
     }));
 
     const parsed = parseWhere(resp, 'IN');
-    const out: WhereResult = { ...parsed, official, status: 'none', checkedAt: now };
+    // an official Tamil trailer / teaser (TMDB) → a Tamil version exists
+    let tamilTrailer: WhereResult['tamilTrailer'] = null;
+    try {
+      const vr = await this.fetchImpl(`https://api.themoviedb.org/3/${kind}/${tmdbId}/videos?api_key=${key}&include_video_language=ta`, { signal: AbortSignal.timeout(12000) });
+      const vj: any = vr.ok ? await vr.json() : null;
+      const v = ((vj?.results || []) as any[]).find(x => x.iso_639_1 === 'ta' && x.site === 'YouTube' && /trailer|teaser|promo|motion poster/i.test(`${x.type} ${x.name}`));
+      if (v) tamilTrailer = { name: String(v.name || 'Tamil trailer').slice(0, 140), url: `https://www.youtube.com/watch?v=${encodeURIComponent(v.key)}` };
+    } catch { /* optional */ }
+    const out: WhereResult & { v: number } = { ...parsed, official, status: 'none', checkedAt: now, v: WhereService.VERSION, tamilTrailer };
     out.status = whereStatus(out);
 
     try {
@@ -81,6 +93,61 @@ export class WhereService {
       await this.prisma.worldTitle.update({ where: { id: world.id }, data: { providersIn } }).catch(() => null);
     }
     return out;
+  }
+
+  // ───────────── Tamil audio you checked yourself ─────────────
+
+  private tamilFile = path.join(process.cwd(), 'data', 'tamil-audio.json');
+  /** your own checks: "Tamil audio on Netflix" (key: movie-123) — the strongest proof, set only by you */
+  tamilMarks(): Record<string, { platform: string; at: string } | { none: true; at: string }> {
+    try { return JSON.parse(fs.readFileSync(this.tamilFile, 'utf8')); } catch { return {}; }
+  }
+  setTamilMark(kind: 'movie' | 'tv', tmdbId: number, mark: { platform?: string | null; none?: boolean } | null) {
+    const all = this.tamilMarks();
+    const k = `${kind}-${tmdbId}`;
+    if (!mark || (!mark.platform && !mark.none)) delete all[k];
+    else all[k] = mark.none ? { none: true, at: new Date().toISOString() } : { platform: String(mark.platform).slice(0, 60), at: new Date().toISOString() };
+    fs.mkdirSync(path.dirname(this.tamilFile), { recursive: true });
+    fs.writeFileSync(this.tamilFile, JSON.stringify(all, null, 1));
+    return all[k] || null;
+  }
+
+  // ───────────── grids: a verified India label on every tile ─────────────
+
+  /** how old a check may be for a label on the grid (older → checked again in the background) */
+  static readonly GRID_FRESH_MS = 3 * 86400000;
+  private queue: Array<{ kind: 'movie' | 'tv'; tmdbId: number }> = [];
+  private queued = new Set<string>();
+  private draining = false;
+
+  /** the last India check for a title, only if it's recent enough to show on the grid */
+  gridCached(kind: 'movie' | 'tv', tmdbId: number): WhereResult | null {
+    const c = this.read(kind, tmdbId);
+    return c && Date.now() - new Date(c.checkedAt).getTime() < WhereService.GRID_FRESH_MS ? c : null;
+  }
+
+  /** check these titles in the background (a few a second — TMDB's limits), newest asks first */
+  enqueue(items: Array<{ kind: 'movie' | 'tv'; tmdbId: number }>) {
+    for (const it of items) {
+      const k = `${it.kind}-${it.tmdbId}`;
+      if (this.queued.has(k)) continue;
+      this.queued.add(k);
+      this.queue.push(it);
+    }
+    if (!this.draining) void this.drain();
+  }
+  private async drain() {
+    this.draining = true;
+    try {
+      while (this.queue.length) {
+        const it = this.queue.shift()!;
+        try { await this.forTitle(it.kind, it.tmdbId, { force: true }); } catch (e) { this.logger.warn(`where ${it.kind}-${it.tmdbId}: ${(e as Error).message}`); }
+        this.queued.delete(`${it.kind}-${it.tmdbId}`);
+        await new Promise(r => setTimeout(r, 300));
+      }
+    } finally {
+      this.draining = false;
+    }
   }
 
   async checkLink(url: string): Promise<LinkCheck> {

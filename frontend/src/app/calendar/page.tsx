@@ -6,7 +6,7 @@ import Link from 'next/link';
 export default function ContentCalendar() {
   const [schedules, setSchedules] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [currentDate, setCurrentDate] = useState(new Date(2026, 7, 1)); // August 2026 for demo based on user prompt
+  const [currentDate, setCurrentDate] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); }); // opens on this month
   const [viewItem, setViewItem] = useState<any>(null);
 
   useEffect(() => {

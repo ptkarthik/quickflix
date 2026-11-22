@@ -15,6 +15,8 @@ export interface CriticsFile {
   fetchedAt: string;
   query: string;
   reviews: CriticReview[];
+  /** requests refused (rate limit / outage) on the last fetch — the list may be incomplete; fetched again in 30 min */
+  blocked?: number;
   buzz: BuzzItem[];
   /** review ids you ticked to show as rating chips */
   picks: string[];
@@ -64,11 +66,18 @@ export class CriticsService {
 
   get(domain: string, id: string, t: TitleRef, force: boolean) {
     const cached = this.read(domain, id);
-    if (cached && !force && Date.now() - new Date(cached.fetchedAt).getTime() < FRESH_DAYS * 86400000) return Promise.resolve(withSummary(cached));
+    const freshFor = cached?.blocked ? 30 * 60000 : FRESH_DAYS * 86400000;
+    if (cached && !force && Date.now() - new Date(cached.fetchedAt).getTime() < freshFor) return Promise.resolve(withSummary(cached));
     const key = `${domain}:${id}`;
     if (!this.inFlight.has(key)) {
       const p = this.fetchAll(t)
         .then(r => {
+          // blocked part-way and found less than before: keep the earlier list (and your picks), try again later
+          if (r.blocked && cached && cached.reviews.length > r.reviews.length) {
+            const keep: CriticsFile = { ...cached, fetchedAt: r.fetchedAt, blocked: r.blocked };
+            this.write(domain, id, keep);
+            return keep;
+          }
           const f: CriticsFile = { ...r, picks: cached?.picks?.filter(x => r.reviews.some(v => v.id === x)) || [], showAverage: cached?.showAverage || false };
           this.write(domain, id, f);
           return f;
@@ -79,9 +88,18 @@ export class CriticsService {
     return this.inFlight.get(key)!.then(withSummary);
   }
 
-  private async text(url: string, max = 2_500_000, ms = 12000): Promise<string | null> {
+  /** ctx.blocked counts requests refused by a rate limit / outage (429, 5xx, network) — so an empty answer isn't taken as "no reviews". */
+  private async text(url: string, max = 2_500_000, ms = 12000, ctx?: { blocked: number }): Promise<string | null> {
+    // Wikipedia wants a descriptive User-Agent (and rate-limits browser-looking ones harder); nothing personal in it
+    const headers = /^https:\/\/([a-z-]+\.)?wikipedia\.org\//.test(url) ? { 'User-Agent': `CineAIStudio/1.0 (${process.env.WIKIPEDIA_CONTACT || 'local film-post app'})` } : UA;
     try {
-      const r = await fetch(url, { headers: UA, redirect: 'follow', signal: AbortSignal.timeout(ms) });
+      let r = await fetch(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(ms) });
+      if (r.status === 429 || r.status === 503) {
+        const wait = Math.min(Number(r.headers.get('retry-after')) || 3, 8) * 1000;
+        await new Promise(res => setTimeout(res, wait));
+        r = await fetch(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(ms) });
+      }
+      if ((r.status === 429 || r.status >= 500) && ctx) ctx.blocked++;
       if (!r.ok || !r.body) return null;
       const reader = r.body.getReader();
       const parts: Uint8Array[] = [];
@@ -95,18 +113,20 @@ export class CriticsService {
       }
       return Buffer.concat(parts).toString('utf8');
     } catch {
+      if (ctx) ctx.blocked++;
       return null;
     }
   }
 
   private async fetchAll(t: TitleRef): Promise<Omit<CriticsFile, 'picks' | 'showAverage'>> {
     const t0 = Date.now();
+    const ctx = { blocked: 0 };
     const word = t.kind === 'tv' ? 'series review' : 'movie review';
     const queries = [`"${t.title}" ${word}`, `${t.title} review`];
     const seenUrl = new Set<string>();
     const news = [];
     for (const q of queries) {
-      const xml = await this.text(`https://www.bing.com/news/search?format=rss&count=30&q=${encodeURIComponent(q)}`, 1_500_000);
+      const xml = await this.text(`https://www.bing.com/news/search?format=rss&count=30&q=${encodeURIComponent(q)}`, 1_500_000, undefined, ctx);
       for (const it of xml ? parseBingNews(xml) : []) {
         if (seenUrl.has(it.url) || !aboutTitle(it.headline, t.title) || isStage(`${it.headline} ${it.description}`) || !nearRelease(it.date, t.year)) continue;
         seenUrl.add(it.url);
@@ -135,9 +155,9 @@ export class CriticsService {
       reviews.push(...got);
     }
 
-    const wikiTitle = t.wikiTitle || (await this.findWiki(t));
+    const wikiTitle = t.wikiTitle || (await this.findWiki(t, ctx));
     if (wikiTitle) {
-      const wiki = await this.wikiCritics(wikiTitle);
+      const wiki = await this.wikiCritics(wikiTitle, ctx);
       for (const w of wiki) if (!reviews.some(r => r.id.replace(/^\w+:/, '') === w.id.replace(/^\w+:/, ''))) reviews.push(w);
     }
 
@@ -150,14 +170,14 @@ export class CriticsService {
     }
     const out = [...byOutlet.values()].filter(r => r.rating || r.oneLiner).sort((a, b) => Number(!!b.rating) - Number(!!a.rating) || (b.date || '').localeCompare(a.date || ''));
     this.logger.log(`[Critics] "${t.title}": ${out.length} reviews (${out.filter(r => r.rating).length} rated), ${buzz.length} buzz in ${Math.round((Date.now() - t0) / 1000)} s`);
-    return { fetchedAt: new Date().toISOString(), query: queries[0], reviews: out, buzz };
+    return { fetchedAt: new Date().toISOString(), query: queries[0], reviews: out, buzz, ...(ctx.blocked ? { blocked: ctx.blocked } : {}) };
   }
 
   /** Wikipedia article for the title when we don't have one saved: "<title> <year> film" search, title must match. */
-  private async findWiki(t: TitleRef): Promise<string | null> {
+  private async findWiki(t: TitleRef, ctx?: { blocked: number }): Promise<string | null> {
     const q = `${t.title} ${t.year || ''} ${t.kind === 'tv' ? 'TV series' : 'film'}`;
     try {
-      const j = JSON.parse((await this.text(`https://en.wikipedia.org/w/api.php?${new URLSearchParams({ action: 'query', list: 'search', srsearch: q, srlimit: '5', format: 'json', formatversion: '2' })}`, 300_000)) || '{}');
+      const j = JSON.parse((await this.text(`https://en.wikipedia.org/w/api.php?${new URLSearchParams({ action: 'query', list: 'search', srsearch: q, srlimit: '5', format: 'json', formatversion: '2' })}`, 300_000, undefined, ctx)) || '{}');
       const want = t.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
       const hit = (j?.query?.search || []).find((r: { title: string }) => r.title.toLowerCase().replace(/\(.*\)/, '').replace(/[^a-z0-9]+/g, ' ').trim() === want);
       return hit?.title || null;
@@ -166,14 +186,14 @@ export class CriticsService {
     }
   }
 
-  private async wikiCritics(title: string): Promise<CriticReview[]> {
+  private async wikiCritics(title: string, ctx?: { blocked: number }): Promise<CriticReview[]> {
     const api = (p: Record<string, string>) => `https://en.wikipedia.org/w/api.php?${new URLSearchParams({ format: 'json', formatversion: '2', ...p })}`;
     try {
-      const secs = JSON.parse((await this.text(api({ action: 'parse', page: title, prop: 'sections', redirects: '1' }), 500_000)) || '{}');
+      const secs = JSON.parse((await this.text(api({ action: 'parse', page: title, prop: 'sections', redirects: '1' }), 500_000, undefined, ctx)) || '{}');
       const list: Array<{ index: string; line: string }> = secs?.parse?.sections || [];
       const sec = list.find(s => /critical (response|reception)/i.test(s.line)) || list.find(s => /^(reception|reviews|critical)/i.test(s.line));
       if (!sec) return [];
-      const wt = JSON.parse((await this.text(api({ action: 'parse', page: title, prop: 'wikitext', section: sec.index, redirects: '1' }), 800_000)) || '{}');
+      const wt = JSON.parse((await this.text(api({ action: 'parse', page: title, prop: 'wikitext', section: sec.index, redirects: '1' }), 800_000, undefined, ctx)) || '{}');
       const reviews = parseWikiCritics(wt?.parse?.wikitext || '');
       const url = `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}#${encodeURIComponent(sec.line.replace(/ /g, '_'))}`;
       return reviews.map(r => ({ ...r, url }));

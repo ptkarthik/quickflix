@@ -1,6 +1,9 @@
 'use client';
 /* eslint-disable @next/next/no-img-element */
 import React, { useState } from 'react';
+import Link from 'next/link';
+import { ViralReelsButton } from '@/components/inspiration/ViralReels';
+import { charactersHref } from '@/lib/characters';
 import { Check, ChevronDown, ChevronUp, ExternalLink, ImageIcon, Loader2, Lock, Radio, Save, Search, Trash2, Undo2, X , ImagePlus } from 'lucide-react';
 import {
   EVIDENCE_LABEL,
@@ -275,6 +278,8 @@ export function ReleaseCard({
               <ImagePlus className="w-3.5 h-3.5" /> Make post
             </button>
           )}
+          <Link href={charactersHref(release.contentType, release.tmdbId, release.title)} title="Character Spotlight — pick a character from this film" className="flex items-center gap-1 rounded-md bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs">🎭 Characters</Link>
+          <ViralReelsButton title={release.title} className="flex items-center gap-1 rounded-md bg-gradient-to-r from-orange-600/80 to-pink-600/80 hover:from-orange-600 hover:to-pink-600 px-3 py-1.5 text-xs font-semibold text-white" />
           <button onClick={() => { if (confirm(`Delete "${release.title}" permanently?`)) run('delete', async () => { await ottApi.remove(release.id); onRemoved(release.id); }); }}
             className="ml-auto p-1.5 text-slate-600 hover:text-red-400" title="Delete permanently">
             <Trash2 className="w-3.5 h-3.5" />

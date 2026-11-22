@@ -245,10 +245,10 @@ export async function buildWorld(today = todayIst(), recentlyPosted: string[] = 
   const week = weekStart(today);
   const avoid = new Set(recentlyPosted);
   const presets = listPresets(Number(today.slice(0, 4)));
-  type Job = { templateId: string; periodKey: string; group: string; emoji: string; kicker: string; heading: string; n: number; filter: Parameters<typeof worldApi.list>[0]; skip?: number };
+  type Job = { templateId: string; periodKey: string; group: string; emoji: string; kicker: string; heading: string; sub?: string; n: number; filter: Parameters<typeof worldApi.list>[0]; skip?: number };
   const jobs: Job[] = presets.map(p => ({
     templateId: `list-${p.id}`, periodKey: week, group: p.group, emoji: p.emoji,
-    kicker: p.kind === 'tv' ? 'Series picks' : 'Movie picks', heading: p.heading, n: p.n, filter: presetFilter(p),
+    kicker: p.kicker || (p.kind === 'tv' ? 'Series picks' : 'Movie picks'), heading: p.heading, sub: p.sub, n: p.n, filter: presetFilter(p),
   }));
   // fresh daily mixes, rotating by day
   const day = Math.floor(Date.parse(`${today}T00:00:00Z`) / 86400000);
@@ -265,16 +265,27 @@ export async function buildWorld(today = todayIst(), recentlyPosted: string[] = 
   const usedToday = new Map<string, number>();
   const out: ReadyInput[] = [];
   const run = async (j: Job) => {
-    const res = await worldApi.list({ ...j.filter, skip: j.skip || 0, take: j.n + 20 }).catch(() => null);
+    const res = await worldApi.list({ ...j.filter, skip: j.skip || 0, take: j.n + 40 }).catch(() => null);
     if (!res) return;
     const fresh = j.periodKey === today;
-    const items = res.items.filter(t => t.status !== 'REJECTED' && !avoid.has(t.id) && (!fresh || (usedToday.get(t.id) || 0) < 3)).slice(0, Math.min(j.n, MAX_TITLES));
+    // mixed-language gem / world lists: at most 2 titles per language, so it isn't all anime or all English
+    const spread = !j.filter.language && (!!j.filter.gems || !!j.filter.notLanguage || !!j.filter.awarded);
+    const perLang = new Map<string, number>();
+    const items = res.items
+      .filter(t => t.status !== 'REJECTED' && !avoid.has(t.id) && (!fresh || (usedToday.get(t.id) || 0) < 3))
+      .filter(t => {
+        if (!spread) return true;
+        const k = t.language || '?';
+        perLang.set(k, (perLang.get(k) || 0) + 1);
+        return (perLang.get(k) || 0) <= 2;
+      })
+      .slice(0, Math.min(j.n, MAX_TITLES));
     if (items.length < Math.min(3, j.n, MAX_TITLES)) return;
     if (fresh) items.forEach(t => usedToday.set(t.id, (usedToday.get(t.id) || 0) + 1));
     const kindWord = items.every(t => t.kind === 'tv') ? 'series' : items.length === 1 ? 'movie' : 'movies';
     out.push({
       templateId: j.templateId, periodKey: j.periodKey, group: j.group, emoji: j.emoji, kicker: j.kicker,
-      heading: j.heading.replace('{n}', String(items.length)), subheading: `${items.length} ${kindWord} worth your time`,
+      heading: j.heading.replace('{n}', String(items.length)), subheading: j.sub ? j.sub.replace('{n}', String(items.length)) : `${items.length} ${kindWord} worth your time`,
       style: 'world', itemIds: items.map(t => t.id), preview: items.map(t => ({ id: t.id, title: t.title, poster: posterOf(t.posterPath) })),
       themeBase: themeFor(`world:${j.templateId}:${j.periodKey}`, moodOf(`${j.heading} ${j.group}`)), cta: 'watched', numbered: true,
       status: items.every(t => t.status === 'APPROVED') ? 'READY' : 'NEEDS_OK',
@@ -288,3 +299,55 @@ export async function buildWorld(today = todayIst(), recentlyPosted: string[] = 
 /** Periods still current (older untouched posts are cleared). */
 export const keepPeriods = (desk: Desk, today = todayIst()) =>
   desk === 'world' ? [weekStart(today), today, addDays(today, -1), addDays(today, -2)] : [weekStart(today), today];
+
+// ───────────────────────── what a post is "about" (for the title finder) ─────────────────────────
+
+/** The list preset behind a World ready-made post (for its rating source / awards), if any. */
+export function worldPresetOf(templateId: string, today = todayIst()) {
+  const m = templateId.match(/^(?:list|more)-(.+)$/);
+  return m ? listPresets(Number(today.slice(0, 4))).find(x => x.id === m[1]) || null : null;
+}
+
+export interface WorldScope { label: string; filter: Parameters<typeof worldApi.list>[0] }
+/** World: the list's own filter (genre, language, years, provider…) so the finder shows only fitting titles. */
+export function worldScope(templateId: string, today = todayIst()): WorldScope | null {
+  const presets = listPresets(Number(today.slice(0, 4)));
+  const m = templateId.match(/^(?:list|more)-(.+)$/);
+  if (m) {
+    const p = presets.find(x => x.id === m[1]);
+    return p ? { label: `${p.emoji} ${p.label}`, filter: presetFilter(p) } : null;
+  }
+  const f = templateId.match(/^fresh-([a-z]{2})-(.+)$/);
+  if (f) {
+    const lang = FRESH_LANGS.find(([l]) => l === f[1]);
+    const g = FRESH_GENRES.find(([gg]) => gg.toLowerCase().replace(/[^a-z]+/g, '-') === f[2]);
+    if (lang && g) return { label: `${g[2]} ${lang[1]} ${g[1]}`, filter: { kind: 'movie', language: lang[0], genre: g[0], sort: 'score' } };
+  }
+  return null;
+}
+
+export interface DeskScope<T> { label: string; test: (r: T) => boolean }
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+/** OTT / Cinema: language, platform, type, genre or "in cinemas now" — whatever the post is built around. */
+export function deskScope<T extends { language: string | null; genres: string | null; contentType?: string; platform?: string | null; dubLanguage?: string | null; releaseDate: string | null }>(
+  desk: 'ott' | 'cinema', templateId: string, today = todayIst(),
+): DeskScope<T> | null {
+  let m = templateId.match(/^(?:week|now)-lang-(.+)$/);
+  if (m) return { label: `🗣 ${langName(m[1])}`, test: r => r.language === m![1] || (desk === 'cinema' && ((r as unknown as CinemaRelease).alsoIn || '').split(',').includes(m![1])) };
+  m = templateId.match(/^week-platform-(.+)$/);
+  if (m) return { label: '📺 This platform', test: r => !!r.platform && slug(r.platform) === m![1] };
+  if (templateId === 'week-movies') return { label: '🎬 Movies', test: r => r.contentType === 'movie' };
+  if (templateId === 'week-series') return { label: '📺 Series', test: r => r.contentType === 'tv' };
+  if (templateId === 'week-dubbed') return { label: '🎙 Dubbed', test: r => !!r.dubLanguage };
+  m = templateId.match(/^genre-(.+)$/);
+  const g = m && GENRES.find(x => x.id === m![1]);
+  if (g) return { label: `${g.emoji} ${g.label}`, test: r => g.re.test(r.genres || '') };
+  if (desk === 'cinema' && (templateId === 'now' || templateId.startsWith('now-'))) return { label: '🎬 In cinemas now', test: r => cinemaBucket(r as unknown as CinemaRelease, today) === 'now' };
+  return null;
+}
+
+/** Labelled ratings for OTT / Cinema titles (from the World database, matched by TMDB id). */
+export type ScoreMap = Record<string, { score: number | null; source: string | null; votes: number | null; rank: number | null }>;
+export const fetchScores = (items: Array<{ tmdbId: number | null; contentType?: string }>) =>
+  apiFetch('/world/scores', send('POST', { items: items.filter(i => i.tmdbId).slice(0, 500).map(i => ({ tmdbId: i.tmdbId, kind: i.contentType === 'tv' ? 'tv' : 'movie' })) })).then(r => json<ScoreMap>(r));
+export const scoreKey = (r: { tmdbId: number | null; contentType?: string }) => `${r.contentType === 'tv' ? 'tv' : 'movie'}:${r.tmdbId}`;

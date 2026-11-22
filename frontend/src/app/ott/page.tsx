@@ -1,10 +1,12 @@
 'use client';
 import React, { useEffect, useState } from 'react';
-import { CalendarClock, CheckCheck, ImagePlus, LayoutList, Rows3, Inbox, Loader2, MonitorPlay, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
-import { OttRelease, PUBLISHABLE, RECENT_DAYS, TRUST_STYLE, Trust, addDays, fmtRange, isRecentlyOnOtt, ottApi, todayIst, weekStart } from '@/lib/ott';
+import { CalendarClock, CheckCheck, ImagePlus, Inbox, Loader2, MonitorPlay, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
+import { OttRelease, PUBLISHABLE, RECENT_DAYS, TRUST_STYLE, Trust, addDays, displayTitle, fmtDate, fmtRange, isRecentlyOnOtt, languageLabel, ottApi, todayIst, weekStart } from '@/lib/ott';
+import { PosterGrid, ViewToggle, useDeskView, type GridItem } from '@/components/ott/PosterGrid';
 import { ManualAddForm, ReleaseCard } from '@/components/ott/ReleaseCard';
 import { ReleaseList } from '@/components/ott/ReleaseList';
 import { PostBuilder } from '@/components/ott/PostBuilder';
+import { OttFilterBar, OttScopeProvider, useOttScope } from '@/components/ott/OttFilters';
 
 type Tab = 'queue' | 'upcoming' | 'recent' | 'post';
 type When = 'ALL' | 'UPCOMING' | 'TBA' | 'RELEASED';
@@ -48,7 +50,8 @@ export default function OttDeskPage() {
   const [showRejected, setShowRejected] = useState(false);
   const [trustFilter, setTrustFilter] = useState<Trust | 'ALL'>('ALL');
   const [whenFilter, setWhenFilter] = useState<When>('ALL');
-  const [view, setView] = useState<'list' | 'cards'>('list');
+  /** grid (posters, like World) / list / cards — remembered */
+  const [view, setView] = useDeskView('ottDesk.view', ['grid', 'list', 'cards']);
   const [postTarget, setPostTarget] = useState<string | null>(null);
   const makePost = (id: string) => { setPostTarget(id); setTab('post'); };
 
@@ -71,14 +74,21 @@ export default function OttDeskPage() {
   }, []);
 
   const today = todayIst();
-  const pending = rows.filter(r => r.status === 'PENDING');
-  const rejected = rows.filter(r => r.status === 'REJECTED');
-  const approved = rows.filter(r => r.status === 'APPROVED');
+  // one India-OTT label load + filter for the whole desk (grid, list and cards all filter the same way)
+  const scope = useOttScope('ott', rows.filter(r => r.status !== 'REJECTED' || showRejected).map(r => r.id));
+  const shown = rows.filter(r => scope.match(r.id, displayTitle(r)));
+  const pendingAll = rows.filter(r => r.status === 'PENDING');
+  const approvedAll = rows.filter(r => r.status === 'APPROVED');
+  const pending = shown.filter(r => r.status === 'PENDING');
+  const rejected = shown.filter(r => r.status === 'REJECTED');
+  const approved = shown.filter(r => r.status === 'APPROVED');
+  const recentAll = approvedAll.filter(r => isRecentlyOnOtt(r, today));
+  const upcomingAll = approvedAll.filter(r => !recentAll.includes(r) && (!r.releaseDate || r.releaseDate > today || (r.releaseDate === today && r.liveStatus !== 'LIVE')));
   const recent = approved.filter(r => isRecentlyOnOtt(r, today)).sort((a, b) => (b.releaseDate || '').localeCompare(a.releaseDate || ''));
   const upcoming = approved
     .filter(r => !recent.includes(r) && (!r.releaseDate || r.releaseDate > today || (r.releaseDate === today && r.liveStatus !== 'LIVE')))
     .sort(byDateAsc);
-  const pendingConfirmed = pending.filter(r => r.trust === 'CONFIRMED' && r.platform);
+  const pendingConfirmed = pendingAll.filter(r => r.trust === 'CONFIRMED' && r.platform);
   const trustOrder: Trust[] = ['CONFLICT', 'CONFIRMED', 'CORROBORATED', 'REPORTED'];
   const trustFiltered = pending.filter(r => trustFilter === 'ALL' || r.trust === trustFilter);
   // Review queue is date-first: what's coming (soonest first), then undated, then already out (newest first).
@@ -101,10 +111,28 @@ export default function OttDeskPage() {
       onToggleSelect={() => toggleSelect(r.id)} />
   );
   const toggleSelect = (id: string) => setSelected(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const toGrid = (r: OttRelease): GridItem => ({
+    id: r.id, title: displayTitle(r), poster: r.posterPath, status: r.status as GridItem['status'], trust: r.trust, rating: r.myRating,
+    line: [r.releaseDate ? fmtDate(r.releaseDate, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Date TBA', r.platform ? null : 'Platform TBA', languageLabel(r.language)].filter(Boolean).join(' · '),
+    // the news platform: "Coming … · Netflix" for an upcoming date, "Reported: …" once the date has passed (until JustWatch India lists it)
+    reported: r.platform ? (r.releaseDate && r.releaseDate.slice(0, 10) > todayIst() ? `⏳ ${r.platform} · ${fmtDate(r.releaseDate, { day: 'numeric', month: 'short' })}` : `Reported: ${r.platform}`) : null,
+  });
+  const gridStatus = async (id: string, status: 'APPROVED' | 'REJECTED') => {
+    const r = rows.find(x => x.id === id);
+    if (!r) return;
+    if (status === 'APPROVED' && !PUBLISHABLE.includes(r.trust) && !confirm(`"${r.title}" is ${TRUST_STYLE[r.trust].label.toUpperCase()}:\n${r.trustReason || ''}\n\nApprove only if you verified it yourself.`)) return;
+    replace(await ottApi.update(id, { status }));
+  };
+  const grid = (items: OttRelease[], selectable: boolean) => (
+    <PosterGrid ottDomain="ott" items={items.map(toGrid)} onStatus={gridStatus} onPost={makePost}
+      selected={selectable ? selected : undefined} onToggleSelect={selectable ? toggleSelect : undefined}
+      detail={id => { const r = rows.find(x => x.id === id); return r ? <ReleaseCard key={r.id + r.updatedAt} release={r} onChanged={replace} onRemoved={removeRow} onMakePost={r.status === 'APPROVED' ? () => makePost(r.id) : undefined} /> : null; }} />
+  );
   const renderItems = (items: OttRelease[]) =>
-    view === 'list'
-      ? <ReleaseList items={items} onChanged={replace} onRemoved={removeRow} selected={selected} onToggleSelect={toggleSelect} />
-      : items.map(renderQueueCard);
+    view === 'grid' ? grid(items, true)
+      : view === 'list'
+        ? <ReleaseList items={items} onChanged={replace} onRemoved={removeRow} selected={selected} onToggleSelect={toggleSelect} />
+        : items.map(renderQueueCard);
 
   const collect = async () => {
     setCollecting(true);
@@ -184,7 +212,14 @@ export default function OttDeskPage() {
         </nav>
       </header>
 
+      <OttScopeProvider scope={scope}>
       <div className="flex-1 overflow-y-auto p-6">
+        {!loading && !error && tab !== 'post' && (
+          <div className="mb-4">
+            <OttFilterBar scope={scope} total={(tab === 'queue' ? pendingAll : tab === 'upcoming' ? upcomingAll : recentAll).length}
+              items={(tab === 'queue' ? trustFiltered : tab === 'upcoming' ? upcoming : recent).map(r => ({ id: r.id, title: displayTitle(r), when: r.releaseDate ? fmtDate(r.releaseDate, { day: 'numeric', month: 'short' }) : null, reported: toGrid(r).reported }))} />
+          </div>
+        )}
         {loading ? (
           <div className="flex justify-center py-20"><Loader2 className="w-8 h-8 animate-spin text-indigo-400" /></div>
         ) : error ? (
@@ -193,7 +228,7 @@ export default function OttDeskPage() {
             <button onClick={load} className="rounded-md bg-indigo-600 px-4 py-2 text-sm">Retry</button>
           </div>
         ) : tab === 'queue' ? (
-          <div className="space-y-4 max-w-5xl">
+          <div className={`space-y-4 ${view === 'grid' ? '' : 'max-w-5xl'}`}>
             <div className="flex flex-wrap items-center gap-2">
               {(['ALL', ...trustOrder] as const).map(t => {
                 const n = t === 'ALL' ? pending.length : pending.filter(r => r.trust === t).length;
@@ -229,14 +264,7 @@ export default function OttDeskPage() {
                   {label} ({whenCounts[k]})
                 </button>
               ))}
-              <div className="ml-auto flex rounded-md border border-slate-700 overflow-hidden text-xs">
-                <button onClick={() => setView('list')} className={`flex items-center gap-1 px-2.5 py-1 ${view === 'list' ? 'bg-slate-200 text-slate-900' : 'text-slate-400 hover:text-white'}`}>
-                  <LayoutList className="w-3.5 h-3.5" /> List
-                </button>
-                <button onClick={() => setView('cards')} className={`flex items-center gap-1 px-2.5 py-1 ${view === 'cards' ? 'bg-slate-200 text-slate-900' : 'text-slate-400 hover:text-white'}`}>
-                  <Rows3 className="w-3.5 h-3.5" /> Cards
-                </button>
-              </div>
+              <span className="ml-auto"><ViewToggle view={view} setView={setView} options={['grid', 'list', 'cards']} /></span>
             </div>
             {queueEmpty ? (
               <div className="rounded-xl border border-dashed border-slate-700 p-12 text-center text-slate-500">Nothing here. Click “Collect & re-verify”, or add a release from the Upcoming tab.</div>
@@ -277,28 +305,30 @@ export default function OttDeskPage() {
             )}
           </div>
         ) : tab === 'upcoming' ? (
-          <div className="space-y-6 max-w-5xl">
-            <ManualAddForm onCreated={r => setRows(rs => [r, ...rs.filter(x => x.id !== r.id)])} />
+          <div className={`space-y-6 ${view === 'grid' ? '' : 'max-w-5xl'}`}>
+            <div className="flex flex-wrap items-start gap-2"><div className="flex-1"><ManualAddForm onCreated={r => setRows(rs => [r, ...rs.filter(x => x.id !== r.id)])} /></div><ViewToggle view={view === 'list' ? 'cards' : view} setView={setView} options={['grid', 'cards']} /></div>
             {upcomingByWeek.length === 0 && <p className="text-slate-500 text-sm">No approved upcoming releases yet.</p>}
             {upcomingByWeek.map(([week, items]) => (
               <section key={week} className="space-y-3">
                 <h2 className="text-sm font-bold uppercase tracking-wider text-slate-400">{weekLabel(week, today)}</h2>
-                {items.map(r => <ReleaseCard key={r.id + r.updatedAt} release={r} onChanged={replace} onRemoved={removeRow} onMakePost={() => makePost(r.id)} />)}
+                {view === 'grid' ? grid(items, false) : items.map(r => <ReleaseCard key={r.id + r.updatedAt} release={r} onChanged={replace} onRemoved={removeRow} onMakePost={() => makePost(r.id)} />)}
               </section>
             ))}
           </div>
         ) : tab === 'recent' ? (
-          <div className="space-y-3 max-w-5xl">
+          <div className={`space-y-3 ${view === 'grid' ? '' : 'max-w-5xl'}`}>
+            <div className="flex justify-end"><ViewToggle view={view === 'list' ? 'cards' : view} setView={setView} options={['grid', 'cards']} /></div>
             <p className="text-sm text-slate-400">
               Approved titles that arrived on OTT in the last {RECENT_DAYS} days. “Streaming in India” means the title is listed as streaming in India right now; “Catalogue title” means an older film newly added to the platform (say “new to Netflix”, not “new release”).
             </p>
             {recent.length === 0 && <p className="text-slate-500 text-sm">Nothing here yet — approve items in the Review Queue (try “Approve all ✅ Confirmed”).</p>}
-            {recent.map(r => <ReleaseCard key={r.id + r.updatedAt} release={r} onChanged={replace} onRemoved={removeRow} onMakePost={() => makePost(r.id)} />)}
+            {view === 'grid' ? grid(recent, false) : recent.map(r => <ReleaseCard key={r.id + r.updatedAt} release={r} onChanged={replace} onRemoved={removeRow} onMakePost={() => makePost(r.id)} />)}
           </div>
         ) : (
-          <PostBuilder key={postTarget || 'none'} approved={approved} all={rows} initialSingleId={postTarget} onChanged={replace} />
+          <PostBuilder key={postTarget || 'none'} approved={approvedAll} all={rows} initialSingleId={postTarget} onChanged={replace} />
         )}
       </div>
+      </OttScopeProvider>
     </div>
   );
 }

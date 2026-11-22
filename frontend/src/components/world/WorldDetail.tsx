@@ -4,6 +4,9 @@ import { Overlay } from '@/components/ott/Overlay';
 import React, { useEffect, useState } from 'react';
 import { Check, ExternalLink, ImagePlus, Loader2, RefreshCw, X } from 'lucide-react';
 import { posterUrl } from '@/lib/ott';
+import Link from 'next/link';
+import { ViralReelsButton } from '@/components/inspiration/ViralReels';
+import { charactersHref } from '@/lib/characters';
 import { WorldTitle, countryName, fmtVotes, genreList, langName, lengthLabel, providersOf, worldApi } from '@/lib/world';
 
 const TYPE_LABEL = { stream: 'Subscription', free: 'Free', rent: 'Rent', buy: 'Buy' } as const;
@@ -123,6 +126,8 @@ export function WorldDetail({ title, onClose, onChanged, onMakePost }: { title: 
             <button disabled={busy} onClick={() => run(() => worldApi.refresh(t.id, true))} className="flex items-center gap-1.5 rounded-md bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs">
               {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />} Re-check now
             </button>
+            <Link href={charactersHref(t.kind, t.tmdbId, t.title)} title="Character Spotlight — pick a character from this film" className="flex items-center gap-1 rounded-md bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs">🎭 Characters</Link>
+            <ViralReelsButton title={t.title} year={t.year ? String(t.year) : null} className="flex items-center gap-1 rounded-md bg-gradient-to-r from-orange-600/80 to-pink-600/80 hover:from-orange-600 hover:to-pink-600 px-3 py-1.5 text-xs font-semibold text-white" />
             <a href={`https://www.themoviedb.org/${t.kind}/${t.tmdbId}`} target="_blank" rel="noreferrer" className="flex items-center gap-1 rounded-md bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs">TMDB <ExternalLink className="w-3 h-3" /></a>
             {t.imdbId && <a href={`https://www.imdb.com/title/${t.imdbId}/`} target="_blank" rel="noreferrer" className="flex items-center gap-1 rounded-md bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs">IMDb <ExternalLink className="w-3 h-3" /></a>}
           </div>

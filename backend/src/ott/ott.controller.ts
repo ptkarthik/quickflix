@@ -127,10 +127,11 @@ export class OttController {
   @UseInterceptors(FileInterceptor('video', { limits: { fileSize: 300 * 1024 * 1024 } }))
   instagramReel(
     @UploadedFile() file: { buffer: Buffer } | undefined,
-    @Body() body: { caption?: string; kind?: string; releaseId?: string; requestId?: string; shareToFeed?: string },
+    @Body() body: { caption?: string; kind?: string; releaseId?: string; requestId?: string; shareToFeed?: string; coverMs?: string },
   ) {
     if (!file?.buffer?.length) throw new BadRequestException('No video to post');
     return this.instagram.publishReel({
+      coverMs: body.coverMs && /^\d+$/.test(body.coverMs) ? Number(body.coverMs) : undefined,
       video: file.buffer,
       caption: body.caption || '',
       kind: body.kind || 'reel',

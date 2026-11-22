@@ -1,4 +1,4 @@
-import { PostStats, analyse, formatOf, growthOf, istParts, kindLabel, median, parseInsights } from './growth.util';
+import { PostStats, analyse, bestSlot, formatOf, growthOf, istParts, kindLabel, median, parseInsights } from './growth.util';
 
 const post = (o: Partial<PostStats>): PostStats => ({
   id: Math.random().toString(36), format: 'Reel', caption: '', permalink: null, thumbnail: null, timestamp: '2026-11-13T13:30:00Z', likes: 0, comments: 0,
@@ -45,5 +45,19 @@ describe('growth analytics', () => {
   it('follower growth over 7 / 30 days', () => {
     const g = growthOf([{ date: '2026-10-10', followers: 150 }, { date: '2026-11-06', followers: 190 }, { date: '2026-11-13', followers: 204 }]);
     expect(g).toMatchObject({ current: 204, last7: 14, last30: 54 });
+  });
+
+  it('best slot: best day + time with enough posts, and the next time it comes round (IST)', () => {
+    const g = (label: string, posts: number, median: number) => ({ label, posts, median });
+    const days = [g('Friday', 3, 900), g('Sunday', 1, 5000), g('Monday', 4, 300)];
+    const parts = [g('Evening (5–9 PM)', 5, 800), g('Morning (6 AM–12 PM)', 2, 200)];
+    // Sunday has one post — not enough to trust. Now: Wed 2026-11-18 10:00 IST → next Friday 17:00 IST = 11:30 UTC
+    const s = bestSlot(days, parts, new Date('2026-11-18T04:30:00Z'));
+    expect(s).toMatchObject({ weekday: 'Friday', daypart: 'Evening (5–9 PM)', next: '2026-11-20T11:30:00.000Z' });
+    // on Friday after 5 PM → the Friday after
+    expect(bestSlot(days, parts, new Date('2026-11-20T12:00:00Z'))?.next).toBe('2026-11-27T11:30:00.000Z');
+    // on Friday morning → today at 5 PM
+    expect(bestSlot(days, parts, new Date('2026-11-20T03:00:00Z'))?.next).toBe('2026-11-20T11:30:00.000Z');
+    expect(bestSlot([g('Friday', 1, 900)], parts)).toBeNull();
   });
 });

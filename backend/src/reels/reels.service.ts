@@ -8,7 +8,11 @@ import * as dns from 'node:dns';
 import { checkVideoLink, fileNameFrom, isPrivateHost, looksLikeVideo } from './video-link.util';
 import { cleanHolds, holdSeconds, CamPos, CamShape, voiceoverArgs } from './voiceover.util';
 import { AutoStyle, analysisArgs, parseAnalysis, pickClips } from './auto-cut.util';
+import { cleanFilter, pickLevel, rnnModel } from './voice-clean';
 import { TrailerAudio, TrailerClip, probeFromStderr, trailerReelArgs, trailerReelSeconds } from './trailer-reel.util';
+import { BookendMode, bookendArgs, bookendTiming } from './bookend.util';
+import { sizeOf } from './shape.util';
+import type { FunRender } from './fun.util';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const FFMPEG: string | null = (() => { try { return require('ffmpeg-static'); } catch { return null; } })();
@@ -17,7 +21,7 @@ const MAX_SECONDS = 90; // Instagram Reels via the API: up to 90 s
 
 export interface RenderInput {
   slides: Buffer[];
-  options: { durations?: unknown; seconds?: unknown; transition?: unknown; motion?: unknown; motionStyle?: unknown; effect?: unknown; trackId?: unknown; audioStart?: unknown; volume?: unknown; fadeOut?: unknown };
+  options: { durations?: unknown; seconds?: unknown; transition?: unknown; motion?: unknown; motionStyle?: unknown; effect?: unknown; trackId?: unknown; audioStart?: unknown; volume?: unknown; fadeOut?: unknown; shape?: unknown };
   audio?: { buffer: Buffer; originalname?: string } | null;
 }
 
@@ -41,10 +45,22 @@ export class ReelsService {
     const file = path.join(MUSIC_DIR, `${t.id}.mp3`);
     if (fs.existsSync(file)) return file;
     fs.mkdirSync(MUSIC_DIR, { recursive: true });
-    const res = await fetch(t.url, { signal: AbortSignal.timeout(60000) });
-    if (!res.ok) throw new ServiceUnavailableException(`Couldn’t download “${t.title}” (HTTP ${res.status}) — try another track or upload your own.`);
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length < 50000) throw new ServiceUnavailableException(`“${t.title}” didn’t download properly — try another track.`);
+    // the music site is slow and sometimes drops the connection mid-file: try a few times, then say so (not a bare 500)
+    let buf: Buffer | null = null;
+    let why = '';
+    for (let attempt = 0; attempt < 3 && !buf; attempt++) {
+      try {
+        const res = await fetch(t.url, { signal: AbortSignal.timeout(120000) });
+        if (!res.ok) throw new ServiceUnavailableException(`Couldn’t download “${t.title}” (HTTP ${res.status}) — try another track or upload your own.`);
+        const b = Buffer.from(await res.arrayBuffer());
+        if (b.length < 50000) { why = 'it came back incomplete'; continue; }
+        buf = b;
+      } catch (e) {
+        if (e instanceof ServiceUnavailableException) throw e;
+        why = (e as Error).message;
+      }
+    }
+    if (!buf) throw new ServiceUnavailableException(`Couldn’t download “${t.title}” from the free music library (${why}) — try again, pick another track, or use your own music file.`);
     fs.writeFileSync(`${file}.part`, buf);
     fs.renameSync(`${file}.part`, file);
     return file;
@@ -86,7 +102,7 @@ export class ReelsService {
         credit = MUSIC_LIBRARY.find(t => t.id === o.trackId)?.credit || null;
       }
       const out = path.join(dir, 'reel.mp4');
-      await this.run(ffmpegArgs(slidePaths, { durations, transition, motion: o.motion !== false && o.motion !== 'false', motionStyle: pickStyle(o.motionStyle), effect: pickEffect(o.effect), audio }, out), Math.max(120000, seconds * 8000));
+      await this.run(ffmpegArgs(slidePaths, { durations, transition, motion: o.motion !== false && o.motion !== 'false', motionStyle: pickStyle(o.motionStyle), effect: pickEffect(o.effect), audio, size: sizeOf(o.shape) }, out), Math.max(120000, seconds * 8000));
       const mp4 = fs.readFileSync(out);
       this.logger.log(`[Reels] ${n} slide(s), ${seconds.toFixed(1)} s, ${(mp4.length / 1e6).toFixed(1)} MB${audio ? ' with music' : ''}`);
       return { mp4, seconds, credit };
@@ -232,7 +248,7 @@ export class ReelsService {
   async renderVoiceover(input: {
     reel: { buffer: Buffer };
     rec: { buffer: Buffer; originalname?: string };
-    options: { split?: unknown; intro?: unknown; pip?: unknown; shape?: unknown; pos?: unknown; size?: unknown; mirror?: unknown; voiceVolume?: unknown; bgVolume?: unknown; holds?: unknown };
+    options: { split?: unknown; intro?: unknown; pip?: unknown; shape?: unknown; pos?: unknown; size?: unknown; mirror?: unknown; voiceVolume?: unknown; bgVolume?: unknown; holds?: unknown; clean?: unknown };
   }): Promise<{ mp4: Buffer; seconds: number }> {
     if (!FFMPEG) throw new ServiceUnavailableException('ffmpeg is not installed (npm i ffmpeg-static in backend).');
     if (this.busy >= 2) throw new ServiceUnavailableException('Two Reels are already being made — try again in a moment.');
@@ -262,7 +278,8 @@ export class ReelsService {
         voiceoverArgs(reel, rec, {
           split, intro, hasCam: ci.hasVideo, pip: wantPip && ci.hasVideo ? { shape, pos, size: clamp(o.size, 200, 560, 380) } : null,
           mirror: o.mirror !== false && o.mirror !== 'false', voiceVolume: clamp(o.voiceVolume, 0.2, 3, 1), bgVolume: clamp(o.bgVolume, 0, 1.5, 0.5),
-          reelSeconds: ri.duration, reelHasAudio: ri.hasAudio, holds,
+          clean: pickLevel(o.clean) === 'off' ? 'anull' : cleanFilter(pickLevel(o.clean), await rnnModel()),
+          reelSeconds: ri.duration, reelHasAudio: ri.hasAudio, holds, size: ri.size,
         }, out),
         Math.max(240000, seconds * 12000),
       );
@@ -275,8 +292,54 @@ export class ReelsService {
     }
   }
 
+  /**
+   * Hook cover ("Have you watched this one?") and / or ending card ("Don't miss it!") on a finished Reel — works on
+   * every kind of Reel. Each card lies over the Reel's first / last seconds, or is added before / after it.
+   */
+  async bookend(input: {
+    reel: { buffer: Buffer };
+    cover?: { buffer: Buffer } | null;
+    end?: { buffer: Buffer } | null;
+    options: { coverSecs?: unknown; coverMode?: unknown; endSecs?: unknown; endMode?: unknown; shape?: unknown };
+  }): Promise<{ mp4: Buffer; seconds: number; coverAt: number | null }> {
+    if (!FFMPEG) throw new ServiceUnavailableException('ffmpeg is not installed (npm i ffmpeg-static in backend).');
+    if (!input.cover && !input.end) throw new BadRequestException('Send a cover and / or an ending card.');
+    if (this.busy >= 2) throw new ServiceUnavailableException('Two Reels are already being made — try again in a moment.');
+    const o = input.options || {};
+    const mode = (m: unknown): BookendMode => (m === 'add' ? 'add' : 'over');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bookend-'));
+    this.busy++;
+    try {
+      const reel = path.join(dir, 'reel.mp4');
+      fs.writeFileSync(reel, input.reel.buffer);
+      const info = await this.probe(reel);
+      if (!info.hasVideo || !info.duration) throw new BadRequestException('The Reel video couldn’t be read — make the Reel again.');
+      const card = (b: { buffer: Buffer } | null | undefined, name: string, secs: unknown, m: unknown) => {
+        if (!b) return null;
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, b.buffer);
+        return { file, secs: clamp(secs, 1, 5, 2), mode: mode(m) };
+      };
+      const plan = {
+        cover: card(input.cover, 'cover.jpg', o.coverSecs, o.coverMode),
+        end: card(input.end, 'end.jpg', o.endSecs, o.endMode),
+        duration: info.duration, hasAudio: info.hasAudio,
+      };
+      const t = bookendTiming(plan);
+      if (t.total > MAX_SECONDS + 15) throw new BadRequestException(`That would be ${Math.round(t.total)} s — too long for a Reel.`);
+      const out = path.join(dir, 'out.mp4');
+      await this.run(bookendArgs(reel, plan, out, sizeOf(o.shape)), Math.max(180000, t.total * 10000));
+      const mp4 = fs.readFileSync(out);
+      this.logger.log(`[Reels] cover / ending: ${info.duration.toFixed(1)} s → ${t.total.toFixed(1)} s, ${(mp4.length / 1e6).toFixed(1)} MB`);
+      return { mp4, seconds: t.total, coverAt: t.coverAt };
+    } finally {
+      this.busy--;
+      fs.rm(dir, { recursive: true, force: true }, () => null);
+    }
+  }
+
   /** Suggest clips from a trailer automatically (shot changes + loudness + pace; no AI). */
-  async autoClips(input: { video: { buffer: Buffer; originalname?: string }; options: { count?: unknown; length?: unknown; style?: unknown; skipStart?: unknown; skipEnd?: unknown } }) {
+  async autoClips(input: { video: { buffer: Buffer; originalname?: string }; options: { count?: unknown; length?: unknown; style?: unknown; skipStart?: unknown; skipEnd?: unknown; lengths?: unknown } }) {
     if (!FFMPEG) throw new ServiceUnavailableException('ffmpeg is not installed (npm i ffmpeg-static in backend).');
     if (this.busy >= 2) throw new ServiceUnavailableException('Two Reels are already being made — try again in a moment.');
     const o = input.options || {};
@@ -292,8 +355,10 @@ export class ReelsService {
       const a = parseAnalysis(stderr);
       const style: AutoStyle = ['action', 'story'].includes(o.style as string) ? (o.style as AutoStyle) : 'balanced';
       const clips = pickClips(a, info.duration, {
-        count: clamp(o.count, 1, 12, 6), length: clamp(o.length, 1, 8, 2.5), style,
+        count: clamp(o.count, 1, 12, 6), length: clamp(o.length, 1, 10, 2.5), style,
         skipStart: clamp(o.skipStart, 0, 30, 4), skipEnd: clamp(o.skipEnd, 0, 30, 6),
+        // a template's rhythm (shot lengths) — one clip per length
+        lengths: Array.isArray(o.lengths) ? o.lengths.slice(0, 40).map(Number).filter(n => Number.isFinite(n) && n > 0) : undefined,
       });
       this.logger.log(`[Reels] auto-cut: ${a.cuts.length} shot changes, ${a.black.length} black parts → ${clips.length} clip(s)`);
       return { clips, duration: info.duration, shots: a.cuts.length + 1, hasAudio: info.hasAudio };
@@ -328,13 +393,17 @@ export class ReelsService {
     outro?: Buffer | null;
     audio?: { buffer: Buffer; originalname?: string } | null;
     signature?: Buffer | null;
-    options: { clips?: unknown; framing?: unknown; audio?: unknown; trackId?: unknown; audioStart?: unknown; volume?: unknown; trailerVolume?: unknown; fadeOut?: unknown; introSeconds?: unknown; outroSeconds?: unknown; signatureSeconds?: unknown; signatureAt?: unknown; effect?: unknown };
+    /** timed caption pictures (transparent 1080×1920 PNG), matching options.captions [{start,end}] */
+    captions?: Buffer[];
+    /** GIFs / sounds from your Fun library, already resolved to files */
+    fun?: FunRender[];
+    options: { captions?: unknown; zooms?: unknown; clips?: unknown; framing?: unknown; audio?: unknown; trackId?: unknown; audioStart?: unknown; volume?: unknown; trailerVolume?: unknown; fadeOut?: unknown; introSeconds?: unknown; outroSeconds?: unknown; signatureSeconds?: unknown; signatureAt?: unknown; effect?: unknown };
   }): Promise<{ mp4: Buffer; seconds: number; credit: string | null }> {
     if (!FFMPEG) throw new ServiceUnavailableException('ffmpeg is not installed (npm i ffmpeg-static in backend).');
     const o = input.options || {};
     const rawClips = Array.isArray(o.clips) ? (o.clips as Array<{ start: unknown; end: unknown }>) : [];
     if (!rawClips.length) throw new BadRequestException('Mark at least one clip in the trailer.');
-    if (rawClips.length > 12) throw new BadRequestException('Up to 12 clips per Reel.');
+    if (rawClips.length > 40) throw new BadRequestException('Up to 40 clips per Reel.'); // a template's rhythm can have many short shots
     if (this.busy >= 2) throw new ServiceUnavailableException('Two Reels are already being made — try again in a moment.');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'treel-'));
     this.busy++;
@@ -350,7 +419,7 @@ export class ReelsService {
         const end = Number(c.end);
         if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) throw new BadRequestException(`Clip ${i + 1} has a bad start/end.`);
         if (end > dur + 0.05) throw new BadRequestException(`Clip ${i + 1} ends after the trailer (${dur.toFixed(1)} s).`);
-        if (end - start < 0.5 || end - start > 20) throw new BadRequestException(`Clip ${i + 1} must be 0.5–20 s long.`);
+        if (end - start < 0.3 || end - start > 20) throw new BadRequestException(`Clip ${i + 1} must be 0.3–20 s long.`);
         return { start, end: Math.min(end, dur) };
       });
       const write = (name: string, b?: Buffer | null) => {
@@ -367,6 +436,16 @@ export class ReelsService {
       const sigPath = write('signature.jpg', input.signature);
       const signature = sigPath ? { path: sigPath, seconds: clamp(o.signatureSeconds, 1, 6, 2.5), at: (o.signatureAt === 'start' ? 'start' : 'end') as 'start' | 'end' } : null;
       const seconds = trailerReelSeconds({ clips, intro, outro, signature });
+      const shotsSecs = clips.reduce((a, c) => a + (c.end - c.start), 0);
+      // captions: one PNG per {start, end} (times on the shots' timeline)
+      const capTimes = Array.isArray(o.captions) ? (o.captions as Array<{ start: unknown; end: unknown }>) : [];
+      const captions = (input.captions || []).slice(0, 30).map((b, i) => {
+        const t = capTimes[i] || { start: 0, end: 0 };
+        const start = clamp(t.start, 0, shotsSecs, 0);
+        return { path: write(`cap${i}.png`, b)!, start, end: clamp(t.end, start, shotsSecs, start) };
+      }).filter(c => c.path && c.end - c.start >= 0.2);
+      const zooms = (Array.isArray(o.zooms) ? o.zooms : []).map(Number).filter(z => Number.isFinite(z) && z >= 0 && z < shotsSecs).slice(0, 20);
+      const fun = (input.fun || []).filter(x => x.at >= 0 && x.at < shotsSecs).slice(0, 30);
       if (seconds > MAX_SECONDS) throw new BadRequestException(`That Reel would be ${Math.round(seconds)} s — Instagram allows ${MAX_SECONDS} s.`);
       const audioMode: TrailerAudio = ['trailer', 'music', 'mix', 'none'].includes(o.audio as string) ? (o.audio as TrailerAudio) : 'trailer';
       let music: { path: string; start: number; volume: number } | null = null;
@@ -388,12 +467,12 @@ export class ReelsService {
       await this.run(
         trailerReelArgs(trailer, {
           clips, framing: o.framing === 'fill' ? 'fill' : 'fit', audio: audioMode, hasTrailerAudio: info.hasAudio,
-          trailerVolume: clamp(o.trailerVolume, 0, 2, 1), music, fadeOut: clamp(o.fadeOut, 0, 5, 1), overlay, intro, outro, signature, effect: pickEffect(o.effect),
+          trailerVolume: clamp(o.trailerVolume, 0, 2, 1), music, fadeOut: clamp(o.fadeOut, 0, 5, 1), overlay, intro, outro, signature, effect: pickEffect(o.effect), captions, fun, zooms,
         }, out),
         Math.max(180000, seconds * 10000),
       );
       const mp4 = fs.readFileSync(out);
-      this.logger.log(`[Reels] trailer cut: ${clips.length} clip(s), ${seconds.toFixed(1)} s, ${(mp4.length / 1e6).toFixed(1)} MB`);
+      this.logger.log(`[Reels] trailer cut: ${clips.length} clip(s)${captions.length ? `, ${captions.length} caption(s)` : ''}${fun.length ? `, ${fun.length} GIF/sound(s)` : ''}${zooms.length ? `, ${zooms.length} zoom(s)` : ''}, ${seconds.toFixed(1)} s, ${(mp4.length / 1e6).toFixed(1)} MB`);
       return { mp4, seconds, credit };
     } finally {
       this.busy--;

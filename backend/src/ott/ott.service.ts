@@ -234,6 +234,8 @@ export class OttService implements OnApplicationBootstrap, OnApplicationShutdown
     await this.prisma.ottRelease.delete({ where: { id } }).catch(() => {
       throw new NotFoundException('OTT release not found');
     });
+    // its one-liner / ratings / where-to-watch go with it
+    await this.prisma.titleExtra.deleteMany({ where: { domain: 'ott', refId: id } }).catch(() => null);
     return { deleted: true };
   }
 

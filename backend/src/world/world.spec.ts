@@ -30,7 +30,7 @@ describe('World database — accuracy rules', () => {
     expect(indiaProviders(wp)).toEqual([
       { name: 'Prime Video', type: 'stream' },
       { name: 'Netflix', type: 'stream' },
-      { name: 'Apple TV+', type: 'rent' },
+      { name: 'Apple TV', type: 'rent' },
     ]);
     expect(indiaProviders({ results: {} })).toEqual([]);
     expect(normalizeProvider('Disney Plus Hotstar')).toBe('JioHotstar');
@@ -77,5 +77,23 @@ describe('WorldService.refreshOmdb', () => {
     svc.fetchImpl = (async () => ({ ok: false, status: 401, json: async () => ({ Response: 'False', Error: 'Request limit reached!' }) })) as any;
     expect(await svc.refreshOmdb('w1')).toBe('limit');
     expect(await svc.omdbBudgetLeft()).toBe(0);
+  });
+});
+
+import { normalizeProvider as np } from './world.util';
+describe('World — platform names', () => {
+  it('keeps the Apple TV store apart from the Apple TV+ subscription', () => {
+    expect(np('Apple TV')).toBe('Apple TV');
+    expect(np('Apple TV Plus')).toBe('Apple TV+');
+    expect(np('Apple TV+')).toBe('Apple TV+');
+    expect(np('Amazon Prime Video')).toBe('Prime Video');
+    expect(np('Amazon Video')).toBe('Amazon Video'); // rent / buy — never "Prime Video"
+  });
+});
+describe('World — Prime add-on channels', () => {
+  it('keeps saying it is an add-on', () => {
+    expect(np('Lionsgate Play Amazon Channel')).toBe('Lionsgate Play (Prime add-on)');
+    expect(np('Sun Nxt Amazon Channel')).toBe('Sun NXT (Prime add-on)');
+    expect(np('Amazon Prime Video with Ads')).toBe('Prime Video');
   });
 });
