@@ -1,22 +1,24 @@
 'use client';
+import { CoverArt, DOMAINS, coversOf, dateParts, deskDomain, specById, type CoverContent } from '@/covers';
+import { CoverPicker, type CoverChoice } from '@/covers/CoverPicker';
+import { PlatformBar, type ReelTarget } from '@/components/share/PlatformBar';
+import { pictureStatus, postFacts } from '@/lib/youtube';
 import { Overlay } from './Overlay';
 import { titleKeysOnly, useStored } from '@/lib/useStored';
 import React, { useEffect, useRef, useState } from 'react';
-import { toJpeg } from 'html-to-image';
-import { Check, ChevronDown, Clapperboard, ChevronUp, Copy, Download, Eye, LayoutTemplate, Loader2, MessageSquareQuote, RotateCcw, X, SlidersHorizontal } from 'lucide-react';
+import { toJpeg } from '@/lib/snapshot';
+import { Check, ChevronDown, ChevronUp, Copy, Download, Eye, LayoutTemplate, Loader2, MessageSquareQuote, RotateCcw, X, SlidersHorizontal } from 'lucide-react';
 import { usePostLook, DEFAULT_ADJUST, PostLook, SlideAdjust } from '@/lib/postLook';
 import { LookPanel } from './PostLayout';
 import { ExtrasMap, TitleExtra, extrasApi, ratingChips, withOneLiners } from '@/lib/extras';
 import { ExtrasPanel } from './ExtrasPanel';
-import { AiCaptionCopy, displayTitle, posterUrl, proxiedPoster } from '@/lib/ott';
+import { AiCaptionCopy, displayTitle, languageLabel, posterUrl, proxiedPoster } from '@/lib/ott';
 import type { PostDomain, PostItem } from '@/lib/postDomain';
 import { CoverSlide, ImageSlide, OutroSlide, SLIDE_H, SLIDE_W, SlideBrand, TitleSlide } from './OttSlides';
 import { InstagramPublish } from './InstagramPublish';
 import { ReelMaker, musicMoodFor } from './ReelMaker';
-import { SendToPhone } from './SendToPhone';
 import { trailerTitleOf } from './YouTubeMarker';
 import { reelFilmOf } from '@/lib/reelHooks';
-import { FacebookPhotoPublish } from './SocialPublish';
 import { InstagramPreview, PicturePicker, SlideStrip, SlideView } from './CarouselTools';
 import { InfoKind, InfoSlide, InfoSlideEditor, KIND_LABEL, SlideStyle, TitleSlideNode, newInfoSlide, newPhotoSlide } from './TitleSlides';
 import { PhotoPicker } from './PhotoPicker';
@@ -59,7 +61,6 @@ function mergeOrder(order: string[], all: string[]): string[] {
 }
 
 const MAX_SLIDES = 20; // Instagram carousel limit (app)
-const API_MAX_SLIDES = 10; // Instagram posting API carousel limit
 const PREVIEW_SCALE = 0.26;
 
 export interface TitleSlideExtras {
@@ -147,7 +148,8 @@ export function CarouselComposer({
   // What's on each title slide (your layout for this desk's carousels, remembered)
   const { look, setLook, reset: resetLook, copyToAllDesks } = usePostLook(domain.kind, 'slide');
   const [lookOpen, setLookOpen] = useState(false);
-  const [reelOpen, setReelOpen] = useState<false | 'manual' | 'auto'>(false);
+  /** the Reel maker, opened for Instagram / YouTube Short / YouTube video (auto = one click with music) */
+  const [reelOpen, setReelOpen] = useState<false | { target: ReelTarget; auto: boolean }>(false);
   /** true only while the Reel's pictures are being drawn */
   const [reelMode, setReelMode] = useState(false);
   /** Page numbers on slides: titles only (matches the rank badges), all slides, or none — remembered. */
@@ -283,13 +285,38 @@ export function CarouselComposer({
   const outroId = resolveOutro(design.outro, dSeed);
   const outroBg = resolveBackdrop(design.outroBg, dSeed, 'outro');
   const outroSub = design.outroSub === 'auto' ? outroSubFor(dSeed) : design.outroSub === 'none' ? '' : design.outroSub;
-  const coverNode = (id: string) => (
+  const noSwipe = (s: string) => s.replace(/^\s*swipe (for|through)\s*(all\s*)?/i, '').replace(/\s*→\s*$/, '').replace(/\bin \d+ slides\b/i, '').trim();
+  // ── the cover library of this desk (OTT / Cinema / World — movies and series apart): ~100 covers made for it ──
+  const coverDom = deskDomain(domain.kind, slideItems.map(r => r.contentType));
+  const libKey = `covers.pick.${domain.kind}.${slug}`;
+  const [lib, setLib] = useState<CoverChoice | null>(null);
+  const [libOpen, setLibOpen] = useState(false);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- this post's chosen cover, remembered in this browser
+    try { const v = localStorage.getItem(libKey); setLib(v ? JSON.parse(v) : null); } catch { setLib(null); }
+  }, [libKey]);
+  const pickLib = (c: CoverChoice) => { const v = c.spec ? c : null; setLib(v); try { if (v) localStorage.setItem(libKey, JSON.stringify(v)); else localStorage.removeItem(libKey); } catch { /* only now */ } };
+  const libSpec = specById(coverDom, lib?.spec);
+  const first = slideItems[0];
+  const dp = dateParts(first?.releaseDate);
+  const samePlatform = slideItems.length > 0 && slideItems.every(r => r.platform && r.platform === first?.platform) ? first?.platform : null;
+  const coverContent: CoverContent = {
+    kicker: reelMode ? noSwipe(cover.kicker) : cover.kicker,
+    headline: lib?.headline || (reelMode ? noSwipe(cover.heading) || cover.heading : cover.heading),
+    sub: reelMode && /^swipe/i.test(coverSub) ? '' : coverSub,
+    title: slideItems.length === 1 && first ? displayTitle(first) : null,
+    images: slideItems.map(r => proxiedPoster(r.posterPath, 'w780')).filter(Boolean) as string[],
+    count: slideItems.length, platform: samePlatform, ...dp,
+    season: slideItems.length === 1 ? first?.seasonNumber ?? null : null,
+    language: slideItems.length > 0 && slideItems.every(r => r.language === first?.language) && first?.language ? languageLabel(first.language) : null,
+    handle: brand.handle, swipe: !reelMode && slideItems.length > 0, stickers: lib?.stickers,
+  };
+  const coverNode = (id: string) => libSpec ? <CoverArt spec={libSpec} domain={DOMAINS[coverDom]} c={coverContent} /> : (
     <CoverSlide design={id} backdrop={coverBg} kicker={reelMode ? noSwipe(cover.kicker) : cover.kicker} heading={reelMode ? noSwipe(cover.heading) || cover.heading : cover.heading} subheading={reelMode && /^swipe/i.test(coverSub) ? '' : coverSub} items={slideItems.map(withPicture)} brand={brand} total={slideItems.length} theme={themeOf('cover')} swipe={!reelMode && slideItems.length > 0} />
   );
   const outroNode = (id: string) => <OutroSlide design={id} backdrop={outroBg} sub={outroSub} brand={brand} line={outroLine} theme={themeOf('outro')} />;
 
   // Reels reuse these slides, but "Swipe for all N →", page numbers (2/5) and "swipe" wording are carousel-only.
-  const noSwipe = (s: string) => s.replace(/^\s*swipe (for|through)\s*(all\s*)?/i, '').replace(/\s*→\s*$/, '').replace(/\bin \d+ slides\b/i, '').trim();
   const slideViews: SlideView[] = keys.map((k, i) => {
     // Worked out from the current order every render, so moving / adding / removing slides renumbers at once.
     const titleKeys = keys.filter(x => x.startsWith('t:'));
@@ -405,14 +432,7 @@ export function CarouselComposer({
               className="flex items-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
               <Eye className="w-4 h-4" /> Preview on Instagram
             </button>
-            <button onClick={() => setReelOpen('auto')} disabled={!!exporting || totalSlides === 0} title="One click: these slides as a Reel with music that suits the film — then Post to Instagram"
-              className="flex items-center gap-2 rounded-lg bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:brightness-110 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
-              🎵 Reel with music
-            </button>
-            <button onClick={() => setReelOpen('manual')} disabled={!!exporting || totalSlides === 0} title="Turn these slides into an Instagram Reel (video, optional music)"
-              className="flex items-center gap-2 rounded-lg bg-pink-600 hover:bg-pink-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
-              <Clapperboard className="w-4 h-4" /> Make Reel
-            </button>
+            <PlatformBar onVideo={(t, auto) => setReelOpen({ target: t, auto: !!auto })} carouselAnchor="ig-share-carousel" disabledReason={totalSlides === 0 ? 'Add a title first' : null} />
             <button onClick={exportAll} disabled={!!exporting || totalSlides === 0}
               className="flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
               {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
@@ -421,29 +441,15 @@ export function CarouselComposer({
           </div>
         </div>
         {totalSlides > 0 && (
-          <div className="space-y-2">
+          <div id="ig-share-carousel" className="space-y-2">
           <InstagramPublish
             renderImages={renderAll}
             caption={caption}
             kind={publishKind}
             onPosted={onPosted}
-            disabledReason={
-              publishBlocked ? publishBlocked : totalSlides > API_MAX_SLIDES
-                ? `Instagram's posting API allows ${API_MAX_SLIDES} slides per carousel; this one has ${totalSlides}. Untick some titles (or the end slide), or download and post from your phone.`
-                : caption.length > 2200 ? 'Caption is longer than 2200 characters.' : null
-            }
+            title={cover.heading}
+            disabledReason={publishBlocked ? publishBlocked : totalSlides > 20 ? `Instagram takes 20 slides at most; this one has ${totalSlides}. Untick some titles (or the end slide).` : caption.length > 2200 ? 'Caption is longer than 2200 characters.' : null}
           />
-          <FacebookPhotoPublish
-            renderImages={renderAll}
-            caption={caption}
-            kind={publishKind}
-            disabledReason={
-              publishBlocked ? publishBlocked : totalSlides > API_MAX_SLIDES
-                ? `Facebook posts here take up to ${API_MAX_SLIDES} photos; this one has ${totalSlides}. Untick some titles (or the end slide).`
-                : caption.length > 2200 ? 'Caption is longer than 2200 characters.' : null
-            }
-          />
-          {!publishBlocked && <SendToPhone render={renderAll} caption={caption} title={cover.heading} />}
           </div>
         )}
 
@@ -533,6 +539,12 @@ export function CarouselComposer({
               return (
                 <div className="space-y-1" style={{ width: SLIDE_W * PREVIEW_SCALE }}>
                   {themeSelect}
+                  {isCover && (
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-fuchsia-900/60 bg-fuchsia-950/20 p-1.5 text-[11px]">
+                      <button onClick={() => setLibOpen(true)} className="rounded bg-gradient-to-r from-fuchsia-600 to-indigo-600 px-2 py-1 font-semibold text-white">🎨 Cover library · {DOMAINS[coverDom].label}</button>
+                      {libSpec ? <><span className="truncate text-slate-300">{libSpec.name}</span><button onClick={() => pickLib({ spec: null })} className="text-slate-400 underline hover:text-white">use the designs below</button></> : <span className="text-slate-500">{coversOf(coverDom).length} covers for this section</span>}
+                    </div>
+                  )}
                   <DesignControls part={isCover ? 'cover' : 'outro'} value={design} onChange={setDesign} width={SLIDE_W * PREVIEW_SCALE}
                     resolved={isCover ? { design: coverId, backdrop: coverBg } : { design: outroId, backdrop: outroBg }} onBrowse={() => setGallery(isCover ? 'cover' : 'outro')} />
                 </div>
@@ -569,6 +581,7 @@ export function CarouselComposer({
           }}
         />
 
+        {libOpen && <CoverPicker domain={coverDom} content={{ ...coverContent, headline: lib?.headline || cover.heading, stickers: lib?.stickers }} current={lib?.spec || null} onPick={pickLib} onClose={() => setLibOpen(false)} />}
         {gallery && (
           <DesignGallery part={gallery} current={gallery === 'cover' ? coverId : outroId}
             render={id => (gallery === 'cover' ? coverNode(id) : outroNode(id))}
@@ -686,7 +699,7 @@ export function CarouselComposer({
             </Overlay>
           );
         })()}
-        {reelOpen && <ReelMaker renderImages={renderForReel} caption={caption} slideCount={totalSlides} slug={slug} title={cover.heading} handle={brand.handle} accent={postTheme.accent} kind={`${publishKind}-reel`} trailerTitles={items.map(trailerTitleOf)} autoMake={reelOpen === 'auto'} mood={musicMoodFor(slideItems.map(r => r.genres || '').join(','))} slideLabels={slideViews.map(v => (v.kind === 'title' ? v.label : ''))} pictureSources={items.map(r => ({ label: displayTitle(r), load: (q?: string) => domain.images(r.id, q) }))} films={slideItems.map(r => reelFilmOf(r, displayTitle(r)))} onClose={() => setReelOpen(false)} />}
+        {reelOpen && <ReelMaker renderImages={renderForReel} caption={caption} slideCount={totalSlides} slug={slug} title={cover.heading} handle={brand.handle} accent={postTheme.accent} kind={`${publishKind}-reel`} trailerTitles={items.map(trailerTitleOf)} autoMake={!!reelOpen && reelOpen.auto} target={reelOpen ? reelOpen.target : undefined} mood={musicMoodFor(slideItems.map(r => r.genres || '').join(','))} slideLabels={slideViews.map(v => (v.kind === 'title' ? v.label : ''))} pictureSources={items.map(r => ({ label: displayTitle(r), load: (q?: string) => domain.images(r.id, q) }))} films={slideItems.map(r => reelFilmOf(r, displayTitle(r)))} youtube={{ kind: publishKind, slideTexts: [cover.kicker, cover.heading, coverSub, ...slideItems.map(r => r.title)], ...postFacts(slideItems, domain.kind), film: slideItems.length === 1 ? { title: slideItems[0].title, year: slideItems[0].originalYear ? String(slideItems[0].originalYear) : null } : null, pictures: slideItems.map((r, k) => ({ slide: k + 2, status: pictureStatus(r.posterPath) })) }} onClose={() => setReelOpen(false)} />}
         {previewOpen && (
           <InstagramPreview slides={slideViews} handle={brand.handle} accent={brand.accent} caption={caption} onMove={moveSlide} onClose={() => setPreviewOpen(false)} />
         )}

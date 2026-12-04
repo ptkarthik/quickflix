@@ -61,9 +61,37 @@ describe('Character Spotlight helpers', () => {
 
   it('no-AI write-up uses the source sentences', () => {
     const w = plainWriteup({ film: { title: 'The Godfather', year: '1972', kind: 'movie', director: null, overview: null }, character: 'Luca Brasi', actor: 'Lenny Montana', plot: ['A', 'B', 'C'], characterArticle: null, casting: ['Montana was a wrestler.'], actorBio: null, critics: [] });
-    expect(w.arc).toEqual({ introduction: 'A', turningPoint: 'B', ending: 'C' });
+    expect(w.arc).toEqual({ introduction: 'A', rise: 'B', turningPoint: 'C', peak: '', ending: '' });
     expect(w.actorNote).toBe('Montana was a wrestler.');
+    expect(w.facts).toEqual([]); // too short to be a fact
     expect(w.ai).toBe(false);
+  });
+
+  it('no-AI: five beats spread over a long plot, power moves from the other sentences', () => {
+    const plot = ['Rocky arrives.', 'Rocky works for the gang.', 'Rocky kills Garuda.', 'Rocky rules the mines.', 'Rocky meets Reena.', 'Rocky defeats Adheera.', 'Rocky storms Parliament.', 'Rocky leaves.', 'Rocky sinks.'];
+    const w = plainWriteup({ film: { title: 'KGF', year: '2022', kind: 'movie', director: null, overview: null }, character: 'Rocky', actor: 'Yash', plot, characterArticle: null, casting: [], trivia: ['It grossed ₹1,200 crore worldwide in its full theatrical run.'], actorBio: null, critics: [] });
+    expect(w.arc).toEqual({ introduction: 'Rocky arrives.', rise: 'Rocky kills Garuda.', turningPoint: 'Rocky meets Reena.', peak: 'Rocky storms Parliament.', ending: 'Rocky sinks.' });
+    expect(w.powerMoves.map(m => m.text)).toEqual(['Rocky rules the mines.', 'Rocky defeats Adheera.']);
+    expect(w.facts).toEqual(['It grossed ₹1,200 crore worldwide in its full theatrical run.']);
+    expect(sentences('The cast includes Yash, Vasishta N. Simha and A. R. Rahman. Filming began.')).toEqual(['The cast includes Yash, Vasishta N. Simha and A. R. Rahman.', 'Filming began.']);
+  });
+
+  it('reads the AI arc, power moves, traits and facts', () => {
+    const w = readProfile({ intro: 'x', arc: { introduction: 'a', rise: 'b', turningPoint: 'c', peak: 'd', ending: 'e' }, supremacy: 's', powerMoves: [{ title: 'T', text: 'm' }, { title: 'empty' }], traits: ['Fearless — x', 3], facts: ['f'] }, 0);
+    expect(w?.arc).toEqual({ introduction: 'a', rise: 'b', turningPoint: 'c', peak: 'd', ending: 'e' });
+    expect(w?.powerMoves).toEqual([{ title: 'T', text: 'm' }]);
+    expect(w?.traits).toEqual(['Fearless — x']);
+    expect(w?.facts).toEqual(['f']);
+    expect(w?.supremacy).toBe('s');
+  });
+});
+
+import { filmArticleTitle } from './characters.service';
+describe('Character Spotlight — the film article', () => {
+  it('matches titles that differ only in punctuation', () => {
+    expect(filmArticleTitle('K.G.F: Chapter 2', ['KGF: Chapter 2', 'KGF: Chapter 1'])).toBe('KGF: Chapter 2');
+    expect(filmArticleTitle('The Godfather', ['The Godfather Part II', 'The Godfather (film)'])).toBe('The Godfather (film)');
+    expect(filmArticleTitle('Vikram', ['Vikram (actor)', 'Vikram (2022 film)'])).toBe('Vikram (2022 film)');
   });
 });
 

@@ -1,7 +1,7 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- rasterised by html-to-image */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { toJpeg } from 'html-to-image';
+import { toJpeg } from '@/lib/snapshot';
 import { ChevronDown, ChevronUp, Loader2, Sparkles, Upload, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { postLines, preLines } from '@/lib/reelIntros';

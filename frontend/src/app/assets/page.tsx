@@ -1,4 +1,5 @@
 'use client';
+import { SendToPhone } from '@/components/ott/SendToPhone';
 import { useState, useEffect } from 'react';
 import { Database, Image as ImageIcon, LayoutTemplate, Layers, Search, Filter, CalendarPlus, X } from 'lucide-react';
 import Link from 'next/link';
@@ -263,6 +264,7 @@ export default function GlobalAssetLibrary() {
                          <span className="truncate max-w-[120px]" title={asset.type}>{asset.type.replace('GENERATED_', '').replace('_', ' ')}</span>
                          <span>{new Date(asset.createdAt).toLocaleDateString()}</span>
                        </p>
+                       {asset.isGenerated && <div className="mt-2"><SendToPhone render={async () => [await (await fetch(`http://localhost:3000/${asset.path}`)).blob()]} caption="" title={asset.project?.title || 'Poster'} compact /></div>}
                     </div>
                  </div>
                ))}

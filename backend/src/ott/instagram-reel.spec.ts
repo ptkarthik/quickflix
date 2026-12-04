@@ -7,6 +7,8 @@ function setup(opts: { resumableFails?: boolean } = {}) {
   const prisma: any = {
     instagramPost: {
       findUnique: jest.fn(async ({ where }) => rows.find(r => r.requestId === where.requestId) || null),
+      // the posting limit reads recent posts — none here (the limit itself is tested in publish.spec)
+      findMany: jest.fn(async () => []),
       create: jest.fn(async ({ data }) => {
         const row = { id: `post${rows.length + 1}`, ...data };
         rows.push(row);

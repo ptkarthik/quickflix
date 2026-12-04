@@ -102,7 +102,7 @@ export default function GrowthPage() {
       <div className="flex flex-wrap items-end gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold text-white"><TrendingUp className="w-6 h-6 text-indigo-400" /> Growth & analytics</h1>
-          <p className="text-sm text-slate-400">Your real Instagram numbers (read-only), and what they say works for your audience. Synced every 6 hours.</p>
+          <p className="text-sm text-slate-400">Your real Instagram numbers (read-only), and what they say works for your audience. Updated only when you press Refresh — at most once a day, so your account's API use stays light.</p>
         </div>
         <div className="ml-auto flex items-center gap-2 text-xs text-slate-400">
           {data?.syncedAt && <span>Last sync {new Date(data.syncedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span>}

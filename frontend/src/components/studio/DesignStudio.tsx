@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { toPng } from '@/lib/snapshot';
+import { SendToPhone } from '@/components/ott/SendToPhone';
 import { MinimalPoster } from '../templates/MinimalPoster';
 import { ReviewCard } from '../templates/ReviewCard';
 import { RatingCard } from '../templates/RatingCard';
@@ -153,6 +155,13 @@ export function DesignStudio({ project, approvedContent }: { project: any, appro
             {exportStatus === 'success' && <span className="text-[10px] font-medium text-emerald-200 mt-1">Saved to Asset Library</span>}
             {exportStatus === 'partial_error' && <span className="text-[10px] font-medium text-rose-200 mt-1">Retry to save to Library</span>}
           </button>
+          {/* the same picture straight to your phone (Wi-Fi, full quality) — no download needed */}
+          <div className="mt-2">
+            <SendToPhone
+              render={async () => { const node = document.getElementById('export-node'); if (!node) throw new Error('Preview not ready'); const o = { width: config.width, height: config.height, pixelRatio: 1, cacheBust: true }; await toPng(node, o).catch(() => null); return [await (await fetch(await toPng(node, o))).blob()]; }}
+              caption="" title={`${project.title} — ${template}`} compact
+            />
+          </div>
         </div>
       </div>
 

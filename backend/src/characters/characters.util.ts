@@ -20,11 +20,24 @@ export interface CriticNote {
   /** what it is about: the character, or the actor's performance */
   about: 'character' | 'performance';
 }
-export interface CharacterArc { introduction: string; turningPoint: string; ending: string }
+/** five beats, in story order: how we meet them → their rise → the turn → their peak (at full power) → the end */
+export interface CharacterArc { introduction: string; rise: string; turningPoint: string; peak: string; ending: string }
+/** a moment the character shows their power / dominance (from the plot) */
+export interface PowerMove { title: string; text: string }
 export interface CharacterWriteup {
   intro: string;
   arc: CharacterArc;
   impact: string;
+  /** what makes them formidable — why they rule the story */
+  supremacy: string;
+  /** up to 4 moments they dominate, in story order */
+  powerMoves: PowerMove[];
+  /** up to 4 defining traits, each with the moment that shows it */
+  traits: string[];
+  /** allies & rivals, as the text says */
+  bonds: string;
+  /** up to 4 "did you know" facts — only from the casting / production / legacy / box-office text */
+  facts: string[];
   actorNote: string;
   /** short summaries of what critics praised / criticised (from the critics' notes only) */
   praised: string[];
@@ -69,6 +82,8 @@ export function sentences(text: string): string[] {
   return (text || '')
     .replace(/\s+/g, ' ')
     .replace(/\b(Mr|Mrs|Ms|Dr|St|Jr|Sr|vs|No)\./g, '$1․')
+    // a name's initial ("Vasishta N. Simha", "A. R. Rahman") isn't the end of a sentence
+    .replace(/(^|[\s(])([A-Z])\.(?=\s[A-Z])/g, '$1$2․')
     .split(/(?<=[.!?]["”’]?)\s+(?=["“‘]?[A-Z0-9])/)
     .map(s => s.replace(/․/g, '.').trim())
     .filter(s => s.length > 8);
@@ -173,6 +188,8 @@ export interface PromptInput {
   casting: string[];
   /** pop culture / legacy sentences */
   legacy?: string[];
+  /** production / filming / box office / awards sentences about the film — for "did you know" facts */
+  trivia?: string[];
   actorBio: string | null;
   critics: CriticNote[];
 }
@@ -180,21 +197,28 @@ export interface PromptInput {
 export function PROFILE_PROMPT(p: PromptInput): string {
   const crit = p.critics.map((c, i) => `[${i + 1}] ${c.text}`).join('\n');
   return [
-    `You write a "character spotlight" for an Instagram film reviewer about ${p.character} (played by ${p.actor}) in ${p.film.title}${p.film.year ? ` (${p.film.year})` : ''}, a ${p.film.kind === 'tv' ? 'series' : 'film'}${p.film.director ? ` by ${p.film.director}` : ''}.`,
-    'Use ONLY the source text below. Do not add events, quotes, awards, numbers or opinions that are not in it. If the text does not cover something, write "" for it.',
+    `You write a 10+ slide "character spotlight" carousel for an Instagram film reviewer about ${p.character} (played by ${p.actor}) in ${p.film.title}${p.film.year ? ` (${p.film.year})` : ''}, a ${p.film.kind === 'tv' ? 'series' : 'film'}${p.film.director ? ` by ${p.film.director}` : ''}. The focus is the character's ARC and their SUPREMACY — what makes them rule the story.`,
+    'Use ONLY the source text below. Do not add events, quotes, awards, numbers or opinions that are not in it. If the text does not cover something, write "" (or an empty array) for it.',
     `WHO DID WHAT must be exactly as written: never guess who "he", "she" or "they" is — only name a person when the text names them for that action. If a sentence says "he hires ${p.character}" and the text doesn't say who "he" is, write "someone hires ${p.character}" (or leave it out). Never link two characters (hires, kills, loves, works for…) unless a sentence says so.`,
-    'Spoilers are fine (the reviewer marks them). Each field: 1–2 short, vivid sentences, under 220 characters, plain English, no hashtags, no emojis.',
+    'Spoilers are fine (the reviewer marks them). Each text: 1–2 short, vivid, punchy sentences, under 230 characters, plain English, no hashtags, no emojis. Never repeat the same event in two fields.',
+    'arc: five beats in story order — introduction (how we meet them), rise (how they grow / gain power), turningPoint (the moment everything changes), peak (them at full power), ending (where they end up). Each a different event.',
+    'supremacy: why this character dominates — their edge, as shown by what they do in the text.',
+    'powerMoves: up to 4 different moments where they show their power or dominance, in story order, each {"title":"2–5 word punchy title","text":"what happens"}. Use events the arc beats did not already use when the text has them.',
+    'traits: up to 4 defining traits, each "Trait — the moment that shows it" (under 110 characters).',
+    'bonds: their key allies and rivals, only as the text describes them.',
+    'facts: up to 4 surprising "did you know" facts from the casting / production / box office / legacy text only (numbers exactly as written). Prefer facts about this character or actor; otherwise about the film.',
     'praised / criticised: up to 3 each, short phrases summarising ONLY the numbered critics\' notes below, each with the number of the note it comes from — never from the other text, never invented. Empty arrays if there are no notes.',
-    'Reply as JSON only: {"intro":"who the character is","arc":{"introduction":"","turningPoint":"","ending":""},"impact":"why the story needs this character","actorNote":"how the actor played / got the role","praised":[{"text":"","note":1}],"criticised":[{"text":"","note":2}],"question":"a question to ask followers about this character"}',
+    'Reply as JSON only: {"intro":"who the character is","arc":{"introduction":"","rise":"","turningPoint":"","peak":"","ending":""},"supremacy":"","powerMoves":[{"title":"","text":""}],"traits":[""],"bonds":"","facts":[""],"impact":"why the story needs this character","actorNote":"how the actor played / got the role","praised":[{"text":"","note":1}],"criticised":[{"text":"","note":2}],"question":"a question to ask followers about this character"}',
     '',
     `Film summary: ${p.film.overview || '(none)'}`,
     `Plot sentences mentioning ${p.character} (with the sentence before when it says who "he"/"she" is):\n${p.plot.join('\n') || '(none)'}`,
     `About the character:\n${p.characterArticle || '(none)'}`,
     `Legacy / pop culture:\n${(p.legacy || []).join('\n') || '(none)'}`,
     `Casting / production notes:\n${p.casting.join('\n') || '(none)'}`,
+    `Production / box office / awards (for facts):\n${(p.trivia || []).join('\n') || '(none)'}`,
     `About ${p.actor}:\n${p.actorBio || '(none)'}`,
     `Critics' notes:\n${crit || '(none)'}`,
-  ].join('\n').slice(0, 14000);
+  ].join('\n').slice(0, 20000);
 }
 
 const str = (x: unknown, n = 260) => (typeof x === 'string' ? x.replace(/\s*#[\p{L}\p{N}_]+/gu, '').replace(/\s+/g, ' ').trim().slice(0, n) : '');
@@ -207,27 +231,45 @@ const notes = (x: unknown, n: number) => (Array.isArray(x) ? x
 export function readProfile(j: unknown, critics: number): Omit<CharacterWriteup, 'ai' | 'model'> | null {
   const o = (j || {}) as Record<string, unknown>;
   const arc = (o.arc || {}) as Record<string, unknown>;
+  const list = (x: unknown, n: number, len: number) => (Array.isArray(x) ? x.map(v => str(v, len)).filter(Boolean).slice(0, n) : []);
   const w = {
     intro: str(o.intro), impact: str(o.impact), actorNote: str(o.actorNote), question: str(o.question, 160),
-    arc: { introduction: str(arc.introduction), turningPoint: str(arc.turningPoint), ending: str(arc.ending) },
+    arc: { introduction: str(arc.introduction), rise: str(arc.rise), turningPoint: str(arc.turningPoint), peak: str(arc.peak), ending: str(arc.ending) },
+    supremacy: str(o.supremacy), bonds: str(o.bonds),
+    powerMoves: (Array.isArray(o.powerMoves) ? o.powerMoves : [])
+      .map(v => ({ title: str((v as { title?: unknown })?.title, 50), text: str((v as { text?: unknown })?.text) }))
+      .filter(v => v.text).slice(0, 4),
+    traits: list(o.traits, 4, 140), facts: list(o.facts, 4, 260),
     // without critics' notes there's nothing to summarise — anything here would be made up
     praised: notes(o.praised, critics), criticised: notes(o.criticised, critics),
   };
   return w.intro || w.arc.introduction || w.impact ? w : null;
 }
 
+/** plot sentences where the character acts with force / takes control — the "supremacy" moments */
+const POWER = /\b(kills?|killed|defeats?|defeated|overpowers?|takes? (?:over|control)|took (?:over|control)|seizes?|seized|conquers?|rules?|ruled|becomes? the|became the|crowned|destroys?|destroyed|escapes?|saves?|rescues?|outwits?|dominat\w+|wins?|won|confronts?|beheads?|massacre\w*|attacks?|storms?|declares?)\b/i;
+
 /** No AI: the write-up is the source sentences themselves, arranged (edit them in the app). */
 export function plainWriteup(p: PromptInput): CharacterWriteup {
   const plot = p.plot;
-  const pick = (i: number) => plot[i] || '';
+  const at = (f: number) => plot[Math.round(f * (plot.length - 1))] || '';
   const article = sentences(p.characterArticle || '');
+  // five beats spread over the plot sentences (no repeats when there are fewer than five)
+  const beats = plot.length >= 5 ? [0, 0.25, 0.5, 0.75, 1].map(at) : [0, 1, 2, 3, 4].map(i => plot[i] || '');
+  const used = new Set(beats.filter(Boolean));
+  const short = (t: string) => (t.length > 260 ? `${t.slice(0, 257).replace(/\s+\S*$/, '')}…` : t);
+  // the character does it: their name comes before the power verb ("Rocky kills Shetty", not "Adheera shoots Rocky")
+  const name = mentionRe(nameKeys(p.character));
+  const theirs = (t: string) => { const n = name.exec(t); const v = POWER.exec(t); return !!n && !!v && n.index < v.index; };
+  const power = plot.filter(t => theirs(t) && !used.has(t)).slice(0, 4);
   return {
-    intro: article[0] || pick(0) || `${p.character} — played by ${p.actor} in ${p.film.title}.`,
-    arc: {
-      introduction: pick(0),
-      turningPoint: plot.length > 2 ? pick(Math.floor(plot.length / 2)) : pick(1),
-      ending: plot.length > 1 ? pick(plot.length - 1) : '',
-    },
+    intro: article[0] || plot[0] || `${p.character} — played by ${p.actor} in ${p.film.title}.`,
+    arc: { introduction: beats[0], rise: beats[1], turningPoint: beats[2], peak: beats[3], ending: beats[4] },
+    supremacy: article.find(s => /\b(powerful|feared|ruthless|dominan\w*|legend\w*|invincible|strongest|most dangerous|leader)\b/i.test(s)) || '',
+    powerMoves: power.map((t, i) => ({ title: `Power move ${String(i + 1).padStart(2, '0')}`, text: short(t) })),
+    traits: [],
+    bonds: '',
+    facts: [...p.casting.slice(0, 2), ...(p.trivia || []), ...(p.legacy || [])].filter((t, i, a) => t.length >= 40 && a.indexOf(t) === i).slice(0, 4).map(short),
     impact: (p.legacy || [])[0] || article.find(s => /\b(iconic|memorable|famous|symbol|legacy|influence|role in|significan)/i.test(s)) || '',
     actorNote: p.casting[0] || '',
     praised: [], criticised: [],

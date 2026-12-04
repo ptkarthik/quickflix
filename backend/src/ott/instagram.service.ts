@@ -1,3 +1,4 @@
+import { PACE, paceCheck } from '../publish/publish.util';
 import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -141,7 +142,7 @@ export class InstagramService {
       await this.refreshTokenIfDue();
       const me = await this.graph<{ username?: string; id?: string }>('GET', this.userId!, { fields: 'username' });
       const posted24h = await this.prisma.instagramPost.count({ where: { createdAt: { gte: new Date(Date.now() - 86400000) } } });
-      return { configured: !missing.length, reelReady: true, missing, username: me.username || null, postedLast24h: posted24h, dailyLimit: 100 };
+      return { configured: !missing.length, reelReady: true, missing, username: me.username || null, postedLast24h: posted24h, dailyLimit: PACE.perDay };
     } catch (err: any) {
       return { configured: false, reelReady: false, missing, error: err.message };
     }
@@ -251,6 +252,8 @@ export class InstagramService {
     this.validateCaption(input.caption);
     const done = await this.prisma.instagramPost.findUnique({ where: { requestId: input.requestId } });
     if (done) return { mediaId: done.mediaId, permalink: done.permalink, postId: done.id };
+    const pace = paceCheck((await this.prisma.instagramPost.findMany({ where: { createdAt: { gte: new Date(Date.now() - 86_400_000) } }, select: { createdAt: true } })).map(x => x.createdAt));
+    if (pace) throw new BadRequestException(pace);
     await this.refreshTokenIfDue();
 
     // Reels made earlier (or elsewhere) may carry audio above Instagram's limit — re-pack the sound to spec (picture untouched)
@@ -394,6 +397,8 @@ export class InstagramService {
     this.validate(input);
     const done = await this.prisma.instagramPost.findUnique({ where: { requestId: input.requestId } });
     if (done) return { mediaId: done.mediaId, permalink: done.permalink, postId: done.id };
+    const pace = paceCheck((await this.prisma.instagramPost.findMany({ where: { createdAt: { gte: new Date(Date.now() - 86_400_000) } }, select: { createdAt: true } })).map(x => x.createdAt));
+    if (pace) throw new BadRequestException(pace);
     await this.refreshTokenIfDue();
 
     const urls: string[] = [];

@@ -1,6 +1,7 @@
 'use client';
+import { SendToPhone } from '@/components/ott/SendToPhone';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { toPng } from 'html-to-image';
+import { toPng } from '@/lib/snapshot';
 import { Clapperboard, Download, Film, Loader2, Mic, Sparkles, Trash2, Upload, User, Volume2, Wand2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { CaptionStyle, LayoutSeg, ReelTemplate, captionCss, templatesApi } from '@/lib/reelTemplates';
@@ -322,7 +323,10 @@ export function TemplateReelMaker({ t, film }: { t: ReelTemplate; film?: { title
           <div className="space-y-2 text-xs">
             <p className="text-emerald-300">Your Reel is ready — {video.secs} s, 1080×1920.</p>
             {video.cover && video.end ? (
-              <a href={video.url} download={name} className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"><Download className="h-3.5 w-3.5" /> Download MP4</a>
+              <div className="space-y-2">
+                <a href={video.url} download={name} className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"><Download className="h-3.5 w-3.5" /> Download MP4</a>
+                <SendToPhone render={async () => (await fetch(video.url)).blob()} caption="" title={name.replace(/\.mp4$/i, '')} compact />
+              </div>
             ) : (
               <p className="max-w-64 rounded-md border border-amber-700 bg-amber-950/40 p-2 text-[11px] text-amber-200">
                 Add a cover and an ending before posting — this Reel is missing {!video.cover && !video.end ? 'both the hook cover and the ending' : !video.cover ? 'the hook cover' : 'the “Don’t miss it” ending'}. Tick it in 🎬 Cover &amp; ending above, then Make the video again.

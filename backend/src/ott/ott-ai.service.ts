@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { KNOWN_PLATFORMS, LANGUAGE_LABELS } from './ott-text.util';
+import { FREE_PROVIDERS, FreeProvider, cleanAnswer, pickFreeModels, pickPreferred, providerOrder, providerReady } from './free-ai.providers';
 
 /**
  * Optional AI text (free Gemini key). Used only when you click an AI button. AI writes the *creative* parts
@@ -143,10 +144,22 @@ export class OttAiService {
   async generateParts(parts: Array<Record<string, unknown>>, opts: GenOpts = {}): Promise<{ text: string; model: string }> {
     const gemini = !!process.env.GEMINI_API_KEY;
     const groq = !!process.env.GROQ_API_KEY;
-    if (!gemini && !groq) throw new ServiceUnavailableException('AI is off: add a free GEMINI_API_KEY (aistudio.google.com) — and/or a free GROQ_API_KEY (console.groq.com) as the backup — to backend/.env and restart.');
+    const more = providerOrder();
+    if (!gemini && !groq && !more.length) throw new ServiceUnavailableException('AI is off: add a free GEMINI_API_KEY (aistudio.google.com) — and/or a free GROQ_API_KEY (console.groq.com) as the backup — to backend/.env and restart.');
     let first: unknown = null;
     if (gemini) {
       try { return await this.geminiParts(parts, opts); } catch (e) { first = e; }
+    }
+    // more free AIs (OpenRouter, NVIDIA, Z.ai, Cloudflare, SambaNova, Cohere, Mistral) — text only, each when its key is set
+    if (more.length && !parts.some(p => isAudio(p) || isImage(p))) {
+      try {
+        const r = await this.freeParts(more, parts.map(p => String(p.text ?? '')).join('\n'), opts);
+        this.logger.warn(`[AI] ${gemini ? 'Gemini failed' : 'no Gemini key'} → answered by ${r.model}`);
+        return r;
+      } catch (e) {
+        this.logger.warn(`[AI] the free fallbacks didn’t answer: ${(e as Error).message}`);
+        first = first || e;
+      }
     }
     // backup: Groq (a different free AI) — text and pictures; not sound (the smart edit has its own backup for that)
     if (groq && !parts.some(p => isAudio(p))) {
@@ -164,7 +177,69 @@ export class OttAiService {
 
   /** Is a backup AI set up (for messages in the app)? */
   backupReady() {
-    return !!process.env.GROQ_API_KEY;
+    return !!process.env.GROQ_API_KEY || providerOrder().length > 0;
+  }
+
+  /** Which AIs are set up — Gemini, the free fallbacks in order, Groq last (for Settings). */
+  providers() {
+    const cooling = (id: string) => (this.cooldown.get(id) || 0) > Date.now();
+    return [
+      { id: 'gemini', name: 'Google Gemini', ready: !!process.env.GEMINI_API_KEY, env: ['GEMINI_API_KEY'], signup: 'https://aistudio.google.com/apikey', note: 'main AI — text, pictures and sound', resting: false },
+      ...FREE_PROVIDERS.map(p => ({ id: p.id, name: p.name, ready: providerReady(p), env: p.env, signup: p.signup, note: p.note, resting: cooling(p.id) })),
+      { id: 'groq', name: 'Groq', ready: !!process.env.GROQ_API_KEY, env: ['GROQ_API_KEY'], signup: 'https://console.groq.com/keys', note: 'last backup — small per-minute limit; also pictures and speech', resting: false },
+    ];
+  }
+
+  /** a provider that said "too many requests" / "no access" rests for a while (so every call doesn't wait on it) */
+  private cooldown = new Map<string, number>();
+  private freeModels = new Map<string, { at: number; ids: string[] }>();
+  private async modelsOf(p: FreeProvider, key: string): Promise<string[]> {
+    if (!p.discover && !p.prefer) return p.models;
+    const c = this.freeModels.get(p.id);
+    if (c && Date.now() - c.at < 6 * 3600_000) return c.ids;
+    try {
+      const r = await this.fetchImpl(`${p.base(process.env)}/models`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10000) });
+      const j: any = r.ok ? await r.json() : null;
+      const data = (j?.data || []) as Array<{ id: string; context_length?: number; pricing?: { prompt?: string; completion?: string } }>;
+      const ids = p.prefer ? pickPreferred(data.map(m => m.id), p.prefer, p.models) : pickFreeModels(data, p.models);
+      this.freeModels.set(p.id, { at: Date.now(), ids: ids.length ? ids : p.models });
+    } catch { this.freeModels.set(p.id, { at: Date.now() - 5 * 3600_000, ids: p.models }); }
+    return this.freeModels.get(p.id)!.ids;
+  }
+
+  /** The free fallbacks, in order: each provider's models in turn until one gives an answer that's accepted. */
+  private async freeParts(list: FreeProvider[], prompt: string, opts: GenOpts): Promise<{ text: string; model: string }> {
+    const errors: string[] = [];
+    for (const p of list) {
+      if ((this.cooldown.get(p.id) || 0) > Date.now()) { errors.push(`${p.id}: resting`); continue; }
+      if (prompt.length > p.maxChars) { errors.push(`${p.id}: prompt too long`); continue; }
+      const key = process.env[p.env[p.env.length - 1]]!;
+      for (const model of await this.modelsOf(p, key)) {
+        try {
+          const res = await this.fetchImpl(`${p.base(process.env)}/chat/completions`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, ...(p.id === 'openrouter' ? { 'X-Title': 'CineAI Studio' } : {}) },
+            body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature: opts.temperature ?? 0.8, max_tokens: Math.min(opts.maxTokens ?? 1200, p.maxOut) }),
+            signal: AbortSignal.timeout(opts.timeoutMs ?? 90000),
+          });
+          const body: any = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            const msg = String(body?.error?.message || body?.message || body?.errors?.[0]?.message || `HTTP ${res.status}`).slice(0, 90);
+            errors.push(`${p.id}/${model}: ${msg}`);
+            // out of free requests → rest 20 min; bad key / no access → rest 6 h; the model is gone → try the next
+            if (res.status === 429 || res.status === 402) { this.cooldown.set(p.id, Date.now() + 20 * 60_000); break; }
+            if (res.status === 401 || res.status === 403) { this.cooldown.set(p.id, Date.now() + 6 * 3600_000); break; }
+            continue;
+          }
+          const text = cleanAnswer(String(body?.choices?.[0]?.message?.content || ''), !!opts.json);
+          if (text && (!opts.accept || opts.accept(text))) return { text, model: `${p.id}:${model}` };
+          errors.push(`${p.id}/${model}: ${text ? 'unreadable answer' : 'empty reply'}`);
+        } catch (err: any) {
+          errors.push(`${p.id}/${model}: ${err.name === 'TimeoutError' ? 'timed out' : err.message}`);
+        }
+      }
+    }
+    throw new ServiceUnavailableException(`The free AIs didn’t answer (${errors.slice(0, 3).join(' | ') || 'none set up'})`);
   }
 
   /** Gemini, trying its models in turn. */

@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react';
 import { Film, LayoutTemplate, Layers, CalendarPlus, ChevronLeft, ChevronRight, X, CheckCircle, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
+import { SendToPhone } from '@/components/ott/SendToPhone';
 
 export default function ContentCalendar() {
   const [schedules, setSchedules] = useState<any[]>([]);
@@ -25,24 +26,6 @@ export default function ContentCalendar() {
     }
   };
 
-  const handlePublishNow = async (id: string) => {
-    setViewItem({...viewItem, status: 'PUBLISHING'});
-    
-    try {
-      await fetch(`http://localhost:3000/calendar/${id}/publish`, {
-        method: 'POST'
-      });
-      // Refresh to get final status (PUBLISHED or PUBLISH_FAILED)
-      fetchSchedules();
-      const res = await fetch('http://localhost:3000/calendar');
-      const data = await res.json();
-      const updatedItem = data.find((s: any) => s.id === id);
-      setViewItem(updatedItem);
-    } catch(err) {
-      console.error(err);
-      setViewItem({...viewItem, status: 'PUBLISH_FAILED', publishError: 'Network Error'});
-    }
-  };
 
   const getDaysInMonth = (year: number, month: number) => new Date(year, month + 1, 0).getDate();
   const getFirstDayOfMonth = (year: number, month: number) => new Date(year, month, 1).getDay();
@@ -121,20 +104,11 @@ export default function ContentCalendar() {
                     >
                       <RefreshCw className="w-5 h-5 mr-2 animate-spin"/> Publishing...
                     </button>
-                  ) : viewItem.status === 'PUBLISH_FAILED' ? (
-                    <button 
-                      onClick={() => handlePublishNow(viewItem.id)}
-                      className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-3 rounded-lg flex justify-center items-center"
-                    >
-                      <RefreshCw className="w-5 h-5 mr-2"/> Retry Publishing
-                    </button>
                   ) : (
-                    <button 
-                      onClick={() => handlePublishNow(viewItem.id)}
-                      className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-lg flex justify-center items-center"
-                    >
-                      <CheckCircle className="w-5 h-5 mr-2"/> Publish Now
-                    </button>
+                    // the app doesn't post anywhere — send the picture to your phone and post it yourself
+                    viewItem.asset ? (
+                      <SendToPhone render={async () => [await (await fetch(`http://localhost:3000/${viewItem.asset.path}`)).blob()]} caption={viewItem.notes || viewItem.title || ''} title={viewItem.title || 'Scheduled post'} />
+                    ) : <p className="text-sm text-slate-400">No picture on this item — make it in a post maker and use Send to phone there.</p>
                   )}
                 </div>
              </div>

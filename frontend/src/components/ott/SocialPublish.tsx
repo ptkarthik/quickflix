@@ -1,4 +1,6 @@
 'use client';
+import { ShortKitPanel } from '@/components/youtube/ShortKitPanel';
+import type { ShortContext } from '@/lib/youtube';
 import { Overlay } from './Overlay';
 /* eslint-disable @next/next/no-img-element -- local blob previews */
 import React, { useCallback, useEffect, useState } from 'react';
@@ -92,6 +94,9 @@ export function FacebookPhotoPublish({ renderImages, caption, kind, releaseId, d
   const [result, setResult] = useState<Result>(null);
   const close = () => { confirm?.urls.forEach(u => URL.revokeObjectURL(u)); setConfirm(null); };
   const tooMany = confirm && confirm.blobs.length > 10;
+  // Facebook through Meta's API is off by default — "Send to phone" covers posting; this is a link away
+  const [open, setOpen] = useState(false);
+  if (!open) return fb?.configured ? <button onClick={() => setOpen(true)} className="text-[11px] text-slate-500 underline hover:text-slate-300">Post to Facebook directly through Meta’s API (max 2 a day, 3 h apart)</button> : null;
 
   return (
     <div className="space-y-2">
@@ -148,17 +153,21 @@ export function FacebookPhotoPublish({ renderImages, caption, kind, releaseId, d
 }
 
 /** Reel → Facebook Reel and/or YouTube Short (inside the Reel maker, after the video is made). */
-export function VideoPublish({ video, caption, defaultTitle, kind, releaseId, coverAt }: { video: Blob; caption: string; defaultTitle: string; kind: string; releaseId?: string; /** seconds into the video for the Instagram cover (the post's cover slide) */ coverAt?: number | null }) {
+export function VideoPublish({ video, caption, defaultTitle, kind, releaseId, coverAt, shorts = true, youtube, handle = '@yourhandle' }: { video: Blob; caption: string; defaultTitle: string; kind: string; releaseId?: string; /** seconds into the video for the Instagram cover (the post's cover slide) */ coverAt?: number | null; /** false: a long-form YouTube video (no #Shorts in the title) */ shorts?: boolean; /** the post's facts & pictures → the YouTube accuracy check + title & description */ youtube?: ShortContext; handle?: string }) {
   const [status, reload] = useStatus();
   const fb = status?.facebook;
   const yt = status?.youtube;
   const [ig, setIg] = useState<InstagramStatus | null>(null);
   useEffect(() => { ottApi.instagramStatus().then(setIg, () => setIg(null)); }, []);
   const [shareToFeed, setShareToFeed] = useState(true);
+  /** Instagram / Facebook from here (Meta's API) — off by default: post them with "Send to phone" */
+  const [metaDirect, setMetaDirect] = useState(false);
   const [setup, setSetup] = useState<null | 'facebook' | 'youtube'>(null);
   const [confirm, setConfirm] = useState<null | { channel: 'facebook' | 'youtube' | 'instagram'; requestId: string; earlier: Array<Pick<SocialPost, 'createdAt' | 'permalink'>> }>(null);
-  const [title, setTitle] = useState(`${defaultTitle} #Shorts`.slice(0, 100));
+  const [title, setTitle] = useState((shorts ? `${defaultTitle} #Shorts` : defaultTitle).slice(0, 100));
   const [privacy, setPrivacy] = useState('public');
+  /** the YouTube description from the accuracy check (summary · sources · where to watch · hashtags) — else the caption */
+  const [ytDesc, setYtDesc] = useState('');
   const [posting, setPosting] = useState(false);
   const [result, setResult] = useState<{ facebook: Result; youtube: Result; instagram: Result }>({ facebook: null, youtube: null, instagram: null });
   const open = async (channel: 'facebook' | 'youtube' | 'instagram') => {
@@ -174,11 +183,13 @@ export function VideoPublish({ video, caption, defaultTitle, kind, releaseId, co
   return (
     <div className="space-y-2">
       <div className="text-xs font-semibold text-slate-300">Share this video</div>
+      {youtube && <ShortKitPanel ctx={youtube} caption={caption} handle={handle} onChange={t => { setTitle(t.title); setYtDesc(t.description); }} />}
       <div className="grid grid-cols-1 gap-2">
-        {ig?.reelReady
+        {!metaDirect && (ig?.reelReady || fb?.configured) && <button onClick={() => setMetaDirect(true)} className="text-left text-[11px] text-slate-500 underline hover:text-slate-300">Instagram / Facebook: use “Send to phone” — or post directly through Meta’s API (max 2 a day, 3 h apart)</button>}
+        {!metaDirect ? null : ig?.reelReady
           ? <button onClick={() => open('instagram')} className={`${btn} bg-gradient-to-r from-fuchsia-600 to-orange-500 hover:brightness-110 text-white`}><Send className="w-4 h-4" /> Post as Instagram Reel</button>
           : <div className="rounded-lg bg-slate-800/60 px-3 py-2 text-[11px] text-slate-400">Instagram Reels: set up Instagram posting (IG_ACCESS_TOKEN + IG_USER_ID) — or download the MP4 and post it from the app.</div>}
-        {fb?.configured
+        {!metaDirect ? null : fb?.configured
           ? <button onClick={() => open('facebook')} className={`${btn} bg-[#1877F2] hover:brightness-110 text-white`}><Facebook className="w-4 h-4" /> Post as Facebook Reel</button>
           : <button onClick={() => setSetup(s => (s === 'facebook' ? null : 'facebook'))} className={`${btn} bg-slate-800 hover:bg-slate-700 text-slate-200`}><Settings2 className="w-4 h-4" /> Set up Facebook</button>}
         {yt?.connected
@@ -214,7 +225,7 @@ export function VideoPublish({ video, caption, defaultTitle, kind, releaseId, co
                 ? await ottApi.instagramReel(video, { caption, kind, releaseId, requestId: confirm.requestId, shareToFeed, coverMs: coverAt != null ? coverAt * 1000 : undefined })
                 : ch === 'facebook'
                   ? await publishApi.facebookReel(video, { caption, kind, releaseId, requestId: confirm.requestId })
-                  : await publishApi.youtubeShort(video, { title, description: caption, privacy, kind, releaseId, requestId: confirm.requestId });
+                  : await publishApi.youtubeShort(video, { title, description: ytDesc || caption, privacy, kind, releaseId, requestId: confirm.requestId });
               setResult(x => ({ ...x, [ch]: { ok: true, text: ch === 'instagram' ? 'Reel posted to Instagram.' : ch === 'facebook' ? 'Reel posted — Facebook may take a few minutes to process it.' : `Short uploaded (${privacy}).`, link: r.permalink } }));
               setConfirm(null);
               reload();

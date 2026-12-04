@@ -2,7 +2,7 @@
 /* eslint-disable @next/next/no-img-element -- rasterised by html-to-image */
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Eye, EyeOff, ImagePlus, Loader2, Mic, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
-import { toJpeg } from 'html-to-image';
+import { toJpeg } from '@/lib/snapshot';
 import type { ImageResults, PostItem } from '@/lib/postDomain';
 import { PhotoPicker } from './PhotoPicker';
 import { TitleExtra, extrasApi } from '@/lib/extras';

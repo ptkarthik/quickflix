@@ -4,6 +4,10 @@ import { Overlay } from './Overlay';
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, Send, Settings2, X } from 'lucide-react';
 import { InstagramPost, InstagramStatus, ottApi } from '@/lib/ott';
+import { SendToPhone } from './SendToPhone';
+
+/** Instagram's posting API takes at most 10 pictures per carousel (the app itself allows 20) */
+export const API_MAX_SLIDES = 10;
 
 const SETUP_STEPS = [
   'Make your Instagram account a Professional account (Creator or Business): Instagram app → Settings → Account type and tools.',
@@ -20,6 +24,7 @@ export function InstagramPublish({
   releaseId,
   disabledReason,
   onPosted,
+  title,
 }: {
   /** Renders the post's JPEG(s) at click time. */
   renderImages: () => Promise<Blob[]>;
@@ -29,7 +34,12 @@ export function InstagramPublish({
   disabledReason?: string | null;
   /** after a successful post (e.g. mark a ready-made post as posted) */
   onPosted?: (permalink: string | null) => void;
+  /** the name of the post on your phone's page */
+  title?: string;
 }) {
+  // Posting goes from your phone (the Instagram app) by default — Meta flags API-driven accounts; direct posting is a
+  // link away and limited to 2 posts a day, 3 hours apart (the backend enforces it).
+  const [direct, setDirect] = useState(false);
   const [status, setStatus] = useState<InstagramStatus | null>(null);
   const [showSetup, setShowSetup] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -64,7 +74,8 @@ export function InstagramPublish({
     if (!confirm) return;
     setPosting(true);
     try {
-      const res = await ottApi.instagramPublish(confirm.blobs, { caption, kind, releaseId, requestId: confirm.requestId });
+      // over 10: only the first 10 can go through the API (you chose that in the dialog)
+      const res = await ottApi.instagramPublish(confirm.blobs.slice(0, API_MAX_SLIDES), { caption, kind, releaseId, requestId: confirm.requestId });
       setResult({ ok: true, text: 'Posted to Instagram.', link: res.permalink });
       onPosted?.(res.permalink ?? null);
       close();
@@ -77,8 +88,15 @@ export function InstagramPublish({
   };
 
   const ready = status?.configured;
+  if (!direct) return (
+    <div className="space-y-1">
+      <SendToPhone render={renderImages} caption={caption} title={title || kind} disabledReason={disabledReason} />
+      {disabledReason && <p className="text-xs text-amber-400">{disabledReason}</p>}
+    </div>
+  );
   return (
     <div className="space-y-2">
+      <button onClick={() => setDirect(false)} className="text-[11px] text-slate-500 underline hover:text-slate-300">← Back to Send to phone (recommended)</button>
       <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={ready ? prepare : () => setShowSetup(s => !s)}
@@ -133,17 +151,32 @@ export function InstagramPublish({
               </p>
             )}
             <div className="flex gap-2 overflow-x-auto pb-1">
-              {confirm.urls.map((u, i) => <img key={u} src={u} alt={`slide ${i + 1}`} className="h-64 rounded-md border border-slate-700" />)}
+              {confirm.urls.map((u, i) => (
+                <div key={u} className="relative shrink-0">
+                  <img src={u} alt={`slide ${i + 1}`} className={`h-64 rounded-md border border-slate-700 ${i >= API_MAX_SLIDES ? 'opacity-30' : ''}`} />
+                  {i >= API_MAX_SLIDES && <span className="absolute inset-x-1 top-1/2 rounded bg-black/80 px-1 py-0.5 text-center text-[10px] text-amber-300">not posted (over 10)</span>}
+                </div>
+              ))}
             </div>
             <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-md bg-slate-950 border border-slate-800 p-3 text-xs text-slate-300 font-sans">{caption}</pre>
+            {confirm.blobs.length > API_MAX_SLIDES && (
+              <div className="space-y-2 rounded-md border border-amber-800/60 bg-amber-950/40 p-3 text-xs text-amber-200">
+                <p className="flex items-start gap-2"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> This carousel has {confirm.blobs.length} slides. Instagram’s posting API takes at most {API_MAX_SLIDES} per post (only the Instagram app allows up to 20). Pick one:</p>
+                <ul className="ml-6 list-disc space-y-0.5 text-amber-100/90">
+                  <li><b>All {confirm.blobs.length} slides:</b> send them to your phone and post from the Instagram app (you can add a song there too).</li>
+                  <li><b>Post the first {API_MAX_SLIDES} now</b> — slides {API_MAX_SLIDES + 1}–{confirm.blobs.length} are left out (or close this and turn some slides off).</li>
+                </ul>
+                <SendToPhone render={async () => confirm.blobs} caption={caption} title="Carousel" compact />
+              </div>
+            )}
             <p className="text-xs text-slate-500">
-              {confirm.blobs.length === 1 ? '1 image' : `Carousel of ${confirm.blobs.length} images`} · goes live publicly right away. You can delete it later from the Instagram app.
+              {confirm.blobs.length === 1 ? '1 image' : `Carousel of ${Math.min(confirm.blobs.length, API_MAX_SLIDES)} images`} · goes live publicly right away. You can delete it later from the Instagram app.
             </p>
             <div className="flex justify-end gap-2">
               <button onClick={close} disabled={posting} className="rounded-md bg-slate-800 hover:bg-slate-700 px-4 py-2 text-sm">Cancel</button>
               <button onClick={post} disabled={posting}
                 className="flex items-center gap-2 rounded-md bg-gradient-to-r from-pink-600 to-orange-500 hover:brightness-110 disabled:opacity-60 px-4 py-2 text-sm font-semibold">
-                {posting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} {posting ? 'Posting… (up to a minute)' : 'Post now'}
+                {posting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} {posting ? 'Posting… (up to a minute)' : confirm.blobs.length > API_MAX_SLIDES ? `Post the first ${API_MAX_SLIDES} now` : 'Post now'}
               </button>
             </div>
           </div>

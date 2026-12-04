@@ -21,7 +21,7 @@ const MAX_SECONDS = 90; // Instagram Reels via the API: up to 90 s
 
 export interface RenderInput {
   slides: Buffer[];
-  options: { durations?: unknown; seconds?: unknown; transition?: unknown; motion?: unknown; motionStyle?: unknown; effect?: unknown; trackId?: unknown; audioStart?: unknown; volume?: unknown; fadeOut?: unknown; shape?: unknown };
+  options: { durations?: unknown; seconds?: unknown; transition?: unknown; motion?: unknown; motionStyle?: unknown; effect?: unknown; trackId?: unknown; audioStart?: unknown; volume?: unknown; fadeOut?: unknown; shape?: unknown; long?: unknown };
   audio?: { buffer: Buffer; originalname?: string } | null;
 }
 
@@ -70,14 +70,16 @@ export class ReelsService {
     if (!FFMPEG) throw new ServiceUnavailableException('ffmpeg is not installed (npm i ffmpeg-static in backend).');
     const n = input.slides.length;
     if (!n) throw new BadRequestException('No slides to make a Reel from.');
-    if (n > 20) throw new BadRequestException('A Reel can have at most 20 slides.');
     const o = input.options || {};
+    // long: a YouTube video (16:9) — more slides, each held longer (you narrate over it), up to 20 minutes
+    const long = o.long === true || o.long === 'true';
+    if (n > (long ? 80 : 20)) throw new BadRequestException(long ? 'A video can have at most 80 slides.' : 'A Reel can have at most 20 slides.');
     const transition: Transition = TRANSITIONS.includes(o.transition as Transition) ? (o.transition as Transition) : 'fade';
     const per = clamp(o.seconds, 1.5, 15, n === 1 ? 7 : 3);
-    let durations = Array.isArray(o.durations) && o.durations.length === n ? o.durations.map(d => clamp(d, 1.5, 15, per)) : Array(n).fill(per);
+    let durations = Array.isArray(o.durations) && o.durations.length === n ? o.durations.map(d => clamp(d, 1.5, long ? 45 : 15, per)) : Array(n).fill(per);
     if (transition !== 'none' && n > 1) durations = durations.map(d => Math.max(d, 1.2)); // each slide must outlast its transition
     const seconds = totalSeconds(durations, transition);
-    if (seconds > MAX_SECONDS) throw new BadRequestException(`That Reel would be ${Math.round(seconds)} s — Instagram allows ${MAX_SECONDS} s. Use fewer slides or shorter times.`);
+    if (seconds > (long ? 1200 : MAX_SECONDS)) throw new BadRequestException(`That Reel would be ${Math.round(seconds)} s — Instagram allows ${MAX_SECONDS} s. Use fewer slides or shorter times.`);
     if (this.busy >= 2) throw new ServiceUnavailableException('Two Reels are already being made — try again in a moment.');
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reel-'));
@@ -102,7 +104,7 @@ export class ReelsService {
         credit = MUSIC_LIBRARY.find(t => t.id === o.trackId)?.credit || null;
       }
       const out = path.join(dir, 'reel.mp4');
-      await this.run(ffmpegArgs(slidePaths, { durations, transition, motion: o.motion !== false && o.motion !== 'false', motionStyle: pickStyle(o.motionStyle), effect: pickEffect(o.effect), audio, size: sizeOf(o.shape) }, out), Math.max(120000, seconds * 8000));
+      await this.run(ffmpegArgs(slidePaths, { durations, transition, motion: o.motion !== false && o.motion !== 'false', motionStyle: pickStyle(o.motionStyle), effect: pickEffect(o.effect), audio, size: sizeOf(o.shape) }, out), Math.max(120000, seconds * (long ? 4000 : 8000)));
       const mp4 = fs.readFileSync(out);
       this.logger.log(`[Reels] ${n} slide(s), ${seconds.toFixed(1)} s, ${(mp4.length / 1e6).toFixed(1)} MB${audio ? ' with music' : ''}`);
       return { mp4, seconds, credit };

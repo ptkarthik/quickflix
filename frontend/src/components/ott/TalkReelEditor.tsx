@@ -1,6 +1,6 @@
 'use client';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { toPng } from 'html-to-image';
+import { toPng } from '@/lib/snapshot';
 import { Loader2, Play, Plus, Smile, Sparkles, Trash2, Upload, Wand2, Zap } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { uploadLabel, uploadWithProgress } from '@/lib/upload';

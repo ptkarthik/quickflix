@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { Idempotent, PostedResult, isJpeg, isMp4 } from './publish.util';
+import { Idempotent, PostedResult, isJpeg, isMp4, paceCheck } from './publish.util';
 
 /**
  * Facebook Page posting through Meta's official Graph API (free). Files are uploaded directly — no image host needed.
@@ -95,6 +95,8 @@ export class FacebookService {
       if (input.images.some(b => !isJpeg(b))) throw new BadRequestException('Images must be JPEG');
       const done = await this.prisma.socialPost.findUnique({ where: { requestId: input.requestId } });
       if (done) return { externalId: done.externalId, permalink: done.permalink, postId: done.id };
+      const pace = paceCheck((await this.prisma.socialPost.findMany({ where: { channel: 'facebook', createdAt: { gte: new Date(Date.now() - 86_400_000) } }, select: { createdAt: true } })).map(x => x.createdAt));
+      if (pace) throw new BadRequestException(pace);
 
       let postId: string;
       if (input.images.length === 1) {
@@ -126,6 +128,8 @@ export class FacebookService {
       if (!isMp4(input.video)) throw new BadRequestException('The Reel must be an MP4 video.');
       const done = await this.prisma.socialPost.findUnique({ where: { requestId: input.requestId } });
       if (done) return { externalId: done.externalId, permalink: done.permalink, postId: done.id };
+      const pace = paceCheck((await this.prisma.socialPost.findMany({ where: { channel: 'facebook', createdAt: { gte: new Date(Date.now() - 86_400_000) } }, select: { createdAt: true } })).map(x => x.createdAt));
+      if (pace) throw new BadRequestException(pace);
 
       const start = await this.call<{ video_id: string; upload_url?: string }>(`${this.page}/video_reels`, { method: 'POST', body: this.form({ upload_phase: 'start' }) });
       const uploadUrl = start.upload_url || `https://rupload.facebook.com/video-upload/${this.v}/${start.video_id}`;

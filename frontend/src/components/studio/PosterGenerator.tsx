@@ -1,6 +1,7 @@
 'use client';
+import { SendToPhone } from '@/components/ott/SendToPhone';
 import React, { useRef, useState } from 'react';
-import { toJpeg } from 'html-to-image';
+import { toJpeg } from '@/lib/snapshot';
 import { Star, Download, Loader2, RefreshCw, Edit3 } from 'lucide-react';
 import { frames, frameCategories } from '@/lib/frames';
 import { cn } from '@/lib/utils';
@@ -109,6 +110,12 @@ export function PosterGenerator({ movie, details: initialDetails, onClose }: Pos
       ? `https://image.tmdb.org/t/p/original${movie.backdrop_path}`
       : null;
 
+  /** the poster as a JPEG blob (for Send to phone) — same export as Download HD */
+  const blobOf = async (ref: React.RefObject<HTMLDivElement | null>) => {
+    if (!ref.current) throw new Error('Preview not ready');
+    const url = await toJpeg(ref.current, { quality: 0.95, pixelRatio: 2, style: { transform: 'scale(1)', transformOrigin: 'top left' } });
+    return (await fetch(url)).blob();
+  };
   const handleDownload = async (ref: React.RefObject<HTMLDivElement | null>, filename: string) => {
     if (!ref.current) return;
     try {
@@ -225,6 +232,7 @@ export function PosterGenerator({ movie, details: initialDetails, onClose }: Pos
                 {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                 <span>Download HD</span>
               </button>
+              <SendToPhone render={async () => [await blobOf(instaRef)]} caption="" title={`${movie.title} — Instagram`} compact />
             </div>
             
             {/* Wrapper for scaling preview but actual size for html2canvas */}
@@ -281,6 +289,7 @@ export function PosterGenerator({ movie, details: initialDetails, onClose }: Pos
                 {isExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                 <span>Download HD</span>
               </button>
+              <SendToPhone render={async () => [await blobOf(youtubeRef)]} caption="" title={`${movie.title} — YouTube`} compact />
             </div>
             
             <div className="relative w-full aspect-video bg-black overflow-hidden rounded-md border border-slate-700">

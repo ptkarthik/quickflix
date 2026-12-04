@@ -1,3 +1,4 @@
+import { assertNoDirectPosting } from '../publish/publish.util';
 import { Controller, Get, Post, Body, Param, Patch } from '@nestjs/common';
 import { SocialService } from './social.service';
 import { PublishingService } from './publishing.service';
@@ -23,6 +24,7 @@ export class SocialController {
   // Publishing Endpoints
   @Post('calendar/:id/publish')
   publish(@Param('id') id: string) {
+    assertNoDirectPosting();
     // Fire and forget (don't await) so the UI can poll state, or await if we want synchronous response.
     // Given the architecture, since we have PUBLISHING state, we can return immediately or await.
     // Let's await for simplicity in the UI, but it takes 2.5s.

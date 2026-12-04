@@ -12,6 +12,7 @@ function prismaMock() {
     rows,
     socialPost: {
       findUnique: async ({ where }: any) => rows.find(r => r.requestId === where.requestId) || null,
+      findMany: async () => [],
       create: async ({ data }: any) => { const r = { id: `p${rows.length + 1}`, ...data }; rows.push(r); return r; },
       count: async () => rows.length,
     },
@@ -95,5 +96,32 @@ describe('YoutubeService', () => {
   it('rejects a callback with an unknown state', async () => {
     const svc = new YoutubeService(prismaMock() as any);
     await expect(svc.callback('code', 'nope')).rejects.toThrow('expired');
+  });
+});
+
+import { paceCheck } from './publish.util';
+describe('Posting limit on Meta (2 a day, 3 h apart)', () => {
+  const now = new Date('2026-11-27T12:00:00Z').getTime();
+  const h = (x: number) => new Date(now - x * 3_600_000);
+  it('allows a post after 3 h when fewer than 2 in a day', () => {
+    expect(paceCheck([], now)).toBeNull();
+    expect(paceCheck([h(4)], now)).toBeNull();
+    expect(paceCheck([h(30), h(26)], now)).toBeNull();
+  });
+  it('blocks a third post in 24 h, or one within 3 h', () => {
+    expect(paceCheck([h(10), h(5)], now)).toMatch(/2 posts a day/);
+    expect(paceCheck([h(1)], now)).toMatch(/3 hours apart/);
+  });
+});
+
+import { assertNoDirectPosting } from './publish.util';
+describe('Direct posting is off', () => {
+  it('refuses unless DIRECT_POSTING=on', () => {
+    const was = process.env.DIRECT_POSTING;
+    delete process.env.DIRECT_POSTING;
+    expect(() => assertNoDirectPosting()).toThrow(/turned off/);
+    process.env.DIRECT_POSTING = 'on';
+    expect(() => assertNoDirectPosting()).not.toThrow();
+    if (was === undefined) delete process.env.DIRECT_POSTING; else process.env.DIRECT_POSTING = was;
   });
 });

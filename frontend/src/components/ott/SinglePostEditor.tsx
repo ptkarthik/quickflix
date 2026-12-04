@@ -1,11 +1,15 @@
 'use client';
+import { PlatformBar, type ReelTarget } from '@/components/share/PlatformBar';
+import { pictureStatus, postFacts } from '@/lib/youtube';
 import { ClickToScroll } from './ClickToScroll';
 import { useStored } from '@/lib/useStored';
 /* eslint-disable @next/next/no-img-element -- the post is rasterised by html-to-image; next/image would break export */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { toJpeg } from 'html-to-image';
+import { toJpeg } from '@/lib/snapshot';
+import { CoverArt, DOMAINS, coversOf, dateParts, deskDomain, specById, type CoverContent } from '@/covers';
+import { CoverPicker, type CoverChoice } from '@/covers/CoverPicker';
 import {
-  Check, Clapperboard, Copy, Download, ExternalLink, ImageIcon, Link2, Loader2, Plus, RotateCcw, Save, Search, Sparkles, Star, Upload, Wand2,
+  Check, Copy, Download, ExternalLink, ImageIcon, Link2, Loader2, Plus, RotateCcw, Save, Search, Sparkles, Star, Upload, Wand2,
 } from 'lucide-react';
 import {
   AiCaptionCopy, OTT_CTAS, addDays, displayTitle, fmtDate, languageLabel, posterUrl, proxied, singleCaption, todayIst,
@@ -25,9 +29,7 @@ import { mediaApi, useCustomThemes, usePalettes } from '@/lib/useThemes';
 import { InstagramPublish } from './InstagramPublish';
 import { ReelMaker, musicMoodFor } from './ReelMaker';
 import { reelFilmOf } from '@/lib/reelHooks';
-import { SendToPhone } from './SendToPhone';
 import { trailerTitleOf } from './YouTubeMarker';
-import { FacebookPhotoPublish } from './SocialPublish';
 import { MAIN, TitleSlideNode, TitleSlides, TitleSlidesApi, newInfoSlide, newPhotoSlide, useTitleSlides } from './TitleSlides';
 import { WhereToWatch } from './WhereToWatch';
 import { TalkingPoints } from './TalkingPoints';
@@ -335,7 +337,9 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
   const [imageStatusFull, setImageStatus] = useState<{ url: string | null; state: 'checking' | 'ok' | 'error' }>({ url: image, state: 'checking' });
   const imageStatus = imageStatusFull.url === image ? imageStatusFull.state : 'checking';
   const [copied, setCopied] = useState(false);
-  const [reelOpen, setReelOpen] = useState<false | 'manual' | 'auto'>(false);
+  const [reelOpen, setReelOpen] = useState<false | { target: ReelTarget; auto: boolean }>(false);
+  const [lib, setLib] = useState<CoverChoice | null>(null);
+  const [libOpen, setLibOpen] = useState(false);
   const [editedCaption, setEditedCaption] = useState<string | null>(null);
   const postRef = useRef<HTMLDivElement>(null);
   // Optional extra slides about this title (story, highlights …) → the post becomes a carousel.
@@ -461,7 +465,17 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
 
   /** Every slide in order (the title picture + your extra slides). Reels: no swipe hint / page numbers. */
   // the title picture (shared by the editor preview, the Instagram preview and the exports)
-  const canvas = <PostCanvas release={release} image={image} adjust={adjust} layout={layout} look={look} kicker={kicker} rating={rating} review={review} brand={brand} today={today} theme={theme} oneLiner={extra?.oneLiner} chips={chips.filter(c => !(c.startsWith('My ★') && starsOn && rating != null))} />;
+  // ── this desk's cover library (movies and series apart) — optional, in place of the poster layout ──
+  const coverDom = deskDomain(domain.kind, [release.contentType]);
+  const libSpec = specById(coverDom, lib?.spec);
+  const coverContent: CoverContent = {
+    kicker, headline: lib?.headline || displayTitle(release), title: displayTitle(release), sub: extra?.oneLiner || '',
+    images: [proxied(image), proxied(posterUrl(release.posterPath, 'w780'))].filter((u, i, a): u is string => !!u && a.indexOf(u) === i),
+    count: 1, platform: release.platform, ...dateParts(release.releaseDate), season: release.seasonNumber,
+    language: release.language ? languageLabel(release.language) : null, rating: rating != null ? `${rating}/5` : null,
+    handle: brand.handle, swipe: extraSlides > 0, stickers: lib?.stickers,
+  };
+  const canvas = libSpec ? <CoverArt spec={libSpec} domain={DOMAINS[coverDom]} c={coverContent} /> : <PostCanvas release={release} image={image} adjust={adjust} layout={layout} look={look} kicker={kicker} rating={rating} review={review} brand={brand} today={today} theme={theme} oneLiner={extra?.oneLiner} chips={chips.filter(c => !(c.startsWith('My ★') && starsOn && rating != null))} />;
   const swipePill = extraSlides > 0 && swipeHint ? (
     <div style={{ position: 'absolute', right: 56, bottom: 36, zIndex: 5, background: theme.accent, color: '#000', fontWeight: 900, fontSize: 30, padding: '10px 22px', borderRadius: 999, fontFamily: theme.bodyFont, boxShadow: '0 8px 24px rgba(0,0,0,0.45)', whiteSpace: 'nowrap' }}>
       Swipe to know more →
@@ -578,6 +592,13 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
             note={release.genres ? `Genres: ${release.genres}` : "No genres on file — Auto uses your brand look."} />
         </Section>
 
+        <Section title="2b · Cover library (optional)">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button onClick={() => setLibOpen(true)} className="rounded-md bg-gradient-to-r from-fuchsia-600 to-indigo-600 px-3 py-1.5 font-semibold text-white">🎨 {coversOf(coverDom).length} covers · {DOMAINS[coverDom].label}</button>
+            {libSpec ? <><span className="text-slate-300">{libSpec.name}</span><button onClick={() => setLib(null)} className="text-slate-400 underline hover:text-white">back to the poster layout</button></> : <span className="text-slate-500">Off — the post uses the poster layout above.</span>}
+          </div>
+          {libOpen && <CoverPicker domain={coverDom} content={coverContent} current={lib?.spec || null} onPick={c => setLib(c.spec ? c : null)} onClose={() => setLibOpen(false)} />}
+        </Section>
         <Section title="3 · Edit picture" right={<button onClick={() => setAdjust(DEFAULT_ADJUST)} className="flex items-center gap-1 text-[11px] text-slate-500 hover:text-white"><RotateCcw className="w-3 h-3" /> Reset</button>}>
           <div className="flex rounded-lg bg-slate-950 p-1 border border-slate-800 text-xs">
             {([['card', 'Poster card'], ['full', 'Full picture']] as const).map(([k, label]) => (
@@ -667,42 +688,27 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
               <Plus className="w-4 h-4" /> {extraSlides > 0 ? `Add ${extraSlides + 1} slides to carousel` : 'Add to carousel'}
             </button>
           )}
-          <button onClick={() => setReelOpen('auto')} disabled={exporting || imageStatus === 'error'} title="One click: this post as a Reel with music that suits the film — then Post to Instagram"
-            className="flex items-center gap-2 rounded-lg bg-gradient-to-r from-pink-600 to-fuchsia-600 hover:brightness-110 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
-            🎵 Reel with music
-          </button>
-          <button onClick={() => setReelOpen('manual')} disabled={exporting || imageStatus === 'error'} title="Turn this post into an Instagram Reel (video, optional music)"
-            className="flex items-center gap-2 rounded-lg bg-pink-600 hover:bg-pink-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
-            <Clapperboard className="w-4 h-4" /> Make Reel
-          </button>
+          <PlatformBar onVideo={(t, auto) => setReelOpen({ target: t, auto: !!auto })} carouselAnchor="ig-share-single" carouselLabel="Post / carousel" disabledReason={imageStatus === 'error' ? 'Pick a picture that loads first' : null} />
           <button onClick={exportJpeg} disabled={exporting}
             className="flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
             {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} {exporting ? 'Making JPEG…' : extraSlides > 0 ? `Download ${extraSlides + 1} JPEGs` : 'Download JPEG'}
           </button>
           </div>
         </div>
-        {reelOpen && <ReelMaker renderImages={() => renderAll(true)} caption={caption} slideCount={1 + extraSlides} title={displayTitle(release)} handle={brand.handle} accent={theme.accent} kind={world ? 'world-single' : cinema ? 'cinema-single' : 'single'} releaseId={release.id} trailerTitles={[trailerTitleOf(release)]} slug={release.title.replace(/[^\w]+/g, '-').toLowerCase()} autoMake={reelOpen === 'auto'} mood={musicMoodFor(release.genres)} slideLabels={Array.from({ length: 1 + extraSlides }, () => displayTitle(release))} pictureSources={[{ label: displayTitle(release), load: q => domain.images(release.id, q) }]} films={[reelFilmOf(release, displayTitle(release))]} onClose={() => setReelOpen(false)} />}
+        {reelOpen && <ReelMaker renderImages={() => renderAll(true)} caption={caption} slideCount={1 + extraSlides} title={displayTitle(release)} handle={brand.handle} accent={theme.accent} kind={world ? 'world-single' : cinema ? 'cinema-single' : 'single'} releaseId={release.id} trailerTitles={[trailerTitleOf(release)]} slug={release.title.replace(/[^\w]+/g, '-').toLowerCase()} autoMake={!!reelOpen && reelOpen.auto} target={reelOpen ? reelOpen.target : undefined} mood={musicMoodFor(release.genres)} slideLabels={Array.from({ length: 1 + extraSlides }, () => displayTitle(release))} pictureSources={[{ label: displayTitle(release), load: q => domain.images(release.id, q) }]} films={[reelFilmOf(release, displayTitle(release))]} youtube={{ kind: world ? 'world-single' : cinema ? 'cinema-single' : 'single', slideTexts: [displayTitle(release)], ...postFacts([release], domain.kind), film: { title: release.title, year: release.originalYear ? String(release.originalYear) : null }, pictures: [{ slide: 1, status: pictureStatus(image), note: imageLabel || undefined }] }} onClose={() => setReelOpen(false)} />}
+        <div id="ig-share-single">
         <InstagramPublish
           renderImages={() => renderAll()}
           caption={caption}
           kind={world ? 'world-single' : cinema ? 'cinema-single' : 'single'}
           releaseId={release.id}
+          title={displayTitle(release)}
           disabledReason={
             image && imageStatus === 'error' ? 'The selected picture can’t be loaded — pick another one first.' :
             caption.length > 2200 ? 'Caption is longer than 2200 characters.' : null
           }
         />
-        <SendToPhone render={() => renderAll()} caption={caption} title={displayTitle(release)} />
-        <FacebookPhotoPublish
-          renderImages={() => renderAll()}
-          caption={caption}
-          kind={world ? 'world-single' : cinema ? 'cinema-single' : 'single'}
-          releaseId={release.id}
-          disabledReason={
-            image && imageStatus === 'error' ? 'The selected picture can’t be loaded — pick another one first.' :
-            caption.length > 2200 ? 'Caption is longer than 2200 characters.' : null
-          }
-        />
+        </div>
         {image && imageStatus === 'error' && (
           <p className="text-xs text-red-400">This picture can’t be loaded — its website blocks it. Pick another picture, or save it yourself and use Upload.</p>
         )}

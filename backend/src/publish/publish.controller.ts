@@ -1,3 +1,4 @@
+import { assertNoDirectPosting } from './publish.util';
 import { BadRequestException, Body, Controller, Get, Header, Post, Query, Res, UploadedFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
@@ -32,6 +33,7 @@ export class PublishController {
   @Post('facebook/photos')
   @UseInterceptors(FilesInterceptor('images', 10, { limits: { fileSize: 10 * 1024 * 1024 } }))
   fbPhotos(@UploadedFiles() files: Array<{ buffer: Buffer }>, @Body() b: { caption?: string; kind?: string; releaseId?: string; requestId?: string }) {
+    assertNoDirectPosting();
     if (!files?.length) throw new BadRequestException('No image to post');
     return this.facebook.photos({ images: files.map(f => f.buffer), caption: b.caption || '', kind: b.kind || 'single', releaseId: b.releaseId || null, requestId: b.requestId || '' });
   }
@@ -40,6 +42,7 @@ export class PublishController {
   @Post('facebook/reel')
   @UseInterceptors(FileInterceptor('video', { limits: { fileSize: 200 * 1024 * 1024 } }))
   fbReel(@UploadedFile() file: { buffer: Buffer } | undefined, @Body() b: { caption?: string; kind?: string; releaseId?: string; requestId?: string }) {
+    assertNoDirectPosting();
     if (!file) throw new BadRequestException('No video');
     return this.facebook.reel({ video: file.buffer, caption: b.caption || '', kind: b.kind || 'reel', releaseId: b.releaseId || null, requestId: b.requestId || '' });
   }
@@ -48,6 +51,7 @@ export class PublishController {
   @Post('youtube/short')
   @UseInterceptors(FileInterceptor('video', { limits: { fileSize: 200 * 1024 * 1024 } }))
   ytShort(@UploadedFile() file: { buffer: Buffer } | undefined, @Body() b: { title?: string; description?: string; privacy?: string; kind?: string; releaseId?: string; requestId?: string }) {
+    assertNoDirectPosting();
     if (!file) throw new BadRequestException('No video');
     const description = b.description || '';
     return this.youtube.short({ video: file.buffer, title: b.title || '', description, tags: hashtagsOf(description), privacy: b.privacy || 'public', kind: b.kind || 'short', releaseId: b.releaseId || null, requestId: b.requestId || '' });

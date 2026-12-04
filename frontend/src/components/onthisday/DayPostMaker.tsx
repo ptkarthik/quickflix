@@ -1,16 +1,19 @@
 'use client';
+import { PlatformBar, type ReelTarget } from '@/components/share/PlatformBar';
+import { pictureStatus } from '@/lib/youtube';
 import { Overlay } from '@/components/ott/Overlay';
 /* eslint-disable @next/next/no-img-element -- export-safe <img> via same-origin proxy */
 import React, { useMemo, useRef, useState } from 'react';
-import { Check, Clapperboard, Copy, Download, Loader2, X } from 'lucide-react';
-import { toJpeg } from 'html-to-image';
+import { Check, Copy, Download, Loader2, X } from 'lucide-react';
+import { toJpeg } from '@/lib/snapshot';
+import { CoverArt, DOMAINS, dateParts, specById, type CoverContent } from '@/covers';
+import { CoverPicker, type CoverChoice } from '@/covers/CoverPicker';
 import { DayFilm, DayPerson, fmtDay, loadChecked, ordinal, saveChecked, tmdbImg } from '@/lib/onthisday';
 import { proxied } from '@/lib/ott';
 import { langName } from '@/lib/world';
 import { THEME_PRESETS, frameBackground, presetById, textureLayers, titleStyle } from '@/lib/themes';
 import { THEME_CATEGORIES, THEME_LIBRARY, freshEveryPost, rememberTheme, surpriseTheme } from '@/lib/themeLibrary';
 import { InstagramPublish } from '@/components/ott/InstagramPublish';
-import { FacebookPhotoPublish } from '@/components/ott/SocialPublish';
 import { ReelMaker } from '@/components/ott/ReelMaker';
 
 export type DaySubject = { type: 'birth' | 'death'; person: DayPerson } | { type: 'film'; film: DayFilm };
@@ -102,7 +105,22 @@ export function DayPostMaker({ subject, date, handle, onClose }: { subject: DayS
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [reel, setReel] = useState(false);
+  /** the Reel maker, opened for Instagram / YouTube Short / YouTube video (auto = one click with music) */
+  const [reel, setReel] = useState<false | { target: ReelTarget; auto: boolean }>(false);
+  // ── this section's own cover library (~100 covers) — the post becomes that cover when you pick one ──
+  const [lib, setLib] = useState<CoverChoice | null>(null);
+  const [libOpen, setLibOpen] = useState(false);
+  const libSpec = specById('onthisday', lib?.spec);
+  const coverContent: CoverContent = {
+    kicker: show.kicker ? kicker : '', headline: lib?.headline || title, sub: show.sub ? sub : '',
+    images: [img, ...images.filter(u => u !== img)].filter(Boolean).slice(0, 4).map(u => proxied(u)!),
+    name: subject.type === 'film' ? subject.film.title : subject.person.name,
+    title: subject.type === 'film' ? subject.film.title : null,
+    years: (subject.type === 'film' ? subject.film.years : subject.person.years) || null,
+    // the day and month only — the weekday of the original year would be wrong for today
+    ...(() => { const p = dateParts(show.date ? (subject.type === 'film' ? subject.film.releaseDate : subject.type === 'death' ? subject.person.death : subject.person.birth) : null); return { ...p, date: p.day && p.month ? `${p.day} ${p.month}` : null }; })(),
+    handle: show.handle ? handle : '', stickers: lib?.stickers,
+  };
   const key = subjectKey(subject);
   const [checked, setChecked] = useState(() => !!loadChecked()[`${date}|${key}`]);
   const ref = useRef<HTMLDivElement>(null);
@@ -228,10 +246,11 @@ export function DayPostMaker({ subject, date, handle, onClose }: { subject: DayS
               <label className="flex items-center gap-2 text-sm text-white"><input type="checkbox" checked={checked} onChange={e => toggleChecked(e.target.checked)} /> I’ve checked the facts (date, age, films)</label>
             </section>
             <div className="flex flex-wrap items-center gap-2">
+              <button onClick={() => setLibOpen(true)} className="flex items-center gap-1.5 rounded-md bg-gradient-to-r from-fuchsia-600 to-indigo-600 px-3 py-2 font-semibold text-white" title="Covers made for this section only">🎨 Cover library{libSpec ? ` · ${libSpec.name}` : ''}</button>
+              {libSpec && <button onClick={() => setLib(null)} className="text-xs text-slate-400 underline hover:text-white">my own design</button>}
               <button onClick={download} disabled={busy} className="flex items-center gap-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 px-3 py-2 text-white">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Download JPEG</button>
-              <button onClick={() => setReel(true)} disabled={!checked} title={disabledReason || ''} className="flex items-center gap-1.5 rounded-md bg-pink-600 hover:bg-pink-700 disabled:opacity-40 px-3 py-2 text-white"><Clapperboard className="w-4 h-4" /> Make Reel</button>
-              <InstagramPublish renderImages={async () => [await render()]} caption={caption} kind={`onthisday-${subject.type}`} releaseId={key} disabledReason={disabledReason} />
-              <FacebookPhotoPublish renderImages={async () => [await render()]} caption={caption} kind={`onthisday-${subject.type}`} releaseId={key} disabledReason={disabledReason} />
+              <PlatformBar onVideo={(t, auto) => setReel({ target: t, auto: !!auto })} carouselAnchor="ig-share-day" carouselLabel="Post" disabledReason={checked ? null : disabledReason || 'Tick the check above first'} />
+              <div id="ig-share-day"><InstagramPublish renderImages={async () => [await render()]} caption={caption} kind={`onthisday-${subject.type}`} releaseId={key} disabledReason={disabledReason} /></div>
             </div>
             {err && <p className="text-xs text-amber-400">{err}</p>}
           </div>
@@ -239,6 +258,7 @@ export function DayPostMaker({ subject, date, handle, onClose }: { subject: DayS
           <div className="lg:sticky lg:top-4 self-start" style={{ width: W * SCALE, height: H * SCALE }}>
             <div style={{ transform: `scale(${SCALE})`, transformOrigin: 'top left', width: W, height: H }}>
               <div ref={ref} style={{ width: W, height: H, position: 'relative', overflow: 'hidden', background: frameBackground(theme) }}>
+                {libSpec && <div style={{ position: 'absolute', inset: 0, zIndex: 50 }}><CoverArt spec={libSpec} domain={DOMAINS.onthisday} c={coverContent} /></div>}
                 {layout === 'full' ? (
                   <>
                     {img && <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}><img src={proxied(img)!} alt="" crossOrigin="anonymous" style={imgStyle} /></div>}
@@ -259,7 +279,8 @@ export function DayPostMaker({ subject, date, handle, onClose }: { subject: DayS
           </div>
         </div>
       </div>
-      {reel && <ReelMaker renderImages={async () => [await render()]} caption={caption} slideCount={1} title={title} handle={handle} accent={theme.accent} kind={`onthisday-${subject.type}`} releaseId={key} slug={title.replace(/[^\w]+/g, '-').toLowerCase()} onClose={() => setReel(false)}
+      {libOpen && <CoverPicker domain="onthisday" content={coverContent} current={lib?.spec || null} onPick={c => setLib(c.spec ? c : null)} onClose={() => setLibOpen(false)} />}
+      {reel && <ReelMaker target={reel ? reel.target : undefined} autoMake={!!reel && reel.auto} renderImages={async () => [await render()]} caption={caption} slideCount={1} title={title} handle={handle} accent={theme.accent} kind={`onthisday-${subject.type}`} releaseId={key} slug={title.replace(/[^\w]+/g, '-').toLowerCase()} youtube={{ kind: `onthisday-${subject.type}`, slideTexts: [title], facts: subject.type === 'film' ? [{ text: `${subject.film.title}${subject.film.year ? ` (${subject.film.year})` : ''} released ${subject.film.releaseDate || ''}${subject.film.language ? ` · ${subject.film.language}` : ''}${subject.film.genres ? ` · ${subject.film.genres}` : ''}`, source: 'TMDB', url: `https://www.themoviedb.org/${subject.film.kind}/${subject.film.tmdbId}` }] : [{ text: `${subject.person.name} — born ${subject.person.birth || 'unknown'}${subject.person.death ? `, died ${subject.person.death}` : ''}; ${subject.person.occupations.join(', ')}`, source: 'Wikidata', url: `https://www.wikidata.org/wiki/${subject.person.wikidataId}` }, ...subject.person.knownFor.slice(0, 6).map(k => ({ text: `${subject.person.name} in ${k.title}${k.year ? ` (${k.year})` : ''}`, source: 'TMDB' }))], film: subject.type === 'film' ? { title: subject.film.title, year: subject.film.year ? String(subject.film.year) : null } : null, pictures: [{ slide: 1, status: pictureStatus(img) }] }} onClose={() => setReel(false)}
         films={subject.type === 'film' ? [{ title: subject.film.title, year: subject.film.year ? String(subject.film.year) : undefined, genres: subject.film.genres, date: subject.film.releaseDate, poster: subject.film.posterPath, kind: 'world' }] : []} />}
     </div>
     </Overlay>

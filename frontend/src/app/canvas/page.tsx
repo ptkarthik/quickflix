@@ -1,9 +1,25 @@
 'use client';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { toJpeg } from '@/lib/snapshot';
+import { SendToPhone } from '@/components/ott/SendToPhone';
 import { Sparkles, Download, Type, Sliders, Image as ImageIcon, Palette } from 'lucide-react';
 
 export default function CanvasPage() {
   const [theme, setTheme] = useState('Cyberpunk Thriller in Mumbai');
+  /** the poster, exported at 3× (1200×1800) — for Download HD and Send to phone */
+  const posterRef = useRef<HTMLDivElement>(null);
+  const posterJpeg = async () => {
+    if (!posterRef.current) throw new Error('Preview not ready');
+    const o = { pixelRatio: 3, quality: 0.95, cacheBust: true };
+    await toJpeg(posterRef.current, o).catch(() => null); // the first pass loads fonts & textures
+    return toJpeg(posterRef.current, o);
+  };
+  const downloadHd = async () => {
+    const a = document.createElement('a');
+    a.href = await posterJpeg();
+    a.download = `${posterTitle.replace(/[^\w]+/g, '-').toLowerCase() || 'poster'}-hd.jpg`;
+    a.click();
+  };
   const [isGenerating, setIsGenerating] = useState(false);
   
   // Customization State
@@ -208,15 +224,19 @@ export default function CanvasPage() {
         <div className="flex-1 bg-black p-8 flex flex-col">
           <div className="flex justify-between items-center mb-6">
             <h2 className="text-lg font-medium text-slate-300">Live Preview</h2>
-            <button className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-md transition-colors text-sm">
-              <Download className="w-4 h-4" /> Download HD
-            </button>
+            <div className="flex items-start gap-2">
+              <button onClick={() => downloadHd().catch(() => window.alert('Couldn’t make the picture — try again.'))} className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-md transition-colors text-sm">
+                <Download className="w-4 h-4" /> Download HD
+              </button>
+              <SendToPhone render={async () => [await (await fetch(await posterJpeg())).blob()]} caption="" title={posterTitle || 'Poster'} compact />
+            </div>
           </div>
 
           <div className="flex-1 flex items-center justify-center border-2 border-dashed border-slate-800 rounded-2xl overflow-hidden bg-[url('https://transparenttextures.com/patterns/cubes.png')] relative">
             
             {/* The Poster Aspect Ratio Container */}
             <div 
+              ref={posterRef}
               className="relative w-[400px] h-[600px] shadow-2xl rounded-sm overflow-hidden flex flex-col justify-end p-10 text-center transition-all duration-500"
               style={{
                 background: `linear-gradient(to bottom, ${bgColor1}, ${bgColor2})`,

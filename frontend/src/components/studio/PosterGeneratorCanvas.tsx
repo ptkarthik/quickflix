@@ -1,6 +1,7 @@
 'use client';
+import { SendToPhone } from '@/components/ott/SendToPhone';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { toJpeg } from 'html-to-image';
+import { toJpeg } from '@/lib/snapshot';
 import { 
   Download, 
   X, 
@@ -1027,6 +1028,12 @@ export function PosterGeneratorCanvas({ movie, onClose }: PosterGeneratorProps) 
               )}
               EXPORT HIGH-RES ({currentRatioConfig.id} • {currentRatioConfig.width}×{currentRatioConfig.height})
             </Button>
+            {/* the same high-res picture straight to your phone (Wi-Fi, full quality) */}
+            <SendToPhone
+              render={async () => { const b = await captureCanvasBlob(exportMode); if (!b) throw new Error('Capture failed — try again.'); return [b]; }}
+              caption="" title={payload?.movieTitle || movie?.title || 'Poster'} compact
+              disabledReason={genState !== 'READY' ? 'Generate the poster first.' : null}
+            />
 
           </div>
         </div>

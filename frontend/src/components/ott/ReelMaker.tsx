@@ -3,13 +3,14 @@ import { ViralReelsButton } from '@/components/inspiration/ViralReels';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpen, Check, Clapperboard, Download, Film, Images, Loader2, Mic, Maximize2, Minimize2, Music, Pause, Play, Upload, X } from 'lucide-react';
-import { toJpeg, toPng } from 'html-to-image';
+import { toJpeg, toPng } from '@/lib/snapshot';
 import { SignatureCard, SignatureSettings, useSignature } from './ReelSignature';
 import type { TrailerTitle } from './YouTubeMarker';
 import { API_BASE, apiFetch } from '@/lib/api';
 import { proxied } from '@/lib/ott';
-import { VideoPublish } from './SocialPublish';
-import { SendToPhone } from './SendToPhone';
+import { VideoShareKit } from '@/components/share/VideoShareKit';
+import { TARGET_LABEL, type ReelTarget } from '@/components/share/PlatformBar';
+import type { ShortContext } from '@/lib/youtube';
 import { ReelResult as ReelResultT, VoiceCamStudio } from './VoiceCamStudio';
 import { TalkReelEditor } from './TalkReelEditor';
 import { ReelCaption } from './ReelCaption';
@@ -137,7 +138,11 @@ const pickTrack = (tracks: Track[], mood: string | undefined, seed: string) => {
  * hook cover & "Don't miss it" ending, transitions, movement, effect, sound & music, your signature card.
  * "My video (smart edit)" starts from a video of you talking instead. Then add your voice-over, post or send to phone.
  */
-export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, title, kind, releaseId, handle, accent, trailerTitles, autoMake = false, mood, slideLabels, pictureSources, films }: {
+export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, title, kind, releaseId, handle, accent, trailerTitles, autoMake = false, mood, slideLabels, pictureSources, films, youtube, target }: {
+  /** what this video is for (Instagram Reel / YouTube Short / YouTube video) — fixes its shape and the share panel */
+  target?: ReelTarget;
+  /** the post's facts & pictures — the YouTube Short's accuracy check, title and description */
+  youtube?: ShortContext;
   /** the film(s) of the post — for the hook cover ("Have you watched this one?"), the story slides and the "Don't miss it" ending */
   films?: ReelFilm[];
   /** "Find pictures": the post's photo search, per title */
@@ -176,9 +181,19 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
   const [shotSizes, setShotSizes] = useState<Record<string, string>>({});
   const shotKey = (film: string, start: number) => `${film}|${start}`;
   /** the video's shape — remembered for next time */
+  /** the shapes this video may have: a YouTube Short is 9:16, a YouTube video 16:9, an Instagram Reel 9:16 (or a 4:5 / 1:1 feed video) */
+  const allowed: Shape[] = target === 'youtube-short' ? ['9:16'] : target === 'youtube-video' ? ['16:9'] : target === 'instagram' ? ['9:16', '4:5', '1:1'] : SHAPES.map(x => x.id);
   const [shape, setShapeState] = useState<Shape>(() => {
-    try { const v = localStorage.getItem('reelShape.v1'); return SHAPES.some(x => x.id === v) ? (v as Shape) : '9:16'; } catch { return '9:16'; }
+    if (target === 'youtube-video') return '16:9';
+    if (target === 'youtube-short') return '9:16';
+    try { const v = localStorage.getItem('reelShape.v1') as Shape | null; return v && allowed.includes(v) ? v : '9:16'; } catch { return '9:16'; }
   });
+  // opened again for another place (e.g. Instagram after a YouTube video): its shape must be one that place takes
+  const allowedKey = allowed.join(',');
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- keep the shape valid for the chosen platform
+    if (!allowed.includes(shape)) setShapeState(allowed[0]);
+  }, [allowedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const setShape = (v: Shape) => { setShapeState(v); setResult(null); setPlain(null); setVoiced(null); setRaw(null); setCoverVersions([]); try { localStorage.setItem('reelShape.v1', v); } catch { /* only remembered while open */ } };
   const sizeOf = SHAPES.find(x => x.id === shape) || SHAPES[0];
   const [sound, setSound] = useState<'trailer' | 'music' | 'mix' | 'none'>('trailer');
@@ -645,7 +660,7 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
       )}
       <div className={`flex h-[96vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl ${mini ? 'hidden' : ''}`}>
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-5 py-3">
-          <h3 className="font-bold flex items-center gap-2"><Clapperboard className="w-5 h-5 text-pink-400" /> Make a Reel <span className="text-xs font-normal text-slate-400">{talk ? 'from my video' : summary || 'pick what goes in'} → {talk ? '1080×1920' : `${sizeOf.w}×${sizeOf.h}`} MP4</span></h3>
+          <h3 className="font-bold flex items-center gap-2"><Clapperboard className="w-5 h-5 text-pink-400" /> {target ? `Make ${target === 'instagram' ? 'an' : 'a'} ${TARGET_LABEL[target]}` : 'Make a Reel'} <span className="text-xs font-normal text-slate-400">{talk ? 'from my video' : summary || 'pick what goes in'} → {talk ? '1080×1920' : `${sizeOf.w}×${sizeOf.h}`} MP4</span></h3>
           <div className="flex items-center gap-1">
             <ViralReelsButton title={reelFilms[0]?.title || title} year={reelFilms[0]?.year} />
             <button onClick={() => setMini(true)} title="Tuck it away and keep working — the Reel keeps making" className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-300 hover:bg-slate-800 hover:text-white"><Minimize2 className="w-4 h-4" /> Minimise</button>
@@ -659,7 +674,7 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
             {!talk && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-semibold text-slate-200">Video size</span>
-                {SHAPES.map(x => (
+                {SHAPES.filter(x => allowed.includes(x.id)).map(x => (
                   <button key={x.id} onClick={() => setShape(x.id)} title={`${x.hint} · ${x.w}×${x.h}`}
                     className={`flex items-center gap-1.5 rounded-md px-2 py-1 ${shape === x.id ? 'bg-pink-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}>
                     <span className="inline-block border-2 border-current" style={{ width: x.w > x.h ? 16 : Math.round((10 * x.w) / x.h * 1.4), height: x.w > x.h ? 9 : 14 }} />{x.label}
@@ -995,8 +1010,7 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
                 <Download className="w-4 h-4" /> Download MP4 ({result.mb.toFixed(1)} MB · {result.seconds} s)
               </a>
             )}
-            {result && (!showBookends || (bookended?.cover && bookended?.end)) && <VideoPublish key={result.url} video={result.blob} caption={finalCaption} defaultTitle={title} kind={kind} releaseId={releaseId} coverAt={result.coverAt} />}
-            {result && (!showBookends || (bookended?.cover && bookended?.end)) && <SendToPhone key={`p-${result.url}`} render={async () => result.blob} caption={finalCaption} title={title} compact />}
+            {result && (!showBookends || (bookended?.cover && bookended?.end)) && <VideoShareKit key={result.url} video={result.blob} shape={shape} caption={finalCaption} title={title} handle={handle || '@yourhandle'} youtube={youtube} slug={slug} only={target} onShape={target && target !== 'instagram' ? undefined : (s => allowed.includes(s) && setShape(s))} />}
             {result && <p className="text-[11px] text-slate-500">Want a film song? Pick <b>No music</b> (or keep this one quiet), Make Reel, then <b>Send to phone</b> and add the song in Instagram — songs added there are licensed, songs baked into the video can get muted.</p>}
           </div>
         </div>

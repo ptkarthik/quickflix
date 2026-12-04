@@ -73,7 +73,7 @@ export default function CharactersPage() {
         <Drama className="h-6 w-6 text-indigo-400" />
         <div>
           <h1 className="text-xl font-semibold text-white">Characters</h1>
-          <p className="text-xs text-slate-400">Pick any film or series, then a character: their arc, their impact, what critics said and the actor behind the role, as a carousel or Reel.</p>
+          <p className="text-xs text-slate-400">Pick any film or series, then a character: a 10+ slide deck on their full arc (5 beats) and their supremacy — why they rule, their power moments, traits, allies &amp; rivals and real facts — as a carousel or Reel.</p>
         </div>
         <form onSubmit={e => { e.preventDefault(); search(q); }} className="ml-auto flex items-center gap-1.5">
           <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search a film or series (e.g. The Godfather)" className="w-80 rounded-md border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm" />

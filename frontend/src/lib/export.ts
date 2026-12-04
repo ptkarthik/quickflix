@@ -1,4 +1,4 @@
-import { toPng, toJpeg } from 'html-to-image';
+import { toPng, toJpeg } from '@/lib/snapshot';
 
 export async function exportToImage(
   elementId: string, 

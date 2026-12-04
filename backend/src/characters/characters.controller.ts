@@ -35,6 +35,42 @@ export class CharactersController {
     return this.media.searchWeb((q || '').trim());
   }
 
+  /** pictures that show this character (the film's stills + the web, face-checked by AI against the actor) */
+  @Post('photos')
+  photos(@Body() body: Record<string, unknown>) {
+    return this.chars.characterPhotos(body);
+  }
+
+  /** character intelligence: what reviews & interviews say that most viewers missed (each insight backed by its source) */
+  @Post('intel')
+  intel(@Body() body: Record<string, unknown>) {
+    return this.chars.characterIntel(body);
+  }
+
+  /** YouTube: a long-form video essay script from the checked research ({kind,id,personId,character,lang,minutes,handle,refresh}) */
+  @Post('essay')
+  essay(@Body() body: Record<string, unknown>) {
+    return this.chars.essay(body);
+  }
+
+  /** YouTube: the upload kit — titles, description (+ chapter times, sources), tags, thumbnail lines */
+  @Post('youtube-kit')
+  youtubeKit(@Body() body: Record<string, unknown>) {
+    return this.chars.youtubeKit(body);
+  }
+
+  /** YouTube Short from any post: sentence-by-sentence check against its facts + YouTube title & description */
+  @Post('short-kit')
+  shortKit(@Body() body: Record<string, unknown>) {
+    return this.chars.shortKit(body);
+  }
+
+  /** a film's money: budget, box office, rights — each with its source */
+  @Get('money/:kind/:id')
+  money(@Param('kind') kind: string, @Param('id') id: string) {
+    return this.chars.money(kind, Number(id));
+  }
+
   /** a title's characters (with actors), stills and posters */
   @Get(':kind/:id')
   cast(@Param('kind') kind: string, @Param('id') id: string) {

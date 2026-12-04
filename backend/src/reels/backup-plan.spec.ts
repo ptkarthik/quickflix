@@ -56,6 +56,8 @@ describe('Smart edit without Gemini', () => {
 
   describe('backup AI', () => {
     const env = { ...process.env };
+    // these tests are about Gemini → Groq: the free fallbacks (whose keys may be in backend/.env) stay out of them
+    beforeEach(() => { for (const k of ['OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'ZAI_API_KEY', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'SAMBANOVA_API_KEY', 'COHERE_API_KEY', 'MISTRAL_API_KEY']) delete process.env[k]; });
     afterEach(() => { process.env = { ...env }; });
 
     const svc = (handler: (url: string, init: any) => any) => {

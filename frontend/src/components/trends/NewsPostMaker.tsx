@@ -1,14 +1,17 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- your own photo, exported with html-to-image */
+import { PlatformBar, type ReelTarget } from '@/components/share/PlatformBar';
+import { pictureStatus } from '@/lib/youtube';
 import React, { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Check, Clapperboard, Copy, Download, ImagePlus, Loader2, Plus, X } from 'lucide-react';
-import { toJpeg } from 'html-to-image';
+import { AlertTriangle, Check, Copy, Download, ImagePlus, Loader2, Plus, X } from 'lucide-react';
+import { toJpeg } from '@/lib/snapshot';
+import { CoverArt, DOMAINS, dateParts, specById, type CoverContent } from '@/covers';
+import { CoverPicker, type CoverChoice } from '@/covers/CoverPicker';
 import { Story } from '@/lib/trends';
 import { THEME_PRESETS, frameBackground, presetById, textureLayers, titleStyle } from '@/lib/themes';
 import { THEME_CATEGORIES, THEME_LIBRARY, freshEveryPost, rememberTheme, surpriseTheme } from '@/lib/themeLibrary';
 import { InstagramPublish } from '@/components/ott/InstagramPublish';
-import { FacebookPhotoPublish } from '@/components/ott/SocialPublish';
 import { ReelMaker } from '@/components/ott/ReelMaker';
 
 const W = 1080;
@@ -41,7 +44,17 @@ export function NewsPostMaker({ story, handle, onClose }: { story: Story; handle
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [reel, setReel] = useState(false);
+  /** the Reel maker, opened for Instagram / YouTube Short / YouTube video (auto = one click with music) */
+  const [reel, setReel] = useState<false | { target: ReelTarget; auto: boolean }>(false);
+  // ── this section's own cover library (~100 covers) — the post becomes that cover when you pick one ──
+  const [lib, setLib] = useState<CoverChoice | null>(null);
+  const [libOpen, setLibOpen] = useState(false);
+  const libSpec = specById('news', lib?.spec);
+  const coverContent: CoverContent = {
+    kicker: show.label ? label : '', headline: lib?.headline || headline, sub: points[0] || '',
+    images: photo ? [photo] : [], outlet: show.source ? outlets[0] || null : null, ...dateParts(show.date ? story.latest : null),
+    handle: show.handle ? handle : '', stickers: lib?.stickers,
+  };
   const ref = useRef<HTMLDivElement>(null);
   const today = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -166,10 +179,11 @@ export function NewsPostMaker({ story, handle, onClose }: { story: Story; handle
               <label className="flex items-center gap-2 text-sm text-white"><input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} /> I’ve checked the facts (opened the sources)</label>
             </section>
             <div className="flex flex-wrap items-center gap-2">
+              <button onClick={() => setLibOpen(true)} className="flex items-center gap-1.5 rounded-md bg-gradient-to-r from-fuchsia-600 to-indigo-600 px-3 py-2 font-semibold text-white" title="Covers made for this section only">🎨 Cover library{libSpec ? ` · ${libSpec.name}` : ''}</button>
+              {libSpec && <button onClick={() => setLib(null)} className="text-xs text-slate-400 underline hover:text-white">my own design</button>}
               <button onClick={download} disabled={busy} className="flex items-center gap-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 px-3 py-2 text-white">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Download JPEG</button>
-              <button onClick={() => setReel(true)} disabled={!checked} title={disabledReason || ''} className="flex items-center gap-1.5 rounded-md bg-pink-600 hover:bg-pink-700 disabled:opacity-40 px-3 py-2 text-white"><Clapperboard className="w-4 h-4" /> Make Reel</button>
-              <InstagramPublish renderImages={async () => [await render()]} caption={caption} kind="news" releaseId={`news:${story.id}`} disabledReason={disabledReason} />
-              <FacebookPhotoPublish renderImages={async () => [await render()]} caption={caption} kind="news" releaseId={`news:${story.id}`} disabledReason={disabledReason} />
+              <PlatformBar onVideo={(t, auto) => setReel({ target: t, auto: !!auto })} carouselAnchor="ig-share-news" carouselLabel="Post" disabledReason={checked ? null : disabledReason || 'Tick the check above first'} />
+              <div id="ig-share-news"><InstagramPublish renderImages={async () => [await render()]} caption={caption} kind="news" releaseId={`news:${story.id}`} disabledReason={disabledReason} /></div>
             </div>
             {err && <p className="text-xs text-amber-400">{err}</p>}
           </div>
@@ -177,6 +191,7 @@ export function NewsPostMaker({ story, handle, onClose }: { story: Story; handle
           <div className="lg:sticky lg:top-4 self-start" style={{ width: W * SCALE, height: H * SCALE }}>
             <div style={{ transform: `scale(${SCALE})`, transformOrigin: 'top left', width: W, height: H }}>
               <div ref={ref} style={{ width: W, height: H, position: 'relative', overflow: 'hidden', background: frameBackground(theme), color: theme.text, fontFamily: withTamil(theme.bodyFont) }}>
+                {libSpec && <div style={{ position: 'absolute', inset: 0, zIndex: 50 }}><CoverArt spec={libSpec} domain={DOMAINS.news} c={coverContent} /></div>}
                 {photo && (
                   <>
                     <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 700, overflow: 'hidden' }}><img src={photo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', filter: theme.imageFilter }} /></div>
@@ -211,7 +226,8 @@ export function NewsPostMaker({ story, handle, onClose }: { story: Story; handle
           </div>
         </div>
       </div>
-      {reel && <ReelMaker renderImages={async () => [await render()]} caption={caption} slideCount={1} title={headline.slice(0, 90)} handle={handle} accent={theme.accent} kind="news-reel" releaseId={`news:${story.id}`} slug={`news-${story.id}`} films={[]} onClose={() => setReel(false)} />}
+      {libOpen && <CoverPicker domain="news" content={coverContent} current={lib?.spec || null} onPick={c => setLib(c.spec ? c : null)} onClose={() => setLibOpen(false)} />}
+      {reel && <ReelMaker target={reel ? reel.target : undefined} autoMake={!!reel && reel.auto} renderImages={async () => [await render()]} caption={caption} slideCount={1} title={headline.slice(0, 90)} handle={handle} accent={theme.accent} kind="news-reel" releaseId={`news:${story.id}`} slug={`news-${story.id}`} films={[]} youtube={{ kind: 'news', slideTexts: [headline, ...points], facts: story.headlines.map(h => ({ text: h.text, source: h.outlet, url: h.url })), pictures: [{ slide: 1, status: pictureStatus(photo) }] }} onClose={() => setReel(false)} />}
     </div>,
     document.body,
   );

@@ -1,3 +1,4 @@
+import { assertNoDirectPosting } from '../publish/publish.util';
 import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, UploadedFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { OttService } from './ott.service';
@@ -99,6 +100,12 @@ export class OttController {
     return this.ai.captionCopy(body || ({} as CaptionCopyInput));
   }
 
+  /** The AIs set up (Gemini, the free fallbacks in order, Groq) — names, .env keys and sign-up links; never the keys */
+  @Get('ai/providers')
+  aiProviders() {
+    return this.ai.providers();
+  }
+
   /** Is direct Instagram posting set up? Which account? */
   @Get('instagram/status')
   instagramStatus() {
@@ -107,11 +114,12 @@ export class OttController {
 
   /** Publish JPEG(s) to Instagram now. multipart: images[] (1 = single post, 2-10 = carousel), caption, kind, releaseId, requestId. */
   @Post('instagram/publish')
-  @UseInterceptors(FilesInterceptor('images', 10, { limits: { fileSize: 8 * 1024 * 1024 } }))
+  @UseInterceptors(FilesInterceptor('images', 20, { limits: { fileSize: 8 * 1024 * 1024 } })) // 20 in: the service explains the 10-per-carousel API limit (multer's own error just says "Unexpected field")
   instagramPublish(
     @UploadedFiles() files: Array<{ buffer: Buffer }>,
     @Body() body: { caption?: string; kind?: string; releaseId?: string; requestId?: string },
   ) {
+    assertNoDirectPosting();
     if (!files?.length) throw new BadRequestException('No image to post');
     return this.instagram.publish({
       images: files.map(f => f.buffer),
@@ -129,6 +137,7 @@ export class OttController {
     @UploadedFile() file: { buffer: Buffer } | undefined,
     @Body() body: { caption?: string; kind?: string; releaseId?: string; requestId?: string; shareToFeed?: string; coverMs?: string },
   ) {
+    assertNoDirectPosting();
     if (!file?.buffer?.length) throw new BadRequestException('No video to post');
     return this.instagram.publishReel({
       coverMs: body.coverMs && /^\d+$/.test(body.coverMs) ? Number(body.coverMs) : undefined,

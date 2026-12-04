@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { PrismaService } from '../prisma/prisma.service';
@@ -22,7 +22,11 @@ interface Cache {
   posts: PostStats[];
 }
 
-/** Your Instagram numbers, synced every 6 h (and on demand), analysed into plain findings. Read-only. */
+/**
+ * Your Instagram numbers, analysed into plain findings. Read-only. Synced ONLY when you press Refresh, at most once a
+ * day — Meta flags accounts whose API use looks machine-driven, so nothing reads your account in the background.
+ */
+const MIN_HOURS_BETWEEN_SYNCS = 20;
 @Injectable()
 export class GrowthService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(GrowthService.name);
@@ -32,9 +36,7 @@ export class GrowthService implements OnApplicationBootstrap, OnModuleDestroy {
   constructor(private readonly prisma: PrismaService, private readonly ig: InstagramService) {}
 
   onApplicationBootstrap() {
-    if (process.env.NODE_ENV === 'test') return;
-    const tick = () => { if (!this.ig.reelMissing().length) this.sync().catch(e => this.logger.warn(`[Growth] sync failed: ${e.message}`)); };
-    this.timers.push(setTimeout(tick, 120000), setInterval(tick, 6 * 3600000));
+    // nothing runs on its own: no sync at start-up, no timer (see MIN_HOURS_BETWEEN_SYNCS)
   }
   onModuleDestroy() {
     this.timers.forEach(t => clearTimeout(t));
@@ -49,6 +51,12 @@ export class GrowthService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   sync() {
+    const last = this.read<Cache | null>(CACHE, null)?.syncedAt;
+    const since = last ? (Date.now() - new Date(last).getTime()) / 3_600_000 : Infinity;
+    if (!this.running && since < MIN_HOURS_BETWEEN_SYNCS) {
+      const next = new Date(new Date(last!).getTime() + MIN_HOURS_BETWEEN_SYNCS * 3_600_000).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', hour: 'numeric', minute: '2-digit' });
+      throw new BadRequestException(`Already refreshed ${Math.round(since * 10) / 10} h ago — refreshing is limited to once a day to keep your account's API use light. Next refresh after ${next} IST.`);
+    }
     if (!this.running) this.running = this.doSync().finally(() => { this.running = null; });
     return this.running;
   }

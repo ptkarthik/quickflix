@@ -371,7 +371,7 @@ export class ReelsController {
    * options = JSON {seconds, durations[], transition, motion, trackId, audioStart, volume, fadeOut}. Returns the MP4.
    */
   @Post('render')
-  @UseInterceptors(FileFieldsInterceptor([{ name: 'slides', maxCount: 20 }, { name: 'audio', maxCount: 1 }], { limits: { fileSize: 25 * 1024 * 1024 } }))
+  @UseInterceptors(FileFieldsInterceptor([{ name: 'slides', maxCount: 80 }, { name: 'audio', maxCount: 1 }], { limits: { fileSize: 25 * 1024 * 1024 } }))
   async render(
     @UploadedFiles() files: { slides?: Express.Multer.File[]; audio?: Express.Multer.File[] },
     @Body('options') options: string,

@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react';
 import { Settings, Save, CheckCircle, Database, Plus, Film, LayoutTemplate, Layers, CalendarPlus } from 'lucide-react';
 import Link from 'next/link';
+import { FreeAiChain } from '@/components/settings/FreeAiChain';
 
 export default function SettingsPage() {
   const [profiles, setProfiles] = useState<any[]>([]);
@@ -138,11 +139,19 @@ export default function SettingsPage() {
             >
               Integrations
             </button>
+            <button 
+              onClick={() => setActiveTab('AI')} 
+              className={`px-4 py-2 rounded-md text-sm font-bold transition-colors ${activeTab === 'AI' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}
+            >
+              AI chain
+            </button>
           </div>
         </div>
 
         <div className="p-8 max-w-5xl mx-auto w-full space-y-12">
           
+          {activeTab === 'AI' && <FreeAiChain />}
+
           {activeTab === 'VOICE_PROFILES' && (
             <section>
               <div className="flex justify-between items-center mb-6">

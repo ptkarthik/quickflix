@@ -11,12 +11,14 @@ interface Sent { urls: string[]; qr: string | null; expiresAt: string; count: nu
  * Instagram app and add a song from Instagram's own music library there — no "post, then edit" afterwards.
  * (Instagram's posting API can't attach library music — only the app can.)
  */
-export function SendToPhone({ render, caption, title, compact = false }: {
+export function SendToPhone({ render, caption, title, compact = false, disabledReason = null }: {
   /** the slides in order, or the Reel video */
   render: () => Promise<Blob[] | Blob>;
   caption: string;
   title: string;
   compact?: boolean;
+  /** why it can't be sent yet (shown, button off) */
+  disabledReason?: string | null;
 }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -49,7 +51,7 @@ export function SendToPhone({ render, caption, title, compact = false }: {
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
-        <button onClick={send} disabled={busy} title="Post from the Instagram app on your phone — add a song from Instagram's music library there"
+        <button onClick={send} disabled={busy || !!disabledReason} title="Post from the Instagram app on your phone — add a song from Instagram's music library there"
           className="flex items-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-fuchsia-800/60 disabled:opacity-50 px-4 py-2 text-sm font-semibold text-slate-100">
           {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Smartphone className="w-4 h-4 text-fuchsia-300" />}
           {busy ? 'Preparing…' : 'Send to phone'} <span className="flex items-center gap-0.5 text-xs font-normal text-fuchsia-300"><Music2 className="w-3 h-3" /> add Instagram music</span>
