@@ -121,8 +121,8 @@ function AiPosterPanel({ release, kind, aiTheme, current, onPick }: { release: {
   const sel = 'rounded-md bg-slate-950 border border-slate-700 px-2 py-1.5 text-xs';
   return (
     <div className="space-y-2">
-      {release.status !== 'APPROVED' ? (
-        <p className="text-xs text-amber-400">Approve this title first — AI posters are only made for approved titles.</p>
+      {release.status === 'REJECTED' ? (
+        <p className="text-xs text-amber-400">This title is hidden — show it again first.</p>
       ) : (
         <>
           <div className="flex flex-wrap gap-2">
@@ -882,7 +882,7 @@ export function SinglePostEditor({
             <span className="text-slate-400">{cinema ? whereOf(release) : release.platform || 'Platform TBA'} • {fmtDate(release.releaseDate, { weekday: 'short', day: 'numeric', month: 'short' })}</span>
           </div>
         ) : approved.length === 0 ? (
-          <p className="text-sm text-slate-500">No approved {cinema ? 'films' : 'titles'} yet — approve some in the Review Queue first.</p>
+          <p className="text-sm text-slate-500">No ✅ Confirmed / 🟢 Corroborated {cinema ? 'films' : 'titles'} yet — use “Post” on one you checked yourself.</p>
         ) : (
           <>
             <input value={filter} onChange={e => setFilter(e.target.value)} className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-sm" placeholder={isWorld ? 'Search approved movies & series…' : cinema ? 'Search approved films or language…' : 'Search approved titles or platform…'} />

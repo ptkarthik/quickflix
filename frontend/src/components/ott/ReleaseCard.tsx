@@ -10,7 +10,6 @@ import {
   LANGUAGES,
   OttRelease,
   PLATFORMS,
-  PUBLISHABLE,
   TRUST_STYLE,
   TmdbSearchResult,
   fmtDate,
@@ -102,13 +101,6 @@ export function ReleaseCard({
   };
 
   const save = (status?: OttRelease['status']) => {
-    if (status === 'APPROVED' && !PUBLISHABLE.includes(release.trust)) {
-      const ok = confirm(
-        `"${release.title}" is ${TRUST_STYLE[release.trust].label.toUpperCase()}:\n${release.trustReason || ''}\n\n` +
-          'Approve anyway? Only do this if you verified it yourself (e.g. in the platform app).',
-      );
-      if (!ok) return;
-    }
     return run(status || 'save', async () => {
       const updated = await ottApi.update(release.id, { ...draft, ...(status ? { status } : {}) });
       setDraft(toDraft(updated));
@@ -248,21 +240,24 @@ export function ReleaseCard({
         )}
 
         <div className="flex flex-wrap items-center gap-2 pt-1">
-          {release.status !== 'APPROVED' && (
-            <button onClick={() => save('APPROVED')} disabled={!!busy || !draft.title.trim()}
-              className={`flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${PUBLISHABLE.includes(release.trust) ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-slate-700 hover:bg-slate-600'}`}>
-              {busy === 'APPROVED' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-              {PUBLISHABLE.includes(release.trust) ? 'Approve' : 'Approve (I verified it)'}
+          {release.status === 'PENDING' && (
+            <button onClick={() => save('APPROVED')} disabled={!!busy || !draft.title.trim()} title="Optional: you checked it yourself (e.g. in the platform app)"
+              className="flex items-center gap-1 rounded-md bg-slate-800 hover:bg-emerald-800 px-3 py-1.5 text-xs disabled:opacity-50">
+              {busy === 'APPROVED' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />} I checked it
             </button>
           )}
-          {release.status !== 'REJECTED' && (
+          {release.status === 'APPROVED' && (
+            <button onClick={() => save('PENDING')} disabled={!!busy} className="flex items-center gap-1 rounded-md bg-emerald-700/40 hover:bg-slate-700 px-3 py-1.5 text-xs" title="Remove the “Checked by you” mark">
+              <Undo2 className="w-3.5 h-3.5" /> ✔ Checked by you — undo
+            </button>
+          )}
+          {release.status !== 'REJECTED' ? (
             <button onClick={() => save('REJECTED')} disabled={!!busy} className="flex items-center gap-1 rounded-md bg-slate-800 hover:bg-red-900/60 px-3 py-1.5 text-xs">
-              <X className="w-3.5 h-3.5" /> {release.status === 'APPROVED' ? 'Remove from list' : 'Reject'}
+              <X className="w-3.5 h-3.5" /> Hide (wrong / not interested)
             </button>
-          )}
-          {release.status !== 'PENDING' && (
+          ) : (
             <button onClick={() => save('PENDING')} disabled={!!busy} className="flex items-center gap-1 rounded-md bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs">
-              <Undo2 className="w-3.5 h-3.5" /> Back to queue
+              <Undo2 className="w-3.5 h-3.5" /> Show again
             </button>
           )}
           {dirty && (
@@ -273,7 +268,7 @@ export function ReleaseCard({
           <button onClick={findPoster} disabled={!!busy} className="flex items-center gap-1 rounded-md bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs">
             <Search className="w-3.5 h-3.5" /> Find poster
           </button>
-          {onMakePost && release.status === 'APPROVED' && (
+          {onMakePost && release.status !== 'REJECTED' && (
             <button onClick={onMakePost} className="flex items-center gap-1 rounded-md bg-pink-600/80 hover:bg-pink-600 px-3 py-1.5 text-xs font-semibold">
               <ImagePlus className="w-3.5 h-3.5" /> Make post
             </button>
@@ -313,9 +308,7 @@ export function ManualAddForm({ onCreated }: { onCreated: (r: OttRelease) => voi
       } as Partial<OttRelease> & { sourceUrl: string | null });
       onCreated(created);
       setMsg(
-        created.status === 'APPROVED'
-          ? { ok: true, text: `Added and approved — ${TRUST_STYLE[created.trust].label}: ${created.trustReason}` }
-          : { ok: false, text: `Added to the Review Queue (${TRUST_STYLE[created.trust].label}): ${created.trustReason}` },
+        { ok: true, text: `Added (${TRUST_STYLE[created.trust].label}${created.status === 'APPROVED' ? ', ✔ checked by you' : ''}): ${created.trustReason}` },
       );
       setF(empty);
     } catch (err) {
@@ -357,7 +350,7 @@ export function ManualAddForm({ onCreated }: { onCreated: (r: OttRelease) => voi
       </div>
       {msg && <p className={`text-xs ${msg.ok ? 'text-emerald-400' : 'text-amber-400'}`}>{msg.text}</p>}
       <p className="text-[11px] text-slate-500">
-        Your entry counts as one source. It is approved straight away only if it matches an official announcement, a live listing, or another independent source; otherwise it waits in the Review Queue.
+        Your entry counts as one source. It shows up straight away with its trust badge — Confirmed or Corroborated once an official announcement, a live listing or another independent source agrees.
       </p>
     </form>
   );

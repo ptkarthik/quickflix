@@ -1,7 +1,7 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- TMDB posters */
 import React, { useEffect, useState } from 'react';
-import { Check, Film, ImagePlus, LayoutGrid, LayoutList, Rows3, X } from 'lucide-react';
+import { EyeOff, Film, ImagePlus, LayoutGrid, LayoutList, Rows3, Undo2, X } from 'lucide-react';
 import { TRUST_STYLE, Trust, posterUrl } from '@/lib/ott';
 import { TileLabels, useIndiaOtt } from './OttPill';
 import { useOttScopeCtx } from './OttFilters';
@@ -55,14 +55,14 @@ export function ViewToggle({ view, setView, options }: { view: DeskView; setView
 }
 
 /**
- * Posters in a grid (like World Movies & Series): approve / hide / post right on the tile; click the poster for
+ * Posters in a grid (like World Movies & Series): trust badge, post / hide right on the tile; click the poster for
  * everything about the film (its evidence, editing) — `detail` renders the desk's own full card.
  */
 export function PosterGrid({ items, onStatus, onPost, detail, selected, onToggleSelect, ottDomain }: {
   items: GridItem[];
   /** show the verified India OTT label on every tile (where-to-watch for this desk) */
   ottDomain?: 'ott' | 'cinema';
-  onStatus: (id: string, status: 'APPROVED' | 'REJECTED') => Promise<void> | void;
+  onStatus: (id: string, status: 'APPROVED' | 'REJECTED' | 'PENDING') => Promise<void> | void;
   onPost?: (id: string) => void;
   /** the desk's full card for one film (opens over the grid) */
   detail: (id: string, close: () => void) => React.ReactNode;
@@ -76,7 +76,7 @@ export function PosterGrid({ items, onStatus, onPost, detail, selected, onToggle
   const ott = scope ? scope.map : own.map;
   const refreshOtt = scope ? scope.refresh : own.refresh;
   const [busy, setBusy] = useState<string | null>(null);
-  const run = async (id: string, s: 'APPROVED' | 'REJECTED') => {
+  const run = async (id: string, s: 'APPROVED' | 'REJECTED' | 'PENDING') => {
     setBusy(id);
     try { await onStatus(id, s); } finally { setBusy(null); }
   };
@@ -95,10 +95,9 @@ export function PosterGrid({ items, onStatus, onPost, detail, selected, onToggle
                     : <span className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center text-slate-500"><Film className="h-8 w-8" /><span className="text-xs">{t.title}</span></span>}
                 </button>
                 <span className="pointer-events-none absolute top-1.5 left-1.5 flex flex-col items-start gap-1">
-                  {t.status === 'APPROVED'
-                    ? <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">✓ Approved</span>
-                    : t.status === 'REJECTED' ? <span className="rounded bg-slate-700 px-1.5 py-0.5 text-[10px] text-slate-200">Hidden</span>
-                      : <span className="rounded bg-black/85" title={tr.hint}><span className={`block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${tr.cls}`}>{tr.icon} {tr.label}</span></span>}
+                  <span className="rounded bg-black/85" title={tr.hint}><span className={`block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${tr.cls}`}>{tr.icon} {tr.label}</span></span>
+                  {t.status === 'APPROVED' && <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white" title="You checked this yourself">✔ Checked by you</span>}
+                  {t.status === 'REJECTED' && <span className="rounded bg-slate-700 px-1.5 py-0.5 text-[10px] text-slate-200">Hidden</span>}
                   {t.flag && <span className="rounded bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-semibold text-black">{t.flag}</span>}
                 </span>
                 {onToggleSelect && t.status === 'PENDING' && (
@@ -113,13 +112,14 @@ export function PosterGrid({ items, onStatus, onPost, detail, selected, onToggle
                 <div className="truncate text-[11px] text-slate-500" title={t.line}>{t.line}</div>
                 {ottDomain && <TileLabels domain={ottDomain} id={t.id} entry={ott[t.id]} reported={t.reported} onRefresh={refreshOtt} />}
                 <div className="flex gap-1">
-                  {t.status === 'APPROVED' ? (
-                    onPost ? <button onClick={() => onPost(t.id)} className="flex-1 flex items-center justify-center gap-1 rounded bg-indigo-600/90 hover:bg-indigo-600 py-1 text-[11px] font-semibold"><ImagePlus className="w-3 h-3" /> Post</button>
-                      : <span className="flex-1" />
+                  {t.status === 'REJECTED' ? (
+                    <button disabled={busy === t.id} onClick={() => run(t.id, 'PENDING')} className="flex-1 flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-50 py-1 text-[11px]"><Undo2 className="w-3 h-3" /> Show again</button>
                   ) : (
-                    <button disabled={busy === t.id} onClick={() => run(t.id, 'APPROVED')} className="flex-1 flex items-center justify-center gap-1 rounded bg-emerald-700/80 hover:bg-emerald-600 disabled:opacity-50 py-1 text-[11px]"><Check className="w-3 h-3" /> Approve</button>
+                    <>
+                      {onPost ? <button onClick={() => onPost(t.id)} className="flex-1 flex items-center justify-center gap-1 rounded bg-indigo-600/90 hover:bg-indigo-600 py-1 text-[11px] font-semibold"><ImagePlus className="w-3 h-3" /> Post</button> : <span className="flex-1" />}
+                      <button disabled={busy === t.id} onClick={() => run(t.id, 'REJECTED')} title="Hide — wrong or not interested" className="rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-50 px-2 py-1"><EyeOff className="w-3 h-3" /></button>
+                    </>
                   )}
-                  {t.status !== 'REJECTED' && <button disabled={busy === t.id} onClick={() => run(t.id, 'REJECTED')} title="Hide (reject)" className="rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-50 px-2 py-1"><X className="w-3 h-3" /></button>}
                 </div>
               </div>
             </div>

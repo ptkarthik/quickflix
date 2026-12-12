@@ -2,7 +2,7 @@
 /* eslint-disable @next/next/no-img-element */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, ArrowUp, Check, CheckCircle2, Loader2, Pencil, RefreshCw, RotateCcw, ShieldCheck, Trash2, X, Zap } from 'lucide-react';
-import { AiCaptionCopy, OTT_CTAS, OttRelease, addDays, ottApi, ottCtaOf, picksCaption, posterUrl, todayIst, weekStart, weeklyCaption } from '@/lib/ott';
+import { AiCaptionCopy, OTT_CTAS, OttRelease, addDays, isVerified, ottApi, ottCtaOf, picksCaption, posterUrl, todayIst, weekStart, weeklyCaption } from '@/lib/ott';
 import { CinemaRelease, cinemaApi } from '@/lib/cinema';
 import { CINEMA_CTAS, CinemaPostKind, cinemaDateLine, cinemaListCaption, ctaOf, recentDateChange } from '@/lib/cinemaCaptions';
 import { WORLD_CTAS, WorldTitle, awardLabel, ratingLabel, worldApi, worldCtaOf, worldListCaption } from '@/lib/world';
@@ -149,8 +149,8 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
           <p className="text-xs text-slate-400">
             {desk === 'world'
               ? 'Every ready-made list filled with the best-rated titles, plus fresh mixes every day. Titles you posted in the last 30 days are skipped.'
-              : `Made every day — this week’s releases by language, platform and genre, what’s ${desk === 'ott' ? 'streaming now' : 'in cinemas now'}, what’s coming. Uses your approved titles plus confirmed ones still waiting in your Review Queue. A title that’s rejected or moves out of the week is dropped automatically.`}
-            {' '}Posts with titles you haven’t approved say “Needs your OK” — Accept approves them (nothing is approved or posted without your click).
+              : `Made every day — this week’s releases by language, platform and genre, what’s ${desk === 'ott' ? 'streaming now' : 'in cinemas now'}, what’s coming. Uses ✅ Confirmed / 🟢 Corroborated titles and ones you checked yourself. A title you hide or that moves out of the week is dropped automatically.`}
+            {' '}Posts with titles that aren’t ✅ Confirmed / 🟢 Corroborated (or approved, on World) say “Needs your OK” — Accept marks them checked (nothing is posted without your click).
             {' '}Open one to change anything; your edits are kept.
           </p>
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -309,7 +309,7 @@ function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand, extraT
 
   const unapproved: Array<{ id: string; title: string; year?: number | null }> = ids
     .map(id => (desk === 'world' ? world.get(id) : itemOf(id)))
-    .filter((t): t is NonNullable<typeof t> => !!t && t.status !== 'APPROVED')
+    .filter((t): t is NonNullable<typeof t> => !!t && (desk === 'world' ? t.status !== 'APPROVED' : !isVerified(t as { status: string; trust: string })))
     .map(t => ({ id: t.id, title: t.title, year: 'year' in t ? (t.year as number | null) : null }));
   const accept = async () => {
     setBusy(true);
@@ -438,7 +438,7 @@ function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand, extraT
                     <span className="w-5 text-center font-bold text-indigo-400">{i + 1}</span>
                     {it?.posterPath ? <img src={posterUrl(it.posterPath, 'w342') || ''} alt="" className="h-9 w-6 rounded object-cover" /> : <span className="h-9 w-6 rounded bg-slate-800" />}
                     <span className="flex-1 truncate">{title}{w?.year ? <span className="text-slate-500"> ({w.year})</span> : null}</span>
-                    {it && it.status !== 'APPROVED' && <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-300">not approved</span>}
+                    {it && (desk === 'world' ? it.status !== 'APPROVED' : !isVerified(it as { status: string; trust: string })) && <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-300">{desk === 'world' ? 'not approved' : 'not verified'}</span>}
                     {!it && !loading && <span className="rounded bg-red-500/20 px-1 text-[10px] text-red-300">unavailable</span>}
                     <button onClick={() => move(i, -1)} className="p-1 text-slate-500 hover:text-white"><ArrowUp className="w-3.5 h-3.5" /></button>
                     <button onClick={() => move(i, 1)} className="p-1 text-slate-500 hover:text-white"><ArrowDown className="w-3.5 h-3.5" /></button>

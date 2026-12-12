@@ -52,6 +52,23 @@ export interface OttRelease {
 
 export const PUBLISHABLE: Trust[] = ['CONFIRMED', 'CORROBORATED'];
 
+/**
+ * No review step: everything collected is shown straight away with its trust badge.
+ * status REJECTED = you hid it; status APPROVED = "✔ Checked by you" (optional, e.g. you posted a Reported title).
+ */
+export const isVisible = (r: { status: string }) => r.status !== 'REJECTED';
+/** Safe for posts and auto lists: ✅ Confirmed / 🟢 Corroborated, or something you checked yourself. */
+export const isVerified = (r: { status: string; trust: string }) =>
+  isVisible(r) && (r.status === 'APPROVED' || (PUBLISHABLE as string[]).includes(r.trust));
+/** Before posting a title that isn't verified: ask once, and remember the answer as "Checked by you". Returns false if cancelled. */
+export function confirmUnverified(r: { title: string; status: string; trust: Trust; trustReason?: string | null }): boolean {
+  if (isVerified(r)) return true;
+  return confirm(
+    `"${r.title}" is ${TRUST_STYLE[r.trust].label.toUpperCase()}${r.trustReason ? `:\n${r.trustReason}` : ''}\n\n` +
+      'Have you checked it yourself (e.g. in the platform app)? OK marks it "✔ Checked by you" and opens the post editor.',
+  );
+}
+
 export const TRUST_STYLE: Record<Trust, { label: string; icon: string; cls: string; hint: string }> = {
   CONFIRMED: { label: 'Confirmed', icon: '✅', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40', hint: 'Official platform channel, or verified streaming in India' },
   CORROBORATED: { label: 'Corroborated', icon: '🟢', cls: 'bg-green-500/10 text-green-300 border-green-500/30', hint: '2+ independent sources agree on platform and date' },

@@ -20,6 +20,20 @@ export const PLATFORM_ALIASES: Array<{ name: string; patterns: RegExp }> = [
   { name: 'Amazon MX Player', patterns: /\bmx\s*player\b/i },
   { name: 'Chaupal', patterns: /\bchaupal\b/i },
   { name: 'Simply South', patterns: /\bsimply\s*south\b/i },
+  // Regional Indian platforms (Malayalam, Tamil, Marathi, Bengali, Odia…) seen in news headlines.
+  { name: 'Saina Play', patterns: /\bsaina\s*play\b/i },
+  { name: 'AAO NXT', patterns: /\baao\s*nxt\b/i },
+  { name: 'Koode', patterns: /\bkoode\b/i },
+  { name: 'Neestream', patterns: /\bnee\s*stream\b/i },
+  { name: 'Tentkotta', patterns: /\btentkotta\b/i },
+  { name: 'Hungama Play', patterns: /\bhungama(\s*play)?\b/i },
+  { name: 'ShemarooMe', patterns: /\bshemaroo\s*me\b/i },
+  { name: 'Planet Marathi', patterns: /\bplanet\s*marathi\b/i },
+  { name: 'Ultra Jhakaas', patterns: /\bultra\s*jhakaas\b/i },
+  { name: 'Klikk', patterns: /\bklikk\b/i },
+  { name: 'Addatimes', patterns: /\baddatimes\b/i },
+  { name: 'Airtel Xstream', patterns: /\bairtel\s*xstream\b/i },
+  { name: 'MUBI', patterns: /\bmubi\b/i },
 ];
 
 export const KNOWN_PLATFORMS = PLATFORM_ALIASES.map(p => p.name);

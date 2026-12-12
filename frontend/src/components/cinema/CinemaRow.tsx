@@ -1,11 +1,11 @@
 'use client';
 /* eslint-disable @next/next/no-img-element */
 import React, { useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, ExternalLink, ImagePlus, Lock, Save, Trash2, Tv, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, ExternalLink, EyeOff, ImagePlus, Lock, Save, Trash2, Tv } from 'lucide-react';
 import Link from 'next/link';
 import { ViralReelsButton } from '@/components/inspiration/ViralReels';
 import { charactersHref } from '@/lib/characters';
-import { LANGUAGES, PUBLISHABLE, TRUST_STYLE, addDays, posterUrl } from '@/lib/ott';
+import { LANGUAGES, TRUST_STYLE, addDays, posterUrl } from '@/lib/ott';
 import { CINEMA_EVIDENCE_LABEL, CinemaRelease, cinemaApi, cinemaLanguages, dateHistory, fmtCinemaDate, relativeDay } from '@/lib/cinema';
 
 const field = 'w-full rounded-md bg-slate-950 border border-slate-700 px-2 py-1.5 text-sm focus:border-indigo-500 outline-none';
@@ -64,9 +64,6 @@ export function CinemaRow({
     }
   };
   const setStatus = (status: 'APPROVED' | 'REJECTED' | 'PENDING') => {
-    if (status === 'APPROVED' && !PUBLISHABLE.includes(r.trust)) {
-      if (!confirm(`"${r.title}" is ${TRUST_STYLE[r.trust].label.toUpperCase()}:\n${r.trustReason || ''}\n\nApprove only if you verified the date yourself.`)) return;
-    }
     run(async () => onChanged(await cinemaApi.update(r.id, { status })));
   };
   const save = () =>
@@ -106,22 +103,18 @@ export function CinemaRow({
           </span>
           <span className="w-32 shrink-0 flex justify-end"><CinemaTrustBadge r={r} /></span>
         </button>
-        {r.status === 'PENDING' ? (
-          <div className="flex shrink-0 gap-1">
-            <button disabled={busy} onClick={() => setStatus('APPROVED')} title="Approve" className="rounded-md bg-emerald-600/90 hover:bg-emerald-600 disabled:opacity-50 p-1.5"><Check className="w-3.5 h-3.5" /></button>
-            <button disabled={busy} onClick={() => setStatus('REJECTED')} title="Reject (not a cinema release / wrong)" className="rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-50 p-1.5"><X className="w-3.5 h-3.5" /></button>
-          </div>
+        {r.status === 'REJECTED' ? (
+          <button disabled={busy} onClick={() => setStatus('PENDING')} className="shrink-0 rounded-md bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-300">Show again</button>
         ) : (
-          <>
-          {onMakePost && r.status === 'APPROVED' && (
-            <button onClick={onMakePost} title="Make an Instagram post for this film" className="shrink-0 flex items-center gap-1 rounded-md bg-indigo-600/90 hover:bg-indigo-600 px-2 py-1 text-[11px] font-semibold">
-              <ImagePlus className="w-3.5 h-3.5" /> Post
-            </button>
-          )}
-          <button disabled={busy} onClick={() => setStatus('PENDING')} className="shrink-0 rounded-md bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-300">
-            {r.status === 'APPROVED' ? 'Unapprove' : 'Restore'}
-          </button>
-          </>
+          <div className="flex shrink-0 gap-1">
+            {r.status === 'APPROVED' && <span className="self-center rounded bg-emerald-600/80 px-1.5 py-0.5 text-[10px] font-semibold text-white" title="You checked this yourself">✔ Checked</span>}
+            {onMakePost && (
+              <button onClick={onMakePost} title="Make an Instagram post for this film" className="flex items-center gap-1 rounded-md bg-indigo-600/90 hover:bg-indigo-600 px-2 py-1 text-[11px] font-semibold">
+                <ImagePlus className="w-3.5 h-3.5" /> Post
+              </button>
+            )}
+            <button disabled={busy} onClick={() => setStatus('REJECTED')} title="Hide — not a cinema release / wrong" className="rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-50 p-1.5"><EyeOff className="w-3.5 h-3.5" /></button>
+          </div>
         )}
       </div>
 

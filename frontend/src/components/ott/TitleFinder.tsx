@@ -174,8 +174,8 @@ function WorldFinder({ templateId, inPost, onAdd }: { templateId: string; inPost
 // ───────────────────────── OTT / Cinema: the desk's titles, in the browser ─────────────────────────
 
 type When = 'post' | 'any' | 'now' | 'soon';
-function DeskFinder({ desk, templateId, windowFrom, windowTo, inPost, onAdd, rows, onlyApproved }: {
-  desk: 'ott' | 'cinema'; templateId: string; windowFrom?: string | null; windowTo?: string | null; inPost: string[]; onAdd: (it: PostItem) => void; rows: OttRelease[]; onlyApproved: boolean;
+function DeskFinder({ desk, templateId, windowFrom, windowTo, inPost, onAdd, rows }: {
+  desk: 'ott' | 'cinema'; templateId: string; windowFrom?: string | null; windowTo?: string | null; inPost: string[]; onAdd: (it: PostItem) => void; rows: OttRelease[]; onlyApproved?: boolean;
 }) {
   const today = todayIst();
   const scope = useMemo(() => deskScope<OttRelease>(desk, templateId, today), [desk, templateId, today]);
@@ -191,7 +191,8 @@ function DeskFinder({ desk, templateId, windowFrom, windowTo, inPost, onAdd, row
   const [take, setTake] = useState(PAGE);
   const [scores, setScores] = useState<ScoreMap>({});
 
-  const pool = useMemo(() => rows.filter(r => (onlyApproved ? r.status === 'APPROVED' : usable(r))), [rows, onlyApproved]);
+  // ✅ Confirmed / 🟢 Corroborated / checked by you — never hidden ones (there is no review step any more)
+  const pool = useMemo(() => rows.filter(usable), [rows]);
   useEffect(() => { fetchScores(pool).then(setScores, () => null); }, [pool]);
 
   const langs = useMemo(() => [...new Set(pool.map(r => r.language).filter(Boolean))] as string[], [pool]);
@@ -243,7 +244,7 @@ function DeskFinder({ desk, templateId, windowFrom, windowTo, inPost, onAdd, row
         <select value={sort} onChange={e => setSort(e.target.value as typeof sort)} className={sel} title="Order">
           <option value="rated">Top rated</option><option value="newest">Newest</option><option value="soonest">Soonest</option><option value="title">A → Z</option>
         </select>
-        {!onlyApproved && <label className="flex items-center gap-1 text-[11px] text-slate-400"><input type="checkbox" checked={approvedOnly} onChange={e => setApprovedOnly(e.target.checked)} /> approved only</label>}
+        <label className="flex items-center gap-1 text-[11px] text-slate-400"><input type="checkbox" checked={approvedOnly} onChange={e => setApprovedOnly(e.target.checked)} /> checked by me only</label>
         <button onClick={reset} className="text-[11px] text-slate-500 hover:text-white">Reset</button>
       </div>
       <ul className="max-h-[420px] space-y-0.5 overflow-y-auto overscroll-contain pr-1">
@@ -253,7 +254,7 @@ function DeskFinder({ desk, templateId, windowFrom, windowTo, inPost, onAdd, row
             <Row key={r.id} poster={r.posterPath} title={r.title}
               sub={[languageLabel(r.language), desk === 'ott' ? r.platform || 'Platform TBA' : '', date(r.releaseDate), (r.genres || '').split(',').slice(0, 2).join(', ')].filter(Boolean).join(' · ')}
               score={r.myRating != null ? `Mine ${r.myRating}/5` : sc?.score != null && sc.source ? `${sc.source} ${sc.score.toFixed(1)}` : undefined}
-              warn={r.status !== 'APPROVED' ? 'waiting review' : undefined}
+              warn={r.trust === 'CONFLICT' ? 'conflict' : undefined}
               added={inPost.includes(r.id)} onAdd={() => onAdd(desk === 'ott' ? (r as PostItem) : cinemaPostItem(r as unknown as CinemaRelease))} />
           );
         })}

@@ -73,6 +73,8 @@ describe('ott-text.util (rule-based headline parsing)', () => {
     expect(detectPlatform('arrives on JioHotstar')).toBe('JioHotstar');
     expect(detectPlatform('Kantara is a huge hit')).toBeUndefined();
     expect(detectPlatform('Telugu film premieres on Aha')).toBe('Aha');
+    expect(detectPlatform('Aarambham Oru Albaniyo Katha OTT Release Date and Platform Name – Saina Play to stream from December 12')).toBe('Saina Play');
+    expect(detectPlatform('Bhiti OTT Release: Nine-Story Folklore Horror Anthology Now Streaming on AAO NXT')).toBe('AAO NXT');
     expect(normalizePlatform('Disney+ Hotstar')).toBe('JioHotstar');
     expect(normalizePlatform('Amazon Prime Video')).toBe('Prime Video');
     expect(normalizePlatform('Zee5')).toBe('ZEE5');

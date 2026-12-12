@@ -108,7 +108,7 @@ export class AiPosterService {
             ? await this.prisma.worldTitle.findUnique({ where: { id: input.id } })
             : null;
     if (!r) throw new NotFoundException('Title not found');
-    if (r.status !== 'APPROVED') throw new BadRequestException('Approve the title first — AI posters are only made for approved titles.');
+    if (r.status === 'REJECTED') throw new BadRequestException('This title is hidden — show it again first.');
 
     const ref = mode === 'restyle' ? await this.reference(r.posterPath) : null;
     const prompt = this.buildPrompt(r, input.theme || 'brand', mode, !!ref, input.extra);

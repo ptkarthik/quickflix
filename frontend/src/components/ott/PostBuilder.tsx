@@ -178,7 +178,7 @@ export function PostBuilder({ approved, all, initialSingleId, onChanged }: { app
           {langs.length > 0 && <button onClick={() => setLangs([])} className="px-2 py-1 text-xs text-slate-500 hover:text-white">All languages</button>}
         </div>
         {weekItems.length === 0 ? (
-          <p className="text-sm text-slate-500">No approved releases dated this week. Approve items in the Review Queue or add them manually.</p>
+          <p className="text-sm text-slate-500">No ✅ Confirmed / 🟢 Corroborated releases dated this week. Use “Post” on a title you checked yourself, or add one manually.</p>
         ) : (
           <ClickToScroll maxH="max-h-80" count={weekItems.length} noun="titles"><ul className="space-y-1.5">
             {weekItems.map(r => (

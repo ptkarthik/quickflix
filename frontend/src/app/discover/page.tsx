@@ -18,7 +18,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { apiFetch } from '@/lib/api';
 import Link from 'next/link';
-import { OttRelease, TRUST_STYLE, Trust, displayTitle, fmtDate, isCatalogueTitle, isRecentlyOnOtt, ottApi, todayIst } from '@/lib/ott';
+import { OttRelease, TRUST_STYLE, Trust, displayTitle, fmtDate, isCatalogueTitle, isRecentlyOnOtt, isVerified, ottApi, todayIst } from '@/lib/ott';
 import { CinemaRelease, cinemaApi, cinemaBucket, relativeDay } from '@/lib/cinema';
 
 const TABS = [
@@ -85,10 +85,10 @@ export default function DiscoverPage() {
       setFetchError(null);
       const [res, approvedOtt, approvedCinema] = await Promise.all([
         apiFetch('/discover/all'),
-        // Upcoming OTT + Now Streaming come from the evidence-backed, manually approved OTT Desk list.
-        ottApi.list({ status: 'APPROVED' }).catch(() => [] as OttRelease[]),
-        // Upcoming / Now in Theaters come from the approved Cinema Desk list (same evidence model).
-        cinemaApi.list({ status: 'APPROVED' }).catch(() => [] as CinemaRelease[]),
+        // Upcoming OTT + Now Streaming: OTT Desk titles that are ✅ Confirmed / 🟢 Corroborated or checked by you (never hidden ones).
+        ottApi.list({}).then(rs => rs.filter(isVerified)).catch(() => [] as OttRelease[]),
+        // Upcoming / Now in Theaters: Cinema Desk films, same rule.
+        cinemaApi.list().then(rs => rs.filter(isVerified)).catch(() => [] as CinemaRelease[]),
       ]);
       if (res.ok) {
         const result = await res.json();
@@ -300,7 +300,7 @@ export default function DiscoverPage() {
         {(activeTab === 'upcomingTheater' || activeTab === 'nowInTheater') && (
           <div className="mx-6 mt-4 p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-xl flex items-center justify-between gap-3 text-xs">
             <span className="text-slate-300">
-              <span className="text-white font-bold">Manually reviewed list:</span> only films you approved in the Cinema Desk appear here — dates cross-checked across TMDB, Wikipedia, official channels and news.
+              <span className="text-white font-bold">Verified list:</span> only ✅ Confirmed / 🟢 Corroborated films (or ones you checked) from the Cinema Desk — dates cross-checked across TMDB, Wikipedia, official channels and news.
             </span>
             <Link href="/cinema" className="whitespace-nowrap rounded-md bg-amber-600 hover:bg-amber-700 px-3 py-1.5 font-semibold text-white">
               Open Cinema Desk
@@ -311,7 +311,7 @@ export default function DiscoverPage() {
         {(activeTab === 'upcomingOTT' || activeTab === 'nowStreaming') && (
           <div className="mx-6 mt-4 p-3.5 bg-purple-500/10 border border-purple-500/30 rounded-xl flex items-center justify-between gap-3 text-xs">
             <span className="text-slate-300">
-              <span className="text-white font-bold">Manually reviewed list:</span> only titles you approved in the OTT Desk appear here.
+              <span className="text-white font-bold">Verified list:</span> only ✅ Confirmed / 🟢 Corroborated titles (or ones you checked) from the OTT Desk appear here.
             </span>
             <Link href="/ott" className="whitespace-nowrap rounded-md bg-purple-600 hover:bg-purple-700 px-3 py-1.5 font-semibold text-white">
               Open OTT Desk

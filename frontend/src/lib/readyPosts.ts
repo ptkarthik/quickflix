@@ -1,5 +1,5 @@
 import { apiFetch } from './api';
-import { OttRelease, PUBLISHABLE, addDays, fmtDate, fmtRange, languageLabel, todayIst, weekStart } from './ott';
+import { OttRelease, addDays, isVerified, fmtDate, fmtRange, languageLabel, todayIst, weekStart } from './ott';
 import { CinemaRelease, cinemaBucket } from './cinema';
 import { recentDateChange } from './cinemaCaptions';
 import { WorldTitle, worldApi } from './world';
@@ -115,14 +115,14 @@ const inRange = (d: string | null, from: string, to: string) => !!d && d >= from
 /** Why an OTT title no longer fits a post (null = still fits). */
 export function ottMisfit(r: OttRelease | undefined, p: Pick<ReadyInput, 'windowFrom' | 'windowTo'>): string | null {
   if (!r) return 'removed from the OTT desk';
-  if (r.status === 'REJECTED') return 'rejected / reported as not coming';
+  if (r.status === 'REJECTED') return 'hidden by you';
   if (p.windowFrom && p.windowTo && !inRange(r.releaseDate, p.windowFrom, p.windowTo))
     return r.releaseDate ? `date moved to ${r.releaseDate}` : 'date no longer announced';
   return null;
 }
 
-/** Titles a ready-made post may use: yours (approved) + ones from trusted sources still waiting for your review. */
-export const usable = (r: { status: string; trust: string }) => r.status === 'APPROVED' || (r.status === 'PENDING' && (PUBLISHABLE as string[]).includes(r.trust));
+/** Titles a ready-made post may use: ✅ Confirmed / 🟢 Corroborated, or ones you checked yourself (never hidden ones). */
+export const usable = isVerified;
 
 export function buildOtt(all: OttRelease[], today = todayIst()): ReadyInput[] {
   const approved = all.filter(usable);
@@ -134,7 +134,7 @@ export function buildOtt(all: OttRelease[], today = todayIst()): ReadyInput[] {
     if (items.length < min) return;
     const { items: _drop, ...rest } = x;
     void _drop;
-    out.push({ ...rest, periodKey: x.periodKey || week, itemIds: items.map(r => r.id), preview: items.map(r => ({ id: r.id, title: r.title, poster: posterOf(r.posterPath) })), themeBase: x.themeBase || themeFor(`ott:${x.templateId}:${week}`, moodOf(x.heading)), status: items.every(r => r.status === 'APPROVED') ? 'READY' : 'NEEDS_OK' });
+    out.push({ ...rest, periodKey: x.periodKey || week, itemIds: items.map(r => r.id), preview: items.map(r => ({ id: r.id, title: r.title, poster: posterOf(r.posterPath) })), themeBase: x.themeBase || themeFor(`ott:${x.templateId}:${week}`, moodOf(x.heading)), status: items.every(isVerified) ? 'READY' : 'NEEDS_OK' });
   };
   const thisWeek = approved.filter(r => inRange(r.releaseDate, week, end)).sort(byDate);
   const range = fmtRange(week, end);
@@ -182,7 +182,7 @@ export function buildOtt(all: OttRelease[], today = todayIst()): ReadyInput[] {
 
 export function cinemaMisfit(r: CinemaRelease | undefined, p: Pick<ReadyInput, 'windowFrom' | 'windowTo' | 'style'>, today = todayIst()): string | null {
   if (!r) return 'removed from the Cinema desk';
-  if (r.status === 'REJECTED') return 'rejected / reported as not releasing';
+  if (r.status === 'REJECTED') return 'hidden by you';
   if (p.style === 'cinema-now' && cinemaBucket(r, today) !== 'now') return cinemaBucket(r, today) === 'ott' ? 'left cinemas (now on OTT)' : 'not in cinemas now';
   if (p.windowFrom && p.windowTo && !inRange(r.releaseDate, p.windowFrom, p.windowTo)) return r.releaseDate ? `date moved to ${r.releaseDate}` : 'date no longer announced';
   return null;
@@ -198,7 +198,7 @@ export function buildCinema(all: CinemaRelease[], today = todayIst()): ReadyInpu
     if (items.length < min) return;
     const { items: _drop, ...rest } = x;
     void _drop;
-    out.push({ ...rest, periodKey: x.periodKey || week, itemIds: items.map(r => r.id), preview: items.map(r => ({ id: r.id, title: r.title, poster: posterOf(r.posterPath) })), themeBase: x.themeBase || themeFor(`cinema:${x.templateId}:${week}`, moodOf(x.heading)), status: items.every(r => r.status === 'APPROVED') ? 'READY' : 'NEEDS_OK' });
+    out.push({ ...rest, periodKey: x.periodKey || week, itemIds: items.map(r => r.id), preview: items.map(r => ({ id: r.id, title: r.title, poster: posterOf(r.posterPath) })), themeBase: x.themeBase || themeFor(`cinema:${x.templateId}:${week}`, moodOf(x.heading)), status: items.every(isVerified) ? 'READY' : 'NEEDS_OK' });
   };
   const range = fmtRange(week, end);
   const thisWeek = approved.filter(r => inRange(r.releaseDate, week, end)).sort(byDate);

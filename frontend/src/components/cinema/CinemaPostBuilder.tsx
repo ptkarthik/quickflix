@@ -175,7 +175,7 @@ export function CinemaPostBuilder({ approved, all, initialSingleId, onChanged }:
       {kind === 'picks' ? (
         <section className="space-y-2"><h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Find titles</h3><TitleFinder desk="cinema" templateId="picks" inPost={pickIds} onAdd={it => setPickIds(ids => (ids.includes(it.id) ? ids : [...ids, it.id]))} cinema={approved} onlyApproved /></section>
       ) : candidates.length === 0 ? (
-        <p className="text-sm text-slate-500">No approved films for this. Approve films in the Review Queue first{kind === 'weekly' || kind === 'month' ? ', or pick another week/month' : ''}.</p>
+        <p className="text-sm text-slate-500">No ✅ Confirmed / 🟢 Corroborated films for this. Use “Post” on a film you checked yourself{kind === 'weekly' || kind === 'month' ? ', or pick another week/month' : ''}.</p>
       ) : (
         <ClickToScroll maxH="max-h-96" count={candidates.length} noun="films"><ul className="space-y-0.5">
           {candidates.map(r =>
