@@ -1,13 +1,17 @@
 'use client';
 import React, { useEffect, useState } from 'react';
-import { CalendarClock, ImagePlus, Library, Loader2, MonitorPlay, Plus, RefreshCw } from 'lucide-react';
+import { CalendarClock, Clapperboard, ImagePlus, Library, Loader2, MonitorPlay, Plus, RefreshCw } from 'lucide-react';
+import { CinemaRelease, cinemaApi } from '@/lib/cinema';
+import { STAGE_COPY } from '@/lib/ottStage';
 import { OttRelease, RECENT_DAYS, TRUST_STYLE, Trust, addDays, confirmUnverified, displayTitle, fmtDate, fmtRange, isRecentlyOnOtt, isVerified, isVisible, languageLabel, ottApi, todayIst, weekStart } from '@/lib/ott';
 import { PosterGrid, ViewToggle, useDeskView, type GridItem } from '@/components/ott/PosterGrid';
 import { ManualAddForm, ReleaseCard } from '@/components/ott/ReleaseCard';
 import { PostBuilder } from '@/components/ott/PostBuilder';
 import { OttFilterBar, OttScopeProvider, useOttScope } from '@/components/ott/OttFilters';
 
-type Tab = 'upcoming' | 'recent' | 'all' | 'post';
+type Tab = 'upcoming' | 'recent' | 'all';
+/** Inside "Upcoming" and "Recently on OTT": the titles, or the posts made for that tab. */
+type Section = 'titles' | 'posts';
 /** Trust filter: one level, "verified" (✅ + 🟢 + checked by you) or everything. */
 type TrustPick = Trust | 'ALL' | 'VERIFIED' | 'CHECKED';
 
@@ -43,6 +47,10 @@ export default function OttDeskPage() {
   /** grid (posters, like World) / cards — remembered */
   const [view, setView] = useDeskView('ottDesk.view', ['grid', 'cards']);
   const [postTarget, setPostTarget] = useState<string | null>(null);
+  const [section, setSection] = useState<Section>('titles');
+  /** Cinema desk films — the OTT posts spot films going from cinemas to streaming */
+  const [cinema, setCinema] = useState<CinemaRelease[]>([]);
+  useEffect(() => { cinemaApi.list().then(setCinema, () => null); }, []);
 
   const fetchRows = () =>
     ottApi.list({}).then(
@@ -74,7 +82,9 @@ export default function OttDeskPage() {
       replace(await ottApi.update(id, { status: 'APPROVED' }));
     }
     setPostTarget(id);
-    setTab('post');
+    // a title still to come goes to Upcoming's posts, one already out to Recently on OTT's
+    setTab(isUpcoming(r) ? 'upcoming' : 'recent');
+    setSection('posts');
   };
 
   const today = todayIst();
@@ -93,6 +103,10 @@ export default function OttDeskPage() {
   const everything = [...shown].sort((a, b) => (b.releaseDate || '0000').localeCompare(a.releaseDate || '0000'));
   const list = tab === 'upcoming' ? upcoming : tab === 'recent' ? recent : everything;
   const postPool = visibleAll.filter(isVerified);
+  const stage = tab === 'upcoming' ? 'upcoming' : 'released';
+  /** what this tab's posts can use: titles still to come / titles already out (any date, not only the last few weeks) */
+  const stagePool = postPool.filter(r => (stage === 'upcoming' ? isUpcoming(r) : !isUpcoming(r)));
+  const showPosts = tab !== 'all' && section === 'posts';
 
   const toGrid = (r: OttRelease): GridItem => ({
     id: r.id, title: displayTitle(r), poster: r.posterPath, status: r.status as GridItem['status'], trust: r.trust, rating: r.myRating,
@@ -132,7 +146,6 @@ export default function OttDeskPage() {
     { key: 'upcoming', label: 'Upcoming on OTT', icon: CalendarClock, count: visibleAll.filter(isUpcoming).length },
     { key: 'recent', label: 'Recently on OTT', icon: MonitorPlay, count: visibleAll.filter(r => isRecentlyOnOtt(r, today)).length },
     { key: 'all', label: 'All titles', icon: Library, count: visibleAll.length },
-    { key: 'post', label: 'Create Instagram Post', icon: ImagePlus },
   ];
   const trustChips: Array<[TrustPick, string]> = [
     ['ALL', 'All'],
@@ -164,7 +177,7 @@ export default function OttDeskPage() {
           {tabs.map(t => {
             const Icon = t.icon;
             return (
-              <button key={t.key} onClick={() => { setTab(t.key); if (t.key !== 'post') setPostTarget(null); }}
+              <button key={t.key} onClick={() => { setTab(t.key); setPostTarget(null); }}
                 className={`flex items-center gap-2 px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 ${tab === t.key ? 'border-indigo-500 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}>
                 <Icon className="w-4 h-4" /> {t.label}
                 {t.count !== undefined && t.count > 0 && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-400">{t.count}</span>}
@@ -176,7 +189,20 @@ export default function OttDeskPage() {
 
       <OttScopeProvider scope={scope}>
       <div className="flex-1 overflow-y-auto p-6">
-        {!loading && !error && tab !== 'post' && (
+        {!loading && !error && tab !== 'all' && (
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <div className="flex rounded-lg border border-slate-800 bg-slate-900 p-1 text-sm">
+              <button onClick={() => { setSection('titles'); setPostTarget(null); }} className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold ${section === 'titles' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}>
+                <Clapperboard className="w-4 h-4" /> Titles
+              </button>
+              <button onClick={() => setSection('posts')} className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold ${section === 'posts' ? 'bg-pink-600 text-white' : 'text-slate-400 hover:text-white'}`}>
+                <ImagePlus className="w-4 h-4" /> {STAGE_COPY[stage].panel}
+              </button>
+            </div>
+            <p className="text-xs text-slate-400">{section === 'posts' ? STAGE_COPY[stage].panelHelp : `Press “Post” on any title for a post made for ${stage === 'upcoming' ? 'a title still to come' : 'a title already streaming'}.`}</p>
+          </div>
+        )}
+        {!loading && !error && !showPosts && (
           <div className="mb-4 space-y-3">
             <OttFilterBar scope={scope} total={tabBase.length}
               items={list.map(r => ({ id: r.id, title: displayTitle(r), when: r.releaseDate ? fmtDate(r.releaseDate, { day: 'numeric', month: 'short' }) : null, reported: toGrid(r).reported }))} />
@@ -198,8 +224,8 @@ export default function OttDeskPage() {
             <p className="text-amber-400">{error}</p>
             <button onClick={load} className="rounded-md bg-indigo-600 px-4 py-2 text-sm">Retry</button>
           </div>
-        ) : tab === 'post' ? (
-          <PostBuilder key={postTarget || 'none'} approved={postPool} all={rows} initialSingleId={postTarget} onChanged={replace} />
+        ) : showPosts ? (
+          <PostBuilder key={`${stage}-${postTarget || 'none'}`} stage={stage} approved={stagePool} all={rows} cinema={cinema} initialSingleId={postTarget} onChanged={replace} />
         ) : (
           <div className={`space-y-6 ${view === 'grid' ? '' : 'max-w-5xl'}`}>
             {tab === 'upcoming' && (adding

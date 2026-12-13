@@ -266,6 +266,59 @@ export function picksCaption(items: OttRelease[], heading: string, notes: Record
   ].filter((l, i, arr) => !(l === '' && arr[i - 1] === '')).join('\n');
 }
 
+/** Days from today to a date (negative = past); null without a date. */
+const dayDiff = (d: string | null | undefined, today: string) => (d ? Math.round((Date.parse(`${d.slice(0, 10)}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000) : null);
+const whenWords = (n: number | null) => (n == null ? '' : n === 0 ? 'today' : n === 1 ? 'tomorrow' : n > 1 && n < 14 ? `in ${n} days` : '');
+
+/**
+ * Upcoming titles ("get ready"): when and where each one streams, how long to wait, and a reminder to save the post.
+ */
+export function upcomingCaption(items: OttRelease[], heading: string, sub: string, notes: Record<string, string>, handle: string, extraTags: string, today: string, ai?: AiCaptionCopy | null, cta?: string) {
+  const lines = items.map(r => {
+    const lang = languageLabel(r.language);
+    const when = r.releaseDate ? `${fmtDate(r.releaseDate, { weekday: 'short', day: 'numeric', month: 'short' })}${whenWords(dayDiff(r.releaseDate, today)) ? ` (${whenWords(dayDiff(r.releaseDate, today))})` : ''}` : 'date TBA';
+    const note = notes[r.id]?.trim() || ai?.teasers[r.id];
+    return `🎬 ${displayTitle(r)}${lang ? ` (${lang})` : ''} — ${r.platform || 'Platform TBA'} • ${when}${note ? `\n   ${note}` : ''}`;
+  });
+  return [
+    ...(ai?.hook ? [ai.hook, ''] : []),
+    `⏳ ${heading}${sub ? ` (${sub})` : ''}`,
+    '',
+    ...lines,
+    '',
+    ...listEnding(cta, ai, ['Which one are you waiting for? Tell us below 👇', '🔔 Save this post so you don’t miss them']),
+    handle ? `\nFollow ${handle} for OTT release updates` : '',
+    '',
+    baseTags(items, ['#ComingSoon', '#UpcomingOnOTT', '#OTTReleases', '#OTTUpdates', '#WhatToWatch', ...splitTags(extraTags)]),
+  ].filter((l, i, arr) => !(l === '' && arr[i - 1] === '')).join('\n');
+}
+
+/**
+ * Titles already streaming ("is it worth it?"): where it is now, your verdict and stars (only when you rated it), your note.
+ */
+export function releasedCaption(items: OttRelease[], heading: string, notes: Record<string, string>, handle: string, extraTags: string, today: string, ai?: AiCaptionCopy | null, cta?: string, numbered = false, verdicts: Record<string, string> = {}) {
+  const lines = items.map((r, i) => {
+    const since = r.releaseDate ? (r.releaseDate.slice(0, 10) === today ? 'out today' : `since ${fmtDate(r.releaseDate, { day: 'numeric', month: 'short' })}`) : '';
+    // the verdict you picked on the post, else the one from your rating — nothing when you've given neither
+    const said = verdicts[r.id]?.trim();
+    const fromRating = r.myRating == null ? '' : r.myRating >= 4 ? '✅ Watch it' : r.myRating >= 3 ? '👌 Timepass' : '❌ Skip it';
+    const verdict = [said || fromRating, r.myRating != null ? starString(r.myRating) : ''].filter(Boolean).join(' · ');
+    const note = notes[r.id]?.trim() || ai?.teasers[r.id];
+    return [`${numbered ? `${i + 1}.` : '🎬'} ${displayTitle(r)} — ${r.platform || 'OTT'}${since ? ` (${since})` : ''}`, verdict ? `   ${verdict}` : '', note ? `   ${note}` : ''].filter(Boolean).join('\n');
+  });
+  return [
+    ...(ai?.hook ? [ai.hook, ''] : []),
+    `📺 ${heading}`,
+    '',
+    ...lines,
+    '',
+    ...listEnding(cta, ai, ['Watched any of these? Rate them below 👇', 'Save & share with your movie buddy 📌']),
+    handle ? `\nFollow ${handle} for honest OTT verdicts` : '',
+    '',
+    baseTags(items, ['#NowStreaming', '#OTTReview', '#WatchOrSkip', '#WhatToWatch', '#OTTPicks', ...splitTags(extraTags)]),
+  ].filter((l, i, arr) => !(l === '' && arr[i - 1] === '')).join('\n');
+}
+
 export function splitTags(s: string) {
   return s.split(/[\s,]+/).map(t => t.trim()).filter(Boolean).map(t => (t.startsWith('#') ? t : `#${t}`));
 }

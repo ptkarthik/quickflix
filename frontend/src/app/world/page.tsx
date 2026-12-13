@@ -12,7 +12,7 @@ import { WorldPostBuilder } from '@/components/world/WorldPostBuilder';
 import { TileLabels } from '@/components/ott/OttPill';
 import { OttFilterBar, useOttScope } from '@/components/ott/OttFilters';
 
-type Tab = 'movie' | 'tv' | 'post';
+type Tab = 'movie' | 'tv';
 const PAGE = 48;
 
 function StatusDot({ s }: { s: WorldTitle['status'] }) {
@@ -113,6 +113,8 @@ export default function WorldPage() {
   const [loading, setLoading] = useState(true);
   const [detail, setDetail] = useState<WorldTitle | null>(null);
   const [postTarget, setPostTarget] = useState<WorldTitle | null>(null);
+  /** inside Movies / Series: the titles, or the posts made from them */
+  const [section, setSection] = useState<'titles' | 'posts'>('titles');
   const [msg, setMsg] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
 
@@ -122,13 +124,13 @@ export default function WorldPage() {
 
   useEffect(() => {
     let stop = false;
-    worldApi.facets(tab === 'post' ? undefined : kind).then(f => { if (!stop) setFacets(f); }, () => null);
+    worldApi.facets(kind).then(f => { if (!stop) setFacets(f); }, () => null);
     worldApi.languages().then(l => { if (!stop) { registerLanguageNames(l); setLanguages(l); } }, () => null);
     return () => { stop = true; };
   }, [tab, kind, reload]);
 
   useEffect(() => {
-    if (tab === 'post') return;
+    if (section === 'posts') return;
     let stop = false;
     const t = setTimeout(() => {
       setLoading(true);
@@ -138,7 +140,7 @@ export default function WorldPage() {
       );
     }, 250);
     return () => { stop = true; clearTimeout(t); };
-  }, [tab, filter, page, reload]);
+  }, [tab, filter, page, reload, section]);
 
   const replace = (t: WorldTitle) => setData(d => (d ? { ...d, items: d.items.map(x => (x.id === t.id ? t : x)) } : d));
   const setStatus = async (t: WorldTitle, status: WorldTitle['status']) => replace(await worldApi.update(t.id, { status }));
@@ -150,12 +152,11 @@ export default function WorldPage() {
     setReload(x => x + 1);
   };
   const onDataChanged = React.useCallback(() => setReload(x => x + 1), []);
-  const makePost = (t: WorldTitle) => { setDetail(null); setPostTarget(t); setTab('post'); };
+  const makePost = (t: WorldTitle) => { setDetail(null); setPostTarget(t); setTab(t.kind === 'tv' ? 'tv' : 'movie'); setSection('posts'); };
 
   const tabs: Array<{ key: Tab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { key: 'movie', label: 'Movies', icon: Film },
     { key: 'tv', label: 'Series', icon: Tv },
-    { key: 'post', label: 'Create Instagram Post', icon: ImagePlus },
   ];
   const pages = data ? Math.ceil(data.total / PAGE) : 0;
 
@@ -172,7 +173,7 @@ export default function WorldPage() {
         {msg && <div className="mb-3 text-xs text-slate-300 bg-slate-900 border border-slate-800 rounded-md px-3 py-2">{msg}</div>}
         <nav className="flex gap-1 overflow-x-auto">
           {tabs.map(t => (
-            <button key={t.key} onClick={() => { setTab(t.key); setPage(0); if (t.key !== 'post') setPostTarget(null); }}
+            <button key={t.key} onClick={() => { setTab(t.key); setPage(0); setPostTarget(null); }}
               className={`flex items-center gap-2 px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 ${tab === t.key ? 'border-indigo-500 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}>
               <t.icon className="w-4 h-4" /> {t.label}
             </button>
@@ -181,8 +182,19 @@ export default function WorldPage() {
       </header>
 
       <div className="flex-1 overflow-y-auto p-6">
-        {tab === 'post' ? (
-          <WorldPostBuilder key={postTarget?.id || 'none'} initialSingle={postTarget} facets={facets} />
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <div className="flex rounded-lg border border-slate-800 bg-slate-900 p-1 text-sm">
+            <button onClick={() => { setSection('titles'); setPostTarget(null); }} className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold ${section === 'titles' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}>
+              {kind === 'tv' ? <Tv className="w-4 h-4" /> : <Film className="w-4 h-4" />} {kind === 'tv' ? 'Series' : 'Movies'}
+            </button>
+            <button onClick={() => setSection('posts')} className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold ${section === 'posts' ? 'bg-pink-600 text-white' : 'text-slate-400 hover:text-white'}`}>
+              <ImagePlus className="w-4 h-4" /> {kind === 'tv' ? 'Series posts' : 'Movie posts'}
+            </button>
+          </div>
+          <p className="text-xs text-slate-400">{section === 'posts' ? `Ready-made lists, your own lists and one-title posts — ${kind === 'tv' ? 'series' : 'movies'} first (mixed lists show in both).` : 'Press “Post” on any title for a post about it.'}</p>
+        </div>
+        {section === 'posts' ? (
+          <WorldPostBuilder key={`${kind}-${postTarget?.id || 'none'}`} kind={kind} initialSingle={postTarget} facets={facets} />
         ) : (
           <div className="space-y-4">
             <DataCheck onChanged={onDataChanged} />

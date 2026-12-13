@@ -6,7 +6,7 @@ import { Loader2, RotateCcw, Sparkles } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { posterUrl, proxied } from '@/lib/ott';
 import { MOOD_LOOK, ReelFilm, genreMood, filmRef } from '@/lib/reelHooks';
-import { STORY_KINDS, StoryKind, StoryText, appStory, hasText } from '@/lib/reelStory';
+import { STORY_KINDS, StoryKind, StoryText, appStory, hasText, highlightIdeas } from '@/lib/reelStory';
 
 const W = 1080;
 const H = 1920;
@@ -147,6 +147,8 @@ export function StorySlides({ films: given, accent = '#facc15', controlRef, onIn
   const [cur, setCur] = useState(0);
   const at = Math.min(cur, Math.max(0, films.length - 1));
 
+  /** the AI's highlight lines per film — offered as ideas, never put on the slide for you */
+  const [aiHighlights, setAiHighlights] = useState<Record<string, string[]>>({});
   const [aiBusy, setAiBusy] = useState(false);
   const [aiNote, setAiNote] = useState<string | null>(null);
   const askAi = async () => {
@@ -164,7 +166,6 @@ export function StorySlides({ films: given, accent = '#facc15', controlRef, onIn
           if (!films[i]) return;
           const p: Partial<StoryText> = {};
           if (s.story) p.story = s.story;
-          if (s.highlights?.length) p.highlights = s.highlights;
           if (s.why) p.why = s.why;
           if (s.audience) p.audience = s.audience;
           if (s.feel?.length) p.feel = s.feel;
@@ -172,6 +173,7 @@ export function StorySlides({ films: given, accent = '#facc15', controlRef, onIn
         });
         return n;
       });
+      setAiHighlights(h => { const n = { ...h }; got.forEach((s, i) => { if (films[i] && s.highlights?.length) n[films[i].title] = s.highlights; }); return n; });
       setAiNote(`Written by the AI${j.model ? ` (${String(j.model).replace(/^groq:/, 'backup: ')})` : ''} — check the facts and edit anything below.`);
     } catch (e) {
       setAiNote(`${(e as Error).message === 'Failed to fetch' ? 'Backend not reachable' : (e as Error).message} — the app’s slides still work.`);
@@ -270,7 +272,16 @@ export function StorySlides({ films: given, accent = '#facc15', controlRef, onIn
           </div>
           <div className="grid flex-1 gap-1.5">
             {kinds.includes('story') && <textarea value={t.story} onChange={e => edit(p.film.title, { story: e.target.value })} maxLength={260} rows={2} placeholder="The story in 1–2 sentences (no spoilers)" className={sel} />}
-            {kinds.includes('highlights') && <textarea value={t.highlights.join('\n')} onChange={e => edit(p.film.title, { highlights: e.target.value.split('\n').slice(0, 4) })} rows={3} placeholder="Highlights — one per line" className={sel} />}
+            {kinds.includes('highlights') && (
+              <div className="space-y-1">
+                <textarea value={t.highlights.join('\n')} onChange={e => edit(p.film.title, { highlights: e.target.value.split('\n').slice(0, 4) })} rows={3} placeholder="Your highlights — one per line (tap ideas below). Left out of the Reel until you add one." className={sel} />
+                <div className="flex flex-wrap gap-1 text-[11px]">
+                  {[...(aiHighlights[p.film.title] || []), ...highlightIdeas(p.film)].filter((x, k, a) => a.indexOf(x) === k && !t.highlights.includes(x)).slice(0, 10).map(x => (
+                    <button key={x} disabled={t.highlights.filter(Boolean).length >= 4} onClick={() => edit(p.film.title, { highlights: [...t.highlights.filter(Boolean), x] })} className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-300 hover:bg-slate-700 disabled:opacity-30">+ {x}</button>
+                  ))}
+                </div>
+              </div>
+            )}
             {kinds.includes('why') && <input value={t.why} onChange={e => edit(p.film.title, { why: e.target.value })} maxLength={160} placeholder="Why watch it" className={sel} />}
             {kinds.includes('audience') && <input value={t.audience} onChange={e => edit(p.film.title, { audience: e.target.value })} maxLength={120} placeholder="Who it’s for" className={sel} />}
             {kinds.includes('feel') && <input value={t.feel.join(' · ')} onChange={e => edit(p.film.title, { feel: e.target.value.split('·').map(s => s.trimStart()).slice(0, 4) })} placeholder="😱 Shock · 🔥 Goosebumps · 🥹 Feels" className={sel} />}

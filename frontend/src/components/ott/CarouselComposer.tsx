@@ -21,7 +21,7 @@ import { ReelMaker, musicMoodFor } from './ReelMaker';
 import { trailerTitleOf } from './YouTubeMarker';
 import { hookIdeas, reelFilmOf } from '@/lib/reelHooks';
 import { InstagramPreview, PicturePicker, SlideStrip, SlideView } from './CarouselTools';
-import { CAROUSEL_KINDS, InfoKind, InfoSlide, InfoSlideEditor, KIND_LABEL, SlideStyle, TitleSlideNode, newInfoSlide, newPhotoSlide } from './TitleSlides';
+import { carouselKindsFor, isEmptyInfo, kindLabel, slideStage, InfoKind, InfoSlide, InfoSlideEditor, KIND_LABEL, SlideStyle, TitleSlideNode, newInfoSlide, newPhotoSlide } from './TitleSlides';
 import { PhotoPicker } from './PhotoPicker';
 import { DEFAULT_DESIGN, SlideDesignChoice, outroSubFor, resolveBackdrop, resolveCover, resolveOutro } from './SlideDesigns';
 import { DesignControls, DesignGallery } from './DesignGallery';
@@ -72,6 +72,8 @@ export interface TitleSlideExtras {
   badge?: string;
   metaLine?: string;
   ratingText?: string;
+  keepPill?: boolean;
+  verdict?: string;
 }
 
 /**
@@ -224,7 +226,7 @@ export function CarouselComposer({
     let sl = newInfoSlide(kind, r, extras[r.id] || null, r.myReview || '');
     if (kind === 'where' && whereMap[r.id]) sl = { ...sl, body: whereSlideText(whereMap[r.id], r) };
     // across a list: the poll asks which title, the hook uses list lines ("Have you watched these 5?")
-    if (kind === 'poll' && slideItems.length > 1) sl = { ...sl, heading: 'WHICH ONE FIRST?', body: 'Comment the number 👇', bullets: slideItems.slice(0, 6).map(x => displayTitle(x)) };
+    if (kind === 'poll' && slideItems.length > 1) sl = { ...sl, heading: slideItems.every(x => slideStage(x) === 'upcoming') ? 'WHICH ONE ARE YOU WAITING FOR?' : slideItems.every(x => slideStage(x) === 'released' && !x.world) ? 'WHICH ONE DID YOU LOVE?' : 'WHICH ONE FIRST?', body: 'Comment the number 👇', bullets: slideItems.slice(0, 6).map(x => displayTitle(x)) };
     if (kind === 'hook' && slideItems.length > 1) {
       const h = hookIdeas(slideItems.map(x => reelFilmOf(x, displayTitle(x))))[0];
       if (h) sl = { ...sl, heading: h.text.toUpperCase() };
@@ -360,7 +362,9 @@ export function CarouselComposer({
   const renderOpts = { width: SLIDE_W, height: SLIDE_H, pixelRatio: 1, includeQueryParams: true };
   /** All slides as JPEG blobs, in order (for one-click posting). */
   const renderAll = async (): Promise<Blob[]> => {
-    const nodes = slideRefs.current.slice(0, totalSlides).filter(Boolean) as HTMLDivElement[];
+    // an unfilled Highlights slide is a reminder in the preview only — it never goes into the post
+    const skip = new Set(slideViews.map((v, i) => { const c = v.key.startsWith('c:') ? customSlides.find(x => `c:${x.id}` === v.key) : null; return c?.info && isEmptyInfo(c.info.slide) ? i : -1; }));
+    const nodes = slideRefs.current.slice(0, totalSlides).filter((n, i) => n && !skip.has(i)) as HTMLDivElement[];
     if (nodes[0]) await toJpeg(nodes[0], renderOpts).catch(() => null); // warm-up
     const out: Blob[] = [];
     for (const n of nodes) out.push(await (await fetch(await toJpeg(n, { ...renderOpts, quality: 0.95 }))).blob());
@@ -520,7 +524,7 @@ export function CarouselComposer({
                   <select value="" onChange={ev => ev.target.value && addInfo(id, ev.target.value as InfoKind)} title="Add a slide about this title right after it"
                     className="w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-[11px] text-slate-200">
                     <option value="">+ Add for this title…</option>
-                    {(['photo', ...CAROUSEL_KINDS] as InfoKind[]).map(kd => <option key={kd} value={kd}>{kd === 'photo' ? 'Pictures (pick several)…' : KIND_LABEL[kd]}</option>)}
+                    {(['photo', ...(items.find(x => x.id === id) ? carouselKindsFor(items.find(x => x.id === id)!) : [])] as InfoKind[]).map(kd => <option key={kd} value={kd}>{kd === 'photo' ? 'Pictures (pick several)…' : items.find(x => x.id === id) ? kindLabel(kd, items.find(x => x.id === id)!) : KIND_LABEL[kd]}</option>)}
                   </select>
                   {(() => {
                     const it = items.find(x => x.id === id);

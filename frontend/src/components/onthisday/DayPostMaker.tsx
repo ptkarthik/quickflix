@@ -15,6 +15,7 @@ import { THEME_PRESETS, frameBackground, presetById, textureLayers, titleStyle }
 import { THEME_CATEGORIES, THEME_LIBRARY, freshEveryPost, rememberTheme, surpriseTheme } from '@/lib/themeLibrary';
 import { InstagramPublish } from '@/components/ott/InstagramPublish';
 import { ReelMaker } from '@/components/ott/ReelMaker';
+import { ExtraSlide, ExtraSlidesEditor, ExtraSlidesPreview, filledSlides, slideOf } from '@/components/share/ExtraSlides';
 
 export type DaySubject = { type: 'birth' | 'death'; person: DayPerson } | { type: 'film'; film: DayFilm };
 
@@ -81,6 +82,44 @@ function captionFor(s: DaySubject, handle: string, style: number) {
   return [...lines.filter(Boolean), '', `Follow ${handle} for more`, `${tags} ${ind ? `#${tag(ind)}` : ''} #OnThisDay #Cinema`.replace(/\s+/g, ' ').trim()].join('\n');
 }
 
+/**
+ * The carousel after the cover. Facts (TMDB/Wikidata dates, credits, the TMDB story) start filled in;
+ * what to highlight and what to say is yours — it starts empty with ideas to click.
+ */
+function slidesFor(s: DaySubject): ExtraSlide[] {
+  if (s.type === 'film') {
+    const f = s.film;
+    const story = (f.overview || '').trim();
+    return [
+      slideOf({ label: 'The story (TMDB)', heading: 'THE STORY', body: story.length > 400 ? `${story.slice(0, 397).replace(/\s+\S*$/, '')}…` : story, ask: 'TMDB has no story — write one or untick' }),
+      slideOf({ label: 'The details', heading: 'THE DETAILS', bullets: [
+        f.releaseDate ? `📅 ${f.kind === 'tv' ? 'First aired' : 'Released'} ${fmtDay(f.releaseDate)}` : '',
+        f.people ? `🎬 ${f.kind === 'tv' ? 'Created by' : 'Directed by'} ${f.people.split(',')[0]}` : '',
+        f.language ? `🗣 ${langName(f.language) || f.language}` : '',
+        f.genres ? `🎭 ${f.genres.split(',').slice(0, 3).map(x => x.trim()).join(' • ')}` : '',
+        f.score ? `⭐ ${f.score.toFixed(1)} ${f.scoreSource || ''}`.trim() : '',
+      ].filter(Boolean) }),
+      slideOf({ label: 'Why it still matters', heading: f.years ? `${f.years} YEARS LATER` : 'WHY IT STILL MATTERS', ask: 'your take: what made it special — or untick',
+        ideas: ['Still on our rewatch list', 'The songs are still on repeat', 'A cult classic now', 'Way ahead of its time', 'The dialogues are still everywhere'] }),
+      slideOf({ label: 'Your question', heading: 'TELL US', body: 'Where were you when you first watched it? 👇', bodyIdeas: ['Where were you when you first watched it? 👇', 'Rate it 1–10 in the comments 👇', 'Favourite scene? Tell us 👇', 'Theatre memory? Share it 👇'] }),
+    ];
+  }
+  const p = s.person;
+  const alive = s.type === 'birth' && !p.death;
+  return [
+    slideOf({ label: 'Known for (you pick)', heading: 'KNOWN FOR', ask: 'pick their films below', ideas: p.knownFor.map(k => `${k.title}${k.year ? ` (${k.year})` : ''}${k.role ? ` — ${k.role}` : ''}`) }),
+    slideOf({ label: 'Life & career', heading: alive ? 'THE JOURNEY' : 'A LIFE IN CINEMA', bullets: [
+      p.birth ? `🎂 Born ${fmtDay(p.birth)}` : '',
+      p.death ? `🕯️ Passed away ${fmtDay(p.death)}${p.ageAtDeath ? ` (aged ${p.ageAtDeath})` : ''}` : '',
+      p.occupations.length ? `🎬 ${p.occupations.slice(0, 3).join(' • ')}` : '',
+      p.knownFor.length ? `🎞 ${p.knownFor.length}+ well-known titles on TMDB` : '',
+    ].filter(Boolean) }),
+    slideOf({ label: alive ? 'Your wish' : 'Your tribute', heading: alive ? 'HAPPY BIRTHDAY' : 'REMEMBERING', ask: 'write your message — or untick',
+      bodyIdeas: alive ? ['Wishing you many more blockbusters! 🎉', 'Thank you for the memories 🙏', 'Drop your wishes below 👇'] : ['Their work lives on 🙏', 'Gone, but never forgotten 🕯️', 'Thank you for the memories 🙏'] }),
+    slideOf({ label: 'Your question', heading: 'TELL US', body: 'Favourite film of theirs? 👇', bodyIdeas: ['Favourite film of theirs? 👇', 'Favourite scene? Tell us 👇', 'Which role do you love most? 👇'] }),
+  ];
+}
+
 export function DayPostMaker({ subject, date, handle, onClose }: { subject: DaySubject; date: string; handle: string; onClose: () => void }) {
   const d0 = useMemo(() => defaults(subject), [subject]);
   const [kicker, setKicker] = useState(d0.kicker);
@@ -91,9 +130,25 @@ export function DayPostMaker({ subject, date, handle, onClose }: { subject: DayS
   const images = useMemo(() => {
     if (subject.type === 'film') return [subject.film.backdropPath && tmdbImg(subject.film.backdropPath, 'w780'), subject.film.posterPath && tmdbImg(subject.film.posterPath, 'w780')].filter(Boolean) as string[];
     const p = subject.person;
-    return [...p.images.map(i => tmdbImg(i, 'h632')!), ...p.knownFor.flatMap(k => [k.backdrop && tmdbImg(k.backdrop, 'w780'), k.poster && tmdbImg(k.poster, 'w500')]).filter(Boolean) as string[]];
+    return [...new Set([...p.images.map(i => tmdbImg(i, 'h632')!), ...p.knownFor.flatMap(k => [k.backdrop && tmdbImg(k.backdrop, 'w780'), k.poster && tmdbImg(k.poster, 'w500')]).filter(Boolean) as string[]])];
   }, [subject]);
   const [img, setImg] = useState<string | null>(images[0] || null);
+  /** one picture, or a carousel (cover + story / details / pictures / your words) */
+  const [format, setFormat] = useState<'single' | 'carousel'>('carousel');
+  const carousel = format === 'carousel';
+  const [slides, setSlides] = useState<ExtraSlide[]>(() => slidesFor(subject));
+  const extraRender = useRef<(() => Promise<Blob[]>) | null>(null);
+  const shownSlides = carousel ? filledSlides(slides) : [];
+  const total = 1 + shownSlides.length;
+  /** pictures for photo slides (TMDB): the film's, or the person's photos and their films' stills */
+  const pictures = useMemo(() => subject.type === 'film'
+    ? images.map((u, i) => ({ url: u, label: i === 0 && subject.film.backdropPath ? 'Still' : 'Poster' }))
+    : [...subject.person.images.map(i => ({ url: tmdbImg(i, 'h632')!, label: subject.person.name })), ...subject.person.knownFor.flatMap(k => [k.backdrop ? { url: tmdbImg(k.backdrop, 'w780')!, label: k.title } : null, k.poster ? { url: tmdbImg(k.poster, 'w500')!, label: `${k.title} poster` } : null]).filter(Boolean) as Array<{ url: string; label: string }>],
+  [subject, images]).filter((x, i, all) => all.findIndex(y => y.url === x.url) === i);
+  /** trailers to cut clips from in the Reel: the film, or the person's best-known films */
+  const trailerTitles = subject.type === 'film'
+    ? [{ tmdbId: subject.film.tmdbId, kind: subject.film.kind, title: subject.film.title, year: subject.film.year, language: subject.film.language }]
+    : subject.person.knownFor.slice(0, 5).map(k => ({ tmdbId: k.tmdbId, kind: k.kind, title: k.title, year: k.year, language: k.language }));
   const [layout, setLayout] = useState<'full' | 'split'>(subject.type === 'film' ? 'full' : 'split');
   const [posY, setPosY] = useState(subject.type === 'film' ? 50 : 20);
   const [zoom, setZoom] = useState(1);
@@ -139,16 +194,19 @@ export function DayPostMaker({ subject, date, handle, onClose }: { subject: DayS
     await toJpeg(ref.current, opts).catch(() => null);
     return (await fetch(await toJpeg(ref.current, opts))).blob();
   };
+  const renderAll = async (): Promise<Blob[]> => [await render(), ...(carousel && extraRender.current ? await extraRender.current() : [])];
   const download = async () => {
     setBusy(true);
     setErr(null);
     try {
-      const b = await render();
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(b);
-      a.download = `${title.replace(/[^\w]+/g, '-').toLowerCase()}-${date}.jpg`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      const bs = await renderAll();
+      bs.forEach((b, i) => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(b);
+        a.download = `${title.replace(/[^\w]+/g, '-').toLowerCase()}-${date}${bs.length > 1 ? `-${i + 1}` : ''}.jpg`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      });
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'The picture couldn’t be loaded — pick another one.');
     } finally {
@@ -196,8 +254,13 @@ export function DayPostMaker({ subject, date, handle, onClose }: { subject: DayS
         </div>
         <div className="grid gap-4 lg:grid-cols-[1fr_auto]">
           <div className="space-y-3 text-sm">
+            <div className="flex rounded-lg border border-slate-700 bg-slate-950 p-1 text-xs w-fit">
+              {(['carousel', 'single'] as const).map(f => (
+                <button key={f} onClick={() => setFormat(f)} className={`rounded-md px-3 py-1.5 font-semibold ${format === f ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}>{f === 'carousel' ? '🎠 Carousel' : '🖼 One picture'}</button>
+              ))}
+            </div>
             <section className="space-y-1.5">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Text on the picture</h3>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">{carousel ? 'Cover (slide 1)' : 'Text on the picture'}</h3>
               {field('Top line', 'kicker', kicker, setKicker)}
               {field('Name', null, title, setTitle)}
               {field('Line 2', 'sub', sub, setSub)}
@@ -232,6 +295,12 @@ export function DayPostMaker({ subject, date, handle, onClose }: { subject: DayS
                 <button onClick={() => { const t = surpriseTheme(); setThemeId(t.id); rememberTheme(t.id); }} className="rounded-md bg-gradient-to-r from-fuchsia-600 to-indigo-600 px-2 py-1 text-white">🎲 Surprise</button>
               </div>
             </section>
+            {carousel && (
+              <section className="space-y-1.5">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Slides 2+ — tick, write, click ideas in, add pictures (empty slides are left out)</h3>
+                <ExtraSlidesEditor slides={slides} onChange={setSlides} pictures={pictures} />
+              </section>
+            )}
             <section className="space-y-1.5">
               <div className="flex items-center gap-2">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Caption</h3>
@@ -250,12 +319,13 @@ export function DayPostMaker({ subject, date, handle, onClose }: { subject: DayS
               {libSpec && <button onClick={() => setLib(null)} className="text-xs text-slate-400 underline hover:text-white">my own design</button>}
               <button onClick={download} disabled={busy} className="flex items-center gap-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 px-3 py-2 text-white">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Download JPEG</button>
               <PlatformBar onVideo={(t, auto) => setReel({ target: t, auto: !!auto })} carouselAnchor="ig-share-day" carouselLabel="Post" disabledReason={checked ? null : disabledReason || 'Tick the check above first'} />
-              <div id="ig-share-day"><InstagramPublish renderImages={async () => [await render()]} caption={caption} kind={`onthisday-${subject.type}`} releaseId={key} disabledReason={disabledReason} /></div>
+              <div id="ig-share-day"><InstagramPublish renderImages={renderAll} caption={caption} kind={`onthisday-${subject.type}${carousel ? '-carousel' : ''}`} releaseId={key} disabledReason={disabledReason} /></div>
             </div>
             {err && <p className="text-xs text-amber-400">{err}</p>}
           </div>
 
-          <div className="lg:sticky lg:top-4 self-start" style={{ width: W * SCALE, height: H * SCALE }}>
+          <div className="lg:sticky lg:top-4 self-start space-y-2" style={{ width: W * SCALE }}>
+            <div style={{ width: W * SCALE, height: H * SCALE }}>
             <div style={{ transform: `scale(${SCALE})`, transformOrigin: 'top left', width: W, height: H }}>
               <div ref={ref} style={{ width: W, height: H, position: 'relative', overflow: 'hidden', background: frameBackground(theme) }}>
                 {libSpec && <div style={{ position: 'absolute', inset: 0, zIndex: 50 }}><CoverArt spec={libSpec} domain={DOMAINS.onthisday} c={coverContent} /></div>}
@@ -276,12 +346,16 @@ export function DayPostMaker({ subject, date, handle, onClose }: { subject: DayS
                 {footer}
               </div>
             </div>
+            </div>
+            {carousel && <ExtraSlidesPreview slides={slides} theme={theme} handle={show.handle ? handle : ''} bw={bw} renderRef={extraRender} total={total} />}
+            {carousel && <p className="text-[11px] text-slate-500">{total} slide{total === 1 ? '' : 's'} · empty slides are left out</p>}
           </div>
         </div>
       </div>
       {libOpen && <CoverPicker domain="onthisday" content={coverContent} current={lib?.spec || null} onPick={c => setLib(c.spec ? c : null)} onClose={() => setLibOpen(false)} />}
-      {reel && <ReelMaker target={reel ? reel.target : undefined} autoMake={!!reel && reel.auto} renderImages={async () => [await render()]} caption={caption} slideCount={1} title={title} handle={handle} accent={theme.accent} kind={`onthisday-${subject.type}`} releaseId={key} slug={title.replace(/[^\w]+/g, '-').toLowerCase()} youtube={{ kind: `onthisday-${subject.type}`, slideTexts: [title], facts: subject.type === 'film' ? [{ text: `${subject.film.title}${subject.film.year ? ` (${subject.film.year})` : ''} released ${subject.film.releaseDate || ''}${subject.film.language ? ` · ${subject.film.language}` : ''}${subject.film.genres ? ` · ${subject.film.genres}` : ''}`, source: 'TMDB', url: `https://www.themoviedb.org/${subject.film.kind}/${subject.film.tmdbId}` }] : [{ text: `${subject.person.name} — born ${subject.person.birth || 'unknown'}${subject.person.death ? `, died ${subject.person.death}` : ''}; ${subject.person.occupations.join(', ')}`, source: 'Wikidata', url: `https://www.wikidata.org/wiki/${subject.person.wikidataId}` }, ...subject.person.knownFor.slice(0, 6).map(k => ({ text: `${subject.person.name} in ${k.title}${k.year ? ` (${k.year})` : ''}`, source: 'TMDB' }))], film: subject.type === 'film' ? { title: subject.film.title, year: subject.film.year ? String(subject.film.year) : null } : null, pictures: [{ slide: 1, status: pictureStatus(img) }] }} onClose={() => setReel(false)}
-        films={subject.type === 'film' ? [{ title: subject.film.title, year: subject.film.year ? String(subject.film.year) : undefined, genres: subject.film.genres, date: subject.film.releaseDate, poster: subject.film.posterPath, kind: 'world' }] : []} />}
+      {reel && <ReelMaker target={reel ? reel.target : undefined} autoMake={!!reel && reel.auto} renderImages={renderAll} caption={caption} slideCount={total} trailerTitles={trailerTitles} title={title} handle={handle} accent={theme.accent} kind={`onthisday-${subject.type}`} releaseId={key} slug={title.replace(/[^\w]+/g, '-').toLowerCase()} youtube={{ kind: `onthisday-${subject.type}`, slideTexts: [title], facts: subject.type === 'film' ? [{ text: `${subject.film.title}${subject.film.year ? ` (${subject.film.year})` : ''} released ${subject.film.releaseDate || ''}${subject.film.language ? ` · ${subject.film.language}` : ''}${subject.film.genres ? ` · ${subject.film.genres}` : ''}`, source: 'TMDB', url: `https://www.themoviedb.org/${subject.film.kind}/${subject.film.tmdbId}` }] : [{ text: `${subject.person.name} — born ${subject.person.birth || 'unknown'}${subject.person.death ? `, died ${subject.person.death}` : ''}; ${subject.person.occupations.join(', ')}`, source: 'Wikidata', url: `https://www.wikidata.org/wiki/${subject.person.wikidataId}` }, ...subject.person.knownFor.slice(0, 6).map(k => ({ text: `${subject.person.name} in ${k.title}${k.year ? ` (${k.year})` : ''}`, source: 'TMDB' }))], film: subject.type === 'film' ? { title: subject.film.title, year: subject.film.year ? String(subject.film.year) : null } : null, pictures: [{ slide: 1, status: pictureStatus(img) }, ...shownSlides.map((x, i) => ({ slide: i + 2, status: pictureStatus(x.image || null) }))] }} onClose={() => setReel(false)}
+        films={subject.type === 'film' ? [{ title: subject.film.title, year: subject.film.year ? String(subject.film.year) : undefined, genres: subject.film.genres, date: subject.film.releaseDate, poster: subject.film.posterPath, kind: 'world', tmdbId: subject.film.tmdbId, tmdbKind: subject.film.kind, language: subject.film.language }]
+          : subject.person.knownFor.slice(0, 5).map(k => ({ title: k.title, year: k.year ? String(k.year) : undefined, poster: k.poster, kind: 'world' as const, tmdbId: k.tmdbId, tmdbKind: k.kind, language: k.language }))} />}
     </div>
     </Overlay>
   );

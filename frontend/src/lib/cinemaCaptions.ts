@@ -7,7 +7,11 @@ import type { PostItem } from './postDomain';
  * postponement — comes from the approved film data. AI lines (hook/blurb/teasers/closing) are optional extras.
  */
 
-export type CinemaPostKind = 'weekly' | 'month' | 'now' | 'postponed' | 'picks';
+/** upcoming: weekly · month · clash · postponed · picks — now showing: now · verdicts · leaving (for OTT) */
+export type CinemaPostKind = 'weekly' | 'month' | 'now' | 'postponed' | 'picks' | 'clash' | 'verdicts' | 'leaving';
+/** Your verdict on a film in cinemas, from your rating — '' without one (never made up). */
+export const ticketVerdict = (rating: number | null | undefined) => (rating == null ? '' : rating >= 4 ? '🎟 WORTH THE TICKET' : rating >= 3 ? '👌 ONE-TIME WATCH' : '📺 WAIT FOR OTT');
+export const TICKET_VERDICTS = ['🎟 WORTH THE TICKET', '🔥 MUST WATCH IN THEATRES', '🎬 BIG-SCREEN EXPERIENCE', '👌 ONE-TIME WATCH', '📺 WAIT FOR OTT', '❌ SKIP IT'];
 
 /** "Call to action" endings you can pick per post. */
 export const CINEMA_CTAS = [
@@ -131,6 +135,9 @@ export const CINEMA_KIND_TAGS: Record<CinemaPostKind, string[]> = {
   now: ['#NowShowing', '#InCinemas', '#WhatToWatch'],
   postponed: ['#ReleaseDateUpdate', '#Postponed', '#MovieUpdates'],
   picks: ['#MustWatch', '#InCinemas', '#WhatToWatch'],
+  clash: ['#BoxOfficeClash', '#Clash', '#InCinemas', '#FDFS'],
+  verdicts: ['#MovieReview', '#WorthTheTicket', '#InCinemas', '#WhatToWatch'],
+  leaving: ['#OTTRelease', '#ComingToOTT', '#TheatreToOTT', '#WhatToWatch'],
 };
 
 /** The caption headline for a carousel. */
@@ -139,6 +146,9 @@ export function cinemaHeadline(kind: CinemaPostKind, p: { from: string; to: stri
   if (kind === 'month') return `🗓 ${monthLabel(p.month)} in Cinemas`;
   if (kind === 'now') return '🍿 Now Playing in Cinemas';
   if (kind === 'postponed') return '⚠️ Release Date Updates';
+  if (kind === 'clash') return `⚔️ ${p.heading}`;
+  if (kind === 'verdicts') return `🎟 ${p.heading}`;
+  if (kind === 'leaving') return `📺 ${p.heading}`;
   return `⭐ ${p.heading}`;
 }
 
@@ -147,7 +157,13 @@ export const monthLabel = (month: string) => new Date(`${month}-01T00:00:00Z`).t
 export function cinemaListCaption(
   kind: CinemaPostKind,
   items: PostItem[],
-  p: { from: string; to: string; month: string; heading: string; notes: Record<string, string>; handle: string; extraTags: string; cta: string; today: string; ai?: AiCaptionCopy | null },
+  p: {
+    from: string; to: string; month: string; heading: string; notes: Record<string, string>; handle: string; extraTags: string; cta: string; today: string; ai?: AiCaptionCopy | null;
+    /** verdicts: the verdict you picked per film (else from your rating) */
+    verdicts?: Record<string, string>;
+    /** leaving: where and when each film streams next */
+    ottOf?: (r: PostItem) => { date: string | null; platform: string | null } | null;
+  },
 ) {
   const ai = p.ai;
   const lines = items.map((r, i) => {
@@ -156,14 +172,18 @@ export function cinemaListCaption(
     if (kind === 'postponed') {
       const ch = recentDateChange(r.cinema, p.today);
       when = ch ? `${ch.to ? `now ${dayDate(ch.to)}` : 'new date TBA'} (was ${dayDate(ch.from)})` : dayDate(r.releaseDate);
-    } else if (kind === 'now') {
-      when = r.releaseDate ? `since ${dayDate(r.releaseDate)}` : '';
+    } else if (kind === 'now' || kind === 'verdicts') {
+      when = r.releaseDate ? `in cinemas since ${dayDate(r.releaseDate)}` : '';
+    } else if (kind === 'leaving') {
+      const n = p.ottOf?.(r);
+      when = n?.date ? `${n.date <= p.today ? 'now streaming' : 'streaming from'} ${dayDate(n.date)}${n.platform ? ` on ${n.platform}` : ''}` : 'OTT date to be announced';
     } else {
       when = r.releaseDate ? dayDate(r.releaseDate) : 'Date TBA';
     }
     const note = p.notes[r.id]?.trim() || ai?.teasers[r.id];
     const head = kind === 'picks' ? `${i + 1}. ${r.title}` : `🎬 ${r.title}`;
-    return `${head}${lang ? ` (${lang})` : ''}${when ? ` — ${when}` : ''}${note ? `\n   ${note}` : ''}`;
+    const verdict = kind === 'verdicts' ? [(p.verdicts?.[r.id] ?? ticketVerdict(r.myRating)) || '', r.myRating != null ? starString(r.myRating) : ''].filter(Boolean).join(' · ') : '';
+    return `${head}${lang ? ` (${lang})` : ''}${when ? ` — ${when}` : ''}${verdict ? `\n   ${verdict}` : ''}${note ? `\n   ${note}` : ''}`;
   });
   const cta = ctaOf(p.cta);
   return tidy([
@@ -174,7 +194,7 @@ export function cinemaListCaption(
     '',
     ai?.closing || null,
     cta.line || null,
-    kind === 'postponed' ? 'Dates can change again — we’ll keep you posted.' : 'Save this post for your movie plans 📌',
+    kind === 'postponed' ? 'Dates can change again — we’ll keep you posted.' : kind === 'verdicts' ? 'Watched any of these? Tell us your verdict 👇' : kind === 'leaving' ? 'Missed them in theatres? Save this for your weekend 📌' : 'Save this post for your movie plans 📌',
     p.handle ? `\nFollow ${p.handle} for weekly cinema updates` : null,
     '',
     cinemaTags(items, [...CINEMA_KIND_TAGS[kind], ...splitTags(p.extraTags)]),

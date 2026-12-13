@@ -60,17 +60,22 @@ export function shortStory(overview?: string | null): string {
   return out.trim() || `${t.slice(0, 215).replace(/\s+\S*$/, '')}…`;
 }
 
-/** Slides the app writes without AI, from the film's facts and genre. */
-export function appStory(f: ReelFilm): StoryText {
-  const mood = genreMood(f.genres);
+/** Highlight ideas from the film's own facts (tagline, genres, where, your rating) — offered, never filled in for you. */
+export function highlightIdeas(f: ReelFilm): string[] {
   const genres = (f.genres || '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 3).join(' · ');
-  const highlights = [
+  return [
     f.tagline ? `“${f.tagline.replace(/^["“]|["”]$/g, '')}”` : '',
     genres,
     whereLine(f),
     f.rating ? `My rating: ${f.rating}/5 ⭐` : '',
     f.year && !genres.includes(f.year) ? `Released ${f.year}` : '',
-  ].filter(Boolean).slice(0, 3);
+  ].filter(Boolean);
+}
+
+/** Slides the app writes without AI, from the film's facts and genre. Highlights start empty: you pick them. */
+export function appStory(f: ReelFilm): StoryText {
+  const mood = genreMood(f.genres);
+  const highlights: string[] = [];
   return {
     story: shortStory(f.overview) || f.tagline || '',
     highlights,

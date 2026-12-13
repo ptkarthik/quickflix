@@ -124,7 +124,45 @@ export function ottMisfit(r: OttRelease | undefined, p: Pick<ReadyInput, 'window
 /** Titles a ready-made post may use: ✅ Confirmed / 🟢 Corroborated, or ones you checked yourself (never hidden ones). */
 export const usable = isVerified;
 
-export function buildOtt(all: OttRelease[], today = todayIst()): ReadyInput[] {
+/**
+ * Which tab of the OTT desk a ready-made post belongs to:
+ *  upcoming → "get ready" lists (this week, next week, coming soon, from cinemas to OTT)
+ *  released → "is it worth it?" lists (just landed, watch or skip, genre & language picks, my top-rated)
+ */
+export function ottTemplateStage(templateId: string): 'upcoming' | 'released' {
+  return /^(week-|weekend$|next-week$|coming-soon$|from-cinemas$)/.test(templateId) ? 'upcoming' : 'released';
+}
+/** Cinema: "book it?" (upcoming) vs "worth the ticket?" (now showing). */
+export function cinemaTemplateStage(templateId: string): 'upcoming' | 'released' {
+  return /^(week-|weekend$|month-|next-week$|postponed$|coming-soon$|clash-)/.test(templateId) ? 'upcoming' : 'released';
+}
+/**
+ * Which tab a ready-made post belongs to. "This week" / "this weekend" posts move to the released tab once
+ * their last day has come (on Sunday every film of the week is already out).
+ */
+export function readyStage(desk: 'ott' | 'cinema', p: { templateId: string; windowTo?: string | null }, today = todayIst()): 'upcoming' | 'released' {
+  const s = desk === 'ott' ? ottTemplateStage(p.templateId) : cinemaTemplateStage(p.templateId);
+  if (s === 'upcoming' && /^(week-|weekend$)/.test(p.templateId) && p.windowTo && p.windowTo <= today) return 'released';
+  return s;
+}
+const normTitle = (t: string) => t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '');
+/** OTT titles that played in cinemas first (same TMDB film, else same title + language) — never a guess on title alone across languages. */
+function fromCinemas(rs: OttRelease[], cinema: CinemaRelease[]) {
+  if (!cinema.length) return [];
+  // the cinema date (not hidden by you) must come before the OTT date — a real "cinemas first, then streaming"
+  const first = new Map<string, string>();
+  for (const c of cinema) {
+    if (c.status === 'REJECTED' || !c.releaseDate) continue;
+    for (const k of [c.tmdbId ? `id:${c.tmdbId}` : '', `t:${normTitle(c.title)}|${c.language || ''}`]) if (k && (!first.has(k) || c.releaseDate < first.get(k)!)) first.set(k, c.releaseDate);
+  }
+  return rs.filter(r => {
+    if (r.contentType !== 'movie' || !r.releaseDate) return false;
+    const d = (r.tmdbId && first.get(`id:${r.tmdbId}`)) || first.get(`t:${normTitle(r.title)}|${r.language || ''}`);
+    return !!d && d.slice(0, 10) < r.releaseDate.slice(0, 10);
+  });
+}
+
+export function buildOtt(all: OttRelease[], today = todayIst(), cinema: CinemaRelease[] = []): ReadyInput[] {
   const approved = all.filter(usable);
   const week = weekStart(today);
   const end = addDays(week, 6);
@@ -160,8 +198,22 @@ export function buildOtt(all: OttRelease[], today = todayIst()): ReadyInput[] {
   const nextFrom = addDays(end, 1), nextTo = addDays(end, 7);
   add({ templateId: 'next-week', group: 'Coming up', emoji: '🗓', kicker: 'Coming next week', heading: 'Coming to OTT Next Week', subheading: fmtRange(nextFrom, nextTo), items: approved.filter(r => inRange(r.releaseDate, nextFrom, nextTo)).sort(byDate), style: 'weekly', windowFrom: nextFrom, windowTo: nextTo, numbered: false });
 
-  // genre picks from what's streaming (last 45 days) + this week
-  const streaming = approved.filter(r => inRange(r.releaseDate, addDays(today, -45), end));
+  // ── upcoming: what's coming after this week, and films heading from cinemas to OTT ──
+  // after next week (this week and next week have their own posts), up to ~6 weeks ahead
+  const soonFrom = addDays(nextTo, 1), soonTo = addDays(today, 45);
+  const soon = approved.filter(r => inRange(r.releaseDate, soonFrom, soonTo)).sort(byDate);
+  add({ templateId: 'coming-soon', group: 'Coming up', emoji: '⏳', kicker: 'Mark your calendar', heading: 'Coming Soon to OTT', subheading: `from ${fmtDate(soonFrom, { day: 'numeric', month: 'short' })}`, items: soon, style: 'weekly', windowFrom: soonFrom, windowTo: soonTo, numbered: false }, 3);
+  add({ templateId: 'from-cinemas', group: 'Coming up', emoji: '🎬', kicker: 'Missed it in theatres?', heading: 'From Cinemas to OTT', subheading: 'coming to streaming soon', items: fromCinemas(approved.filter(r => (r.releaseDate || '') > today), cinema).sort(byDate), style: 'weekly', numbered: false }, 1);
+
+  // ── released: is it worth it? ──
+  const lately = approved.filter(r => inRange(r.releaseDate, addDays(today, -30), today));
+  add({ templateId: 'cinema-now-streaming', group: 'Streaming now', emoji: '🎬', kicker: 'Missed it in theatres?', heading: 'Now Streaming: Straight from Cinemas', subheading: 'watch them at home now', items: fromCinemas(lately, cinema).sort((a, b) => -byDate(a, b)), style: 'picks', numbered: false }, 1);
+  // only titles you rated — the verdict on each slide is yours
+  const verdicts = lately.filter(r => r.myRating != null).sort((a, b) => (b.myRating ?? 0) - (a.myRating ?? 0));
+  add({ templateId: 'watch-or-skip', group: 'Watch or skip', emoji: '🤔', kicker: 'My verdicts', heading: 'Watch or Skip?', subheading: plural(Math.min(verdicts.length, MAX_TITLES), 'new title') + ' — rated', items: verdicts, style: 'picks', numbered: false }, 2);
+
+  // genre picks from what's already streaming (last 45 days) — never titles still to come
+  const streaming = approved.filter(r => inRange(r.releaseDate, addDays(today, -45), today));
   for (const g of GENRES) {
     const items = streaming.filter(r => g.re.test(r.genres || '')).sort((a, b) => (b.myRating ?? 0) - (a.myRating ?? 0) || -byDate(a, b));
     add({ templateId: `genre-${g.id}`, group: 'Genres', emoji: g.emoji, kicker: 'OTT picks', heading: `${g.label} to Stream Now`, subheading: plural(Math.min(items.length, MAX_TITLES), 'title') + ' worth your time', items, style: 'picks', numbered: true }, 3);
@@ -170,7 +222,7 @@ export function buildOtt(all: OttRelease[], today = todayIst()): ReadyInput[] {
   const langCount = new Map<string, number>();
   streaming.forEach(r => r.language && langCount.set(r.language, (langCount.get(r.language) || 0) + 1));
   for (const [l] of [...langCount].sort((a, b) => b[1] - a[1]).slice(0, 4)) {
-    const items = streaming.filter(r => r.language === l && (r.releaseDate || '') <= today).sort((a, b) => (b.myRating ?? 0) - (a.myRating ?? 0) || -byDate(a, b));
+    const items = streaming.filter(r => r.language === l).sort((a, b) => (b.myRating ?? 0) - (a.myRating ?? 0) || -byDate(a, b));
     add({ templateId: `now-lang-${l}`, group: 'Streaming now', emoji: '⭐', kicker: 'OTT picks', heading: `Best New ${langName(l)} Titles on OTT`, subheading: plural(Math.min(items.length, MAX_TITLES), 'title') + ' worth your time', items, style: 'picks', numbered: true }, 3);
   }
   const rated = approved.filter(r => (r.myRating ?? 0) >= 3.5).sort((a, b) => (b.myRating ?? 0) - (a.myRating ?? 0));
@@ -188,7 +240,14 @@ export function cinemaMisfit(r: CinemaRelease | undefined, p: Pick<ReadyInput, '
   return null;
 }
 
-export function buildCinema(all: CinemaRelease[], today = todayIst()): ReadyInput[] {
+/** Where a cinema film goes next on OTT: its own OTT date, or the same film on the OTT desk (platform + date). */
+export function ottNext(c: CinemaRelease, ott: OttRelease[] = []): { date: string | null; platform: string | null } | null {
+  const o = ott.find(x => x.status !== 'REJECTED' && x.contentType === 'movie' && ((c.tmdbId && x.tmdbId === c.tmdbId) || (normTitle(x.title) === normTitle(c.title) && x.language === c.language)) && x.releaseDate && (!c.releaseDate || x.releaseDate > c.releaseDate));
+  if (o) return { date: o.releaseDate, platform: o.platform };
+  return c.ottDate ? { date: c.ottDate, platform: null } : null;
+}
+
+export function buildCinema(all: CinemaRelease[], today = todayIst(), ott: OttRelease[] = []): ReadyInput[] {
   const approved = all.filter(usable);
   const week = weekStart(today);
   const end = addDays(week, 6);
@@ -219,12 +278,29 @@ export function buildCinema(all: CinemaRelease[], today = todayIst()): ReadyInpu
   add({ templateId: 'next-week', group: 'Coming up', emoji: '⏭', kicker: 'Next week in cinemas', heading: 'Coming to Cinemas Next Week', subheading: fmtRange(nextFrom, nextTo), items: approved.filter(r => inRange(r.releaseDate, nextFrom, nextTo)).sort(byDate), style: 'cinema-weekly', windowFrom: nextFrom, windowTo: nextTo, numbered: false, cta: 'excited' });
   const moved = approved.filter(r => recentDateChange(r, today));
   add({ templateId: 'postponed', group: 'Date changes', emoji: '📢', kicker: 'Release date update', heading: 'Date Changes', subheading: plural(Math.min(moved.length, MAX_TITLES), 'film') + ' moved', items: moved, style: 'cinema-postponed', numbered: false, cta: 'excited' }, 1);
-  const awaited = approved.filter(r => inRange(r.releaseDate, addDays(today, 1), addDays(today, 60))).sort(byDate);
-  add({ templateId: 'most-awaited', group: 'Coming up', emoji: '🔥', kicker: 'Most awaited', heading: 'Most Awaited Films', subheading: 'in the next 2 months', items: awaited, style: 'cinema-picks', numbered: true, cta: 'excited' }, 3);
-  const pool = [...now, ...awaited];
+  // after next week, up to 2 months ahead (dates only — we have no "most awaited" data, so we don't claim it)
+  const soon = approved.filter(r => inRange(r.releaseDate, addDays(nextTo, 1), addDays(today, 60))).sort(byDate);
+  add({ templateId: 'coming-soon', group: 'Coming up', emoji: '⏳', kicker: 'Mark your calendar', heading: 'Coming Soon to Cinemas', subheading: `from ${fmtDate(addDays(nextTo, 1), { day: 'numeric', month: 'short' })}`, items: soon, style: 'cinema-month', numbered: false, cta: 'excited' }, 3);
+  // box office clash: 2+ films in the same language on the same day (next 30 days)
+  const byDay = new Map<string, CinemaRelease[]>();
+  for (const r of approved.filter(x => inRange(x.releaseDate, addDays(today, 1), addDays(today, 30)) && x.language)) {
+    const k = `${r.releaseDate!.slice(0, 10)}|${r.language}`;
+    byDay.set(k, [...(byDay.get(k) || []), r]);
+  }
+  for (const [k, films] of [...byDay].filter(([, v]) => v.length >= 2).sort(([a], [b]) => a.localeCompare(b)).slice(0, 3)) {
+    const [day, lang] = k.split('|');
+    add({ templateId: `clash-${day}-${lang}`, group: 'Box office clash', emoji: '⚔️', kicker: 'Box office clash', heading: `${langName(lang)} Clash on ${fmtDate(day, { day: 'numeric', month: 'short' })}`, subheading: `${films.length} films, one release day`, items: films, style: 'cinema-clash', numbered: false, cta: 'excited', windowFrom: day, windowTo: day });
+  }
+
+  // ── now showing: worth the ticket? ──
+  const rated = now.filter(r => r.myRating != null).sort((a, b) => (b.myRating ?? 0) - (a.myRating ?? 0));
+  add({ templateId: 'worth-ticket', group: 'Worth the ticket?', emoji: '🤔', kicker: 'My verdicts', heading: 'Worth the Ticket?', subheading: plural(Math.min(rated.length, MAX_TITLES), 'film') + ' in cinemas — rated', items: rated, style: 'cinema-verdicts', numbered: false, cta: 'review' });
+  const leaving = approved.filter(r => { const n = ottNext(r, ott); return !!n?.date && (r.releaseDate || '') <= today && n.date >= addDays(today, -3) && n.date <= addDays(today, 45); })
+    .sort((a, b) => (ottNext(a, ott)?.date || '').localeCompare(ottNext(b, ott)?.date || ''));
+  add({ templateId: 'leaving', group: 'Coming to OTT', emoji: '📺', kicker: 'Missed it in theatres?', heading: 'From Cinemas to OTT', subheading: 'streaming dates are here', items: leaving, style: 'cinema-leaving', numbered: false, cta: 'watch' }, 1);
   for (const g of GENRES) {
-    const items = pool.filter(r => g.re.test(r.genres || ''));
-    add({ templateId: `genre-${g.id}`, group: 'Genres', emoji: g.emoji, kicker: 'Cinema picks', heading: `${g.label} in Cinemas`, subheading: plural(Math.min(items.length, MAX_TITLES), 'film') + ' worth the ticket', items, style: 'cinema-picks', numbered: true, cta: 'watch' }, 3);
+    const items = now.filter(r => g.re.test(r.genres || ''));
+    add({ templateId: `genre-${g.id}`, group: 'Genres', emoji: g.emoji, kicker: 'Cinema picks', heading: `${g.label} in Cinemas Now`, subheading: plural(Math.min(items.length, MAX_TITLES), 'film') + ' playing now', items, style: 'cinema-now', numbered: false, cta: 'watch' }, 3);
   }
   return out;
 }
@@ -259,7 +335,7 @@ export async function buildWorld(today = todayIst(), recentlyPosted: string[] = 
   }
   for (let i = 0; i < Math.floor(fresh * 0.3); i++) {
     const p = presets[(day * 5 + i * 13) % presets.length];
-    jobs.push({ templateId: `more-${p.id}`, periodKey: today, group: 'Fresh today', emoji: p.emoji, kicker: 'More picks', heading: `${p.heading.replace('Top {n}', '{n} More').replace(/^\{n\}/, '{n} More')}`, n: p.n, filter: presetFilter(p), skip: p.n });
+    jobs.push({ templateId: `more-${p.id}`, periodKey: today, group: 'Fresh today', emoji: p.emoji, kicker: 'More picks', heading: /^Top \{n\}/.test(p.heading) ? p.heading.replace('Top {n}', '{n} More') : /^\{n\} More\b/.test(p.heading) ? `${p.heading} — Part 2` : /^\{n\}/.test(p.heading) ? p.heading.replace(/^\{n\}/, '{n} More') : `${p.heading} — Part 2`, n: p.n, filter: presetFilter(p), skip: p.n });
   }
 
   const usedToday = new Map<string, number>();

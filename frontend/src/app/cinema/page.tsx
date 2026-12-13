@@ -1,14 +1,20 @@
 'use client';
 import React, { useEffect, useState } from 'react';
-import { CalendarClock, Clapperboard, ImagePlus, Library, Loader2, Plus, RefreshCw } from 'lucide-react';
-import { LANGUAGES, TRUST_STYLE, Trust, addDays, confirmUnverified, fmtDate, fmtRange, isVerified, isVisible, languageLabel, todayIst, weekStart } from '@/lib/ott';
+import { CalendarClock, Clapperboard, Film, ImagePlus, Library, Loader2, Plus, RefreshCw } from 'lucide-react';
+import { LANGUAGES, OttRelease, TRUST_STYLE, Trust, addDays, ottApi, confirmUnverified, fmtDate, fmtRange, isVerified, isVisible, languageLabel, todayIst, weekStart } from '@/lib/ott';
 import { PosterGrid, ViewToggle, useDeskView, type GridItem } from '@/components/ott/PosterGrid';
 import { CinemaRelease, NOW_IN_CINEMAS_DAYS, cinemaApi, cinemaBucket } from '@/lib/cinema';
 import { CinemaRow } from '@/components/cinema/CinemaRow';
 import { CinemaPostBuilder } from '@/components/cinema/CinemaPostBuilder';
 import { OttFilterBar, OttScopeProvider, useOttScope } from '@/components/ott/OttFilters';
 
-type Tab = 'upcoming' | 'now' | 'all' | 'post';
+type Tab = 'upcoming' | 'now' | 'all';
+/** Inside "Upcoming" and "Now in cinemas": the films, or the posts made for that tab. */
+type Section = 'titles' | 'posts';
+const PANEL = {
+  upcoming: { label: 'Posts for films coming', help: 'Get people ready to book: release date with a countdown, box office clashes, date changes, why it’s worth the wait, and “first day first show?”.' },
+  released: { label: 'Posts for films in cinemas', help: 'Help people decide if it’s worth the ticket: your verdict, ratings, family friendly or not, big screen or wait for OTT, and when it streams.' },
+};
 type TrustPick = Trust | 'ALL' | 'VERIFIED' | 'CHECKED';
 
 const byDate = (a: CinemaRelease, b: CinemaRelease) => (a.releaseDate || '9999').localeCompare(b.releaseDate || '9999') || a.title.localeCompare(b.title);
@@ -72,6 +78,10 @@ export default function CinemaDeskPage() {
   const [postTarget, setPostTarget] = useState<string | null>(null);
   /** grid (posters, like World) / list — remembered */
   const [view, setView] = useDeskView('cinemaDesk.view', ['grid', 'list']);
+  const [section, setSection] = useState<Section>('titles');
+  /** OTT desk titles — where a film streams next */
+  const [ott, setOtt] = useState<OttRelease[]>([]);
+  useEffect(() => { ottApi.list({}).then(setOtt, () => null); }, []);
 
   const fetchRows = () =>
     cinemaApi.list().then(
@@ -94,7 +104,10 @@ export default function CinemaDeskPage() {
       replace(await cinemaApi.update(id, { status: 'APPROVED' }));
     }
     setPostTarget(id);
-    setTab('post');
+    // a film still to come goes to Upcoming's posts, one already out to Now in Cinemas'
+    const b = cinemaBucket(r, today);
+    setTab(b === 'upcoming' || b === 'tba' ? 'upcoming' : 'now');
+    setSection('posts');
   };
 
   const langOk = (r: CinemaRelease) => !langFilter.length || (r.language && langFilter.includes(r.language)) || (r.alsoIn || '').split(',').some(l => langFilter.includes(l));
@@ -111,6 +124,10 @@ export default function CinemaDeskPage() {
   const shown = tabBase.filter(r => scope.match(r.id, r.title) && trustOk(r));
   const list = tab === 'upcoming' ? [...shown].sort(byDate) : [...shown].sort((a, b) => -byDate(a, b));
   const postPool = visibleAll.filter(isVerified);
+  const stage = tab === 'upcoming' ? 'upcoming' : 'released';
+  /** this tab's posts: films still to come / films already out (now showing, older, and ones gone to OTT) */
+  const stagePool = postPool.filter(r => (stage === 'upcoming' ? isUpcoming(r) : !isUpcoming(r)));
+  const showPosts = tab !== 'all' && section === 'posts';
   const langsPresent = LANGUAGES.filter(l => rows.some(r => r.language === l.code));
 
   const collect = async () => {
@@ -160,7 +177,6 @@ export default function CinemaDeskPage() {
     { key: 'upcoming', label: 'Upcoming in Cinemas', icon: CalendarClock, count: visibleAll.filter(isUpcoming).length },
     { key: 'now', label: 'Now in Cinemas', icon: Clapperboard, count: visibleAll.filter(isNow).length },
     { key: 'all', label: 'All films', icon: Library, count: visibleAll.length },
-    { key: 'post', label: 'Create Instagram Post', icon: ImagePlus },
   ];
   const trustChips: Array<[TrustPick, string]> = [
     ['ALL', 'All'],
@@ -189,7 +205,7 @@ export default function CinemaDeskPage() {
         {msg && <div className="mb-3 text-xs text-slate-300 bg-slate-900 border border-slate-800 rounded-md px-3 py-2">{msg}</div>}
         <nav className="flex gap-1 overflow-x-auto">
           {tabs.map(t => (
-            <button key={t.key} onClick={() => { setTab(t.key); if (t.key !== 'post') setPostTarget(null); }}
+            <button key={t.key} onClick={() => { setTab(t.key); setPostTarget(null); }}
               className={`flex items-center gap-2 px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 ${tab === t.key ? 'border-indigo-500 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}>
               <t.icon className="w-4 h-4" /> {t.label}
               {!!t.count && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-400">{t.count}</span>}
@@ -200,7 +216,20 @@ export default function CinemaDeskPage() {
 
       <OttScopeProvider scope={scope}>
       <div className="flex-1 overflow-y-auto p-6">
-        {!loading && !error && tab !== 'post' && (
+        {!loading && !error && tab !== 'all' && (
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <div className="flex rounded-lg border border-slate-800 bg-slate-900 p-1 text-sm">
+              <button onClick={() => { setSection('titles'); setPostTarget(null); }} className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold ${section === 'titles' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}>
+                <Film className="w-4 h-4" /> Films
+              </button>
+              <button onClick={() => setSection('posts')} className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold ${section === 'posts' ? 'bg-pink-600 text-white' : 'text-slate-400 hover:text-white'}`}>
+                <ImagePlus className="w-4 h-4" /> {PANEL[stage].label}
+              </button>
+            </div>
+            <p className="text-xs text-slate-400">{section === 'posts' ? PANEL[stage].help : `Press “Post” on any film for a post made for ${stage === 'upcoming' ? 'a film still to come' : 'a film already in cinemas'}.`}</p>
+          </div>
+        )}
+        {!loading && !error && !showPosts && (
           <div className="mb-4">
             <OttFilterBar scope={scope} total={tabBase.length}
               items={list.map(r => ({ id: r.id, title: r.title, when: r.releaseDate ? fmtDate(r.releaseDate, { day: 'numeric', month: 'short' }) : null }))} />
@@ -213,8 +242,8 @@ export default function CinemaDeskPage() {
             <p className="text-amber-400">{error}</p>
             <button onClick={load} className="rounded-md bg-indigo-600 px-4 py-2 text-sm">Retry</button>
           </div>
-        ) : tab === 'post' ? (
-          <CinemaPostBuilder key={postTarget || 'none'} approved={postPool} all={rows} initialSingleId={postTarget} onChanged={replace} />
+        ) : showPosts ? (
+          <CinemaPostBuilder key={`${stage}-${postTarget || 'none'}`} stage={stage} approved={stagePool} all={rows} ott={ott} initialSingleId={postTarget} onChanged={replace} />
         ) : (
           <div className={`space-y-4 ${view === 'grid' ? '' : 'max-w-6xl'}`}>
             <div className="flex flex-wrap items-center gap-2">

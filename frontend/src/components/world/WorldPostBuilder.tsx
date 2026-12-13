@@ -25,7 +25,7 @@ const MODE_LABEL: Record<Mode, string> = { ready: '⚡ Ready-made', single: 'Sin
  * Instagram posts from the World Movies & Series database: one title in the editor, or a ranked
  * "Top N" carousel built from filters. Only approved titles go on a post; facts come from TMDB/OMDb.
  */
-export function WorldPostBuilder({ initialSingle, facets, onChanged }: { initialSingle?: WorldTitle | null; facets: WorldFacets | null; onChanged?: (w: WorldTitle) => void }) {
+export function WorldPostBuilder({ initialSingle, facets, onChanged, kind = 'movie' }: { initialSingle?: WorldTitle | null; facets: WorldFacets | null; onChanged?: (w: WorldTitle) => void; /** the tab you're in: Movies or Series */ kind?: WorldKind }) {
   const [mode, setMode] = useState<Mode>(initialSingle ? 'single' : 'ready');
   const [brand, setBrand] = usePersistentState<SlideBrand>('ott.brand', { handle: '@yourhandle', accent: '#FACC15' });
   const [extraTags, setExtraTags] = usePersistentState<string>('world.extraTags', '');
@@ -43,7 +43,7 @@ export function WorldPostBuilder({ initialSingle, facets, onChanged }: { initial
   }, []);
 
   // bulk
-  const [filter, setFilter] = useState<WorldFilter>({ kind: 'movie', minVotes: '500', sort: 'score' });
+  const [filter, setFilter] = useState<WorldFilter>({ kind, minVotes: kind === 'tv' ? '200' : '500', sort: 'score' });
   const [results, setResults] = useState<WorldTitle[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -173,7 +173,7 @@ export function WorldPostBuilder({ initialSingle, facets, onChanged }: { initial
       hideCover={hideCover} setHideCover={setHideCover} includeOutro={includeOutro} setIncludeOutro={setIncludeOutro} />
   );
 
-  if (mode === 'ready') return <ReadyPosts desk="world" brand={brand} extraTags={extraTags} controlsTop={<>{modeSwitch}{brandSection}</>} />;
+  if (mode === 'ready') return <ReadyPosts desk="world" worldKind={kind} brand={brand} extraTags={extraTags} controlsTop={<>{modeSwitch}{brandSection}</>} />;
 
   if (mode === 'single') {
     return (

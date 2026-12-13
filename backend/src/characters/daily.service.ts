@@ -85,7 +85,8 @@ export class DailyCharactersService implements OnModuleInit, OnModuleDestroy {
       // only titles that are actually new (not a 2016 film newly on Netflix)
       ...ott.filter(r => !r.originalYear || r.originalYear >= Number(date.slice(0, 4)) - 1).map(r => ({ ...r, tmdbId: r.tmdbId!, kind: (r.contentType === 'tv' ? 'tv' : 'movie') as 'movie' | 'tv', where: `New on ${r.platform || 'OTT'}` })),
     ].filter(r => !titles.has(r.tmdbId));
-    for (const [k, r] of newReleases(rows, date, { n: 8 }).entries()) {
+    // 3 picks + up to 22 spares: small new films often have no cast on TMDB yet, so the next one steps in
+    for (const [k, r] of newReleases(rows, date, { n: 25 }).entries()) {
       (k < 3 ? out : spares).push({ slot: 'new', kind: r.kind, tmdbId: r.tmdbId, title: r.title, year: Number(r.releaseDate!.slice(0, 4)) || null, language: r.language, poster: r.posterPath, reason: `${r.where} · ${shortDate(r.releaseDate!)}` });
     }
     // legends: the best-rated (rank) titles with plenty of votes

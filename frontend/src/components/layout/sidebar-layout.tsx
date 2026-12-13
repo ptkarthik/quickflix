@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, Film, PlusCircle, Settings, Palette, Tv, Inbox, Clapperboard, Globe, MonitorPlay, CalendarHeart, TrendingUp, Flame, Library, Drama } from 'lucide-react';
+import { Settings, Palette, Inbox, Clapperboard, Globe, MonitorPlay, CalendarHeart, TrendingUp, Flame, Library, Drama } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useEffect } from 'react';
 import { apiFetch } from '@/lib/api';
@@ -35,34 +35,6 @@ export function SidebarLayout({ children }: { children: React.ReactNode }) {
           </h1>
         </div>
         <nav className="flex-1 px-4 space-y-2">
-          <Link href="/" className={cn(
-            "flex items-center space-x-3 px-3 py-2 rounded-md transition-colors",
-            pathname === '/' ? "bg-slate-900 text-white font-medium" : "text-slate-300 hover:bg-slate-900 hover:text-white"
-          )}>
-            <Home className={cn("w-5 h-5", pathname === '/' ? "text-indigo-400" : "")} />
-            <span>Dashboard</span>
-          </Link>
-          <Link href="/movies" className={cn(
-            "flex items-center space-x-3 px-3 py-2 rounded-md transition-colors",
-            pathname === '/movies' ? "bg-slate-900 text-white font-medium" : "text-slate-300 hover:bg-slate-900 hover:text-white"
-          )}>
-            <Film className={cn("w-5 h-5", pathname === '/movies' ? "text-indigo-400" : "")} />
-            <span>Movies</span>
-          </Link>
-          <Link href="/create" className={cn(
-            "flex items-center space-x-3 px-3 py-2 rounded-md transition-colors",
-            pathname === '/create' ? "bg-slate-900 text-white font-medium" : "text-slate-300 hover:bg-slate-900 hover:text-white"
-          )}>
-            <PlusCircle className={cn("w-5 h-5", pathname === '/create' ? "text-indigo-400" : "")} />
-            <span>New Movie</span>
-          </Link>
-          <Link href="/discover" className={cn(
-            "flex items-center space-x-3 px-3 py-2 rounded-md transition-colors",
-            pathname === '/discover' ? "bg-slate-900 text-white font-medium" : "text-slate-300 hover:bg-slate-900 hover:text-white"
-          )}>
-            <Tv className={cn("w-5 h-5", pathname === '/discover' ? "text-indigo-400" : "")} />
-            <span>Discover OTT</span>
-          </Link>
           <Link href="/ott" className={cn(
             "flex items-center space-x-3 px-3 py-2 rounded-md transition-colors",
             pathname === '/ott' ? "bg-slate-900 text-white font-medium" : "text-slate-300 hover:bg-slate-900 hover:text-white"

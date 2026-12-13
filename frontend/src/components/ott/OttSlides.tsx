@@ -127,8 +127,12 @@ export function CoverSlide({
 // ───────────────────────── one title ─────────────────────────
 
 export function TitleSlide({
-  item, brand, page, rank, note, theme, dateLine, badge, prevDateLine, metaLine, ratingText, oneLiner, ratingChips, look, layout = 'card', adjust,
+  item, brand, page, rank, note, theme, dateLine, badge, prevDateLine, metaLine, ratingText, oneLiner, ratingChips, look, layout = 'card', adjust, keepPill, verdict,
 }: {
+  /** keep the platform pill next to your own date line ("Fri, 19 Dec · In 6 days" + Netflix) */
+  keepPill?: boolean;
+  /** your verdict ("✅ WATCH IT") — the first chip */
+  verdict?: string;
   /** per-slide fine-tuning */
   adjust?: SlideAdjust;
   /** How the picture sits on the slide: poster card (default), fill the slide, or fit the whole picture. */
@@ -160,7 +164,7 @@ export function TitleSlide({
   const meta = metaLine ?? [languageLabel(item.language), item.contentType === 'tv' ? (item.seasonNumber && item.seasonNumber > 1 ? `Series • S${item.seasonNumber}` : 'Series') : 'Movie']
     .filter(Boolean)
     .join('  •  ');
-  const showPill = ratingText !== undefined ? !!item.platform : item.platform !== undefined && !dateLine;
+  const showPill = ratingText !== undefined ? !!item.platform : item.platform !== undefined && (!dateLine || !!keepPill);
   const content: LookContent = {
     title: displayTitle(item),
     badge: badge ? size => <TicketBadge text={badge} accent={t.accent} size={size} /> : showPill ? size => <PlatformPill platform={item.platform} size={size} /> : undefined,
@@ -169,7 +173,7 @@ export function TitleSlide({
     prevDate: rank === undefined ? prevDateLine : undefined,
     meta,
     metaBits: metaLine ? undefined : metaBits(item as PostItem),
-    chips: ratingChips?.length ? ratingChips : ratingText ? [ratingText] : [],
+    chips: [...(verdict ? [verdict] : []), ...(ratingChips?.length ? ratingChips : ratingText ? [ratingText] : [])],
     stars: item.myRating,
     review: item.myReview || undefined,
     note,

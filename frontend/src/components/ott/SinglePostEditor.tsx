@@ -31,7 +31,7 @@ import { HashtagChips } from './HashtagChips';
 import { ReelMaker, musicMoodFor } from './ReelMaker';
 import { reelFilmOf } from '@/lib/reelHooks';
 import { trailerTitleOf } from './YouTubeMarker';
-import { MAIN, TitleSlideNode, TitleSlides, TitleSlidesApi, newInfoSlide, newPhotoSlide, useTitleSlides } from './TitleSlides';
+import { MAIN, TitleSlideNode, TitleSlides, TitleSlidesApi, newInfoSlide, newPhotoSlide, useTitleSlides, isEmptyInfo } from './TitleSlides';
 import { WhereToWatch } from './WhereToWatch';
 import { TalkingPoints } from './TalkingPoints';
 import { WhereOpts, WhereResult, captionWithWhere, whereApi, whereLines, whereSlideText } from '@/lib/where';
@@ -145,7 +145,7 @@ function AiPosterPanel({ release, kind, aiTheme, current, onPick }: { release: {
       {msg && <p className={`text-[11px] ${msg.err ? 'text-amber-400' : 'text-violet-300'}`}>{msg.text}</p>}
       {results.length > 0 && (
         <ClickToScroll maxH="max-h-72" count={results.length} noun="AI posters"><div className="grid grid-cols-3 gap-2">
-          {results.map(o => (
+          {results.filter((o, i, all) => all.findIndex(x => x.url === o.url) === i).map(o => (
             <button key={o.url} onClick={() => onPick(o.url, `AI poster (${o.model})`)} title={o.model}
               className={`relative rounded-md overflow-hidden border-2 bg-slate-900 ${current === o.url ? 'border-indigo-500' : 'border-transparent hover:border-slate-500'}`} style={{ aspectRatio: '4/5' }}>
               <img src={proxied(o.url) || ''} alt="" className="w-full h-full object-cover" />
@@ -241,7 +241,7 @@ export function ImageFinder({
         <p className="text-xs text-slate-500 py-4 text-center">{tab === 'WEB' && data?.webError ? data.webError : 'No images here — try another tab.'}</p>
       ) : (
         <ClickToScroll className="grid grid-cols-3 gap-2" maxH="max-h-72" count={list.length} noun="pictures">
-          {list.map(o => (
+          {list.filter((o, i, all) => all.findIndex(x => x.url === o.url) === i).map(o => (
             <button key={o.url} onClick={() => onPick(o.url, o.label || o.source)} title={o.label}
               className={`relative rounded-md overflow-hidden border-2 bg-slate-900 ${current === o.url ? 'border-indigo-500' : 'border-transparent hover:border-slate-500'}`}
               style={{ aspectRatio: o.kind === 'poster' ? '2/3' : o.kind === 'web' ? '3/4' : '16/9' }}>
@@ -346,7 +346,8 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
   // Optional extra slides about this title (story, highlights …) → the post becomes a carousel.
   const slidesApi = useRef<TitleSlidesApi | null>(null);
   const titleSlides = useTitleSlides(domain.kind, release.id);
-  const extraSlides = titleSlides.active.length - 1;
+  // an unfilled Highlights slide is only a reminder — it isn't posted or counted
+  const extraSlides = titleSlides.active.filter(id => { const sl = titleSlides.state.slides.find(x => x.id === id); return !sl || !isEmptyInfo(sl); }).length - 1;
   const swipeHint = titleSlides.state.swipeHint;
   const [mainForReel, setMainForReel] = useState(false);
   /** which slide the big preview shows (MAIN = the title picture) */

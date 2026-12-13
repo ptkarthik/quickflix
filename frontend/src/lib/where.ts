@@ -44,7 +44,7 @@ const isFuture = (d?: string | null) => !!d && d.slice(0, 10) > new Date().toISO
 function deskFallback(r: PostItem): string | null {
   if (r.cinema) return r.releaseDate && isFuture(r.releaseDate) ? `In cinemas from ${r.releaseDate.slice(0, 10)}` : 'In cinemas';
   // past date but JustWatch India doesn't list it: only "announced" — never stated as streaming
-  if (r.platform) return isFuture(r.releaseDate) ? `Coming to ${r.platform}${r.releaseDate ? ` on ${r.releaseDate.slice(0, 10)}` : ''}` : `Announced for ${r.platform} (not listed for India yet)`;
+  if (r.platform) return isFuture(r.releaseDate) ? `Coming to ${r.platform}${r.releaseDate ? ` on ${new Date(`${r.releaseDate.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' })}` : ''}` : `Announced for ${r.platform} (not listed for India yet)`;
   return null;
 }
 

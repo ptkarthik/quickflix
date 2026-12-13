@@ -89,7 +89,7 @@ export function PhotoPicker({ title, load, multi = true, onSlides = [], slotsLef
               : list.length === 0 ? <p className="py-6 text-center text-xs text-slate-500">{tab === 'WEB' && data?.webError ? data.webError : 'No pictures here — try another tab.'}</p>
                 : (
                   <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                    {list.map(o => {
+                    {list.filter((o, i, all) => all.findIndex(x => x.url === o.url) === i).map(o => {
                       const n = picked.findIndex(x => x.url === o.url);
                       const used = onSlides.includes(o.url);
                       return (

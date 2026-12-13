@@ -100,12 +100,35 @@ export function subLine(f: ReelFilm): string {
 }
 
 /** Cover lines that need no AI: general questions + lines for the film's genre (English and Tanglish). */
+/** Every film still to come (has a date, not passed yet) — the post is "get ready", not "have you watched it?". */
+export const allUpcoming = (films: ReelFilm[]) => films.length > 0 && films.every(f => f.kind !== 'world' && !!f.date && !isPast(f.date));
+/** Some film already out (OTT / cinema, not World's catalogue) — the post can ask "watch or skip?". */
+const someOut = (films: ReelFilm[]) => films.some(f => f.kind !== 'world' && !!f.date && isPast(f.date));
+
+/** Hooks for titles still to come — "get ready", never "have you watched it?". */
+function upcomingHooks(films: ReelFilm[]): string[] {
+  const n = films.length;
+  const cinema = films.every(f => f.kind === 'cinema');
+  const where = cinema ? 'cinemas' : films.length === 1 && films[0].platform ? films[0].platform! : 'OTT';
+  if (n > 1) return cinema
+    ? [`${n} films coming to cinemas 🎬`, 'Coming to cinemas this week 🎟', 'Mark your calendar 📅', 'Which one are you booking first? 👇', 'Indha vaaram theatre-la enna?', 'Save this so you don’t miss them 🔔']
+    : [`${n} titles coming to OTT 👀`, 'Coming to OTT this week 🍿', 'Mark your calendar 📅', 'Which one are you waiting for? 👇', 'Indha vaaram OTT-la enna varudhu?', 'Save this so you don’t miss them 🔔'];
+  return cinema
+    ? ['Coming to cinemas 🎬', 'First day first show? 🎟', 'Mark your calendar 📅', 'Waiting for this one? 👀', 'Indha padam theatre-ku varudhu!', 'Why this is worth the wait 👇']
+    : [`Coming to ${where} soon 👀`, 'Waiting for this one? 👀', 'Mark your calendar 📅', 'Set a reminder for this one 🔔', 'Indha padam OTT-ku varudhu!', 'Why this is worth the wait 👇'];
+}
+
 export function hookIdeas(films: ReelFilm[]): Hook[] {
   if (!films.length) return [];
+  if (allUpcoming(films)) {
+    const sub = films.length > 1 ? films.map(f => f.title).slice(0, 4).join(' · ') : subLine(films[0]);
+    return upcomingHooks(films).map(text => ({ text, sub, src: 'app' as const }));
+  }
   if (films.length > 1) {
     const ott = films.some(f => f.platform);
     const n = films.length;
     return [
+      ...(someOut(films) ? ['Watch or skip? 🤔'] : []),
       `Have you watched these ${n}?`,
       `${n} films you can’t miss 🍿`,
       'Indha weekend enna paakalam?',
@@ -118,6 +141,7 @@ export function hookIdeas(films: ReelFilm[]): Hook[] {
   const f = films[0];
   const sub = subLine(f);
   const lines = [
+    ...(someOut(films) ? ['Watch or skip? 🤔', `Now ${f.kind === 'cinema' ? 'in cinemas' : `on ${f.platform || 'OTT'}`} — worth it?`] : []),
     'Have you watched this one?',
     'Indha padam paathingala?',
     ...BY_MOOD[genreMood(f.genres)],
@@ -131,6 +155,9 @@ export function hookIdeas(films: ReelFilm[]): Hook[] {
 
 export function endingIdeas(films: ReelFilm[]): string[] {
   const many = films.length > 1;
+  if (allUpcoming(films)) return many
+    ? ['Mark your calendar 📅', 'Which one are you waiting for? 💬', 'Save this list 🔔', 'Miss pannidaadheenga!']
+    : ['Mark your calendar 📅', 'Set a reminder 🔔', 'Will you watch it? Comment 💬', 'Miss pannidaadheenga!'];
   return many
     ? ['Don’t miss them!', 'Miss pannidaadheenga!', 'Which one first? Comment 💬', 'Save this list 📌']
     : ['Don’t miss it!', 'Miss pannidaadheenga!', 'Add it to your watchlist 📌', 'Watched it? Tell me in comments 💬'];
