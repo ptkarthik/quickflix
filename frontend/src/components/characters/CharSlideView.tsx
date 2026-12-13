@@ -6,6 +6,7 @@ import { PostTheme, frameBackground, textureLayers, titleStyle } from '@/lib/the
 import { CharDesign, CharSlide, CharacterProfile, CriticNote, imgUrl } from '@/lib/characters';
 import { LayoutSlide, SwipeCue } from './SlideLayouts';
 import { CoverArt, DOMAINS, type CoverContent, type CoverSpec } from '@/covers';
+import { SignatureCard, useSignature } from '../ott/ReelSignature';
 
 export const SLIDE_W = 1080;
 export const SLIDE_H = 1350;
@@ -81,6 +82,7 @@ function Verdict({ praised, criticised, color, accent, font }: { praised: string
 /** One slide of the character carousel, at full size (1080×1350) — scale it outside for previews. */
 export const CharSlideView = React.forwardRef<HTMLDivElement, { slide: CharSlide; design: CharDesign; theme: PostTheme; x: SlideExtras }>(
   function CharSlideView({ slide, design, theme, x }, ref) {
+    if (slide.kind) return <CharSpecialSlide ref={ref} slide={slide} design={design} theme={theme} x={x} />;
     // a template other than the design's own layout (not for the critics / verdict / actor slides)
     if (slide.layout && slide.layout !== 'standard' && !['critics', 'verdict', 'actor'].includes(slide.id)) return <LayoutSlide ref={ref} slide={slide} design={design} theme={theme} x={x} />;
     if (slide.id === 'cover' && x.coverLib) return <CoverArt ref={ref} spec={x.coverLib.spec} domain={DOMAINS.character} c={{ ...x.coverLib.c, swipe: !!x.swipe }} />;
@@ -182,6 +184,60 @@ export const CharSlideView = React.forwardRef<HTMLDivElement, { slide: CharSlide
         {cover && x.swipe && <SwipeCue design="spotlight" accent={theme.accent} />}
         <div style={{ position: 'absolute', left: 56, right: 56, bottom: 40, display: 'flex', justifyContent: 'space-between', fontFamily: theme.bodyFont, fontSize: 26, fontWeight: 700, color: theme.text, opacity: 0.85 }}>
           <span style={{ color: theme.accent }}>{x.handle}</span><span>{slide.credit || p.film.title}</span>
+        </div>
+      </div>
+    );
+  },
+);
+
+function CharSignature({ accent, handle }: { accent: string; handle: string }) {
+  const [sig] = useSignature();
+  return <SignatureCard sig={sig} handle={handle} accent={accent} />;
+}
+
+/**
+ * The Reel maker's kinds as character slides: a hook / question opener, a comment poll (numbered answers),
+ * your verdict (big) and your signature card. Follows the design: Noir = black & white, Dossier = paper, Spotlight = theme.
+ */
+const CharSpecialSlide = React.forwardRef<HTMLDivElement, { slide: CharSlide; design: CharDesign; theme: PostTheme; x: SlideExtras }>(
+  function CharSpecialSlide({ slide, design, theme, x }, ref) {
+    if (slide.kind === 'signature') return <div ref={ref}><CharSignature accent={theme.accent} handle={x.handle} /></div>;
+    const paper = design === 'dossier';
+    const ink = paper ? '#2b2118' : '#fff';
+    const accent = paper ? '#b3261e' : theme.accent;
+    const font = paper ? TYPE : theme.bodyFont;
+    const headFont = design === 'noir' ? ANTON : paper ? TYPE : undefined;
+    const lines = slide.body.split('\n').map(l => l.trim()).filter(Boolean);
+    const hide = slide.kind === 'hook' && slide.mystery;
+    const u = imgUrl(slide.image, 'w1280');
+    const head: React.CSSProperties = headFont
+      ? { fontFamily: headFont, fontSize: headSize(slide.heading, 110), lineHeight: 1.02, color: ink, textTransform: design === 'noir' ? 'uppercase' : undefined }
+      : { ...titleStyle(theme, headSize(slide.heading, 104)), lineHeight: 1.05 };
+    return (
+      <div ref={ref} style={{ width: SLIDE_W, height: SLIDE_H, position: 'relative', overflow: 'hidden', background: paper ? '#e9dfc7' : design === 'noir' ? '#0a0a0a' : frameBackground(theme), color: ink }}>
+        {u && !paper && (
+          <img src={proxied(u)!} alt="" crossOrigin="anonymous" style={{ position: 'absolute', inset: hide ? -160 : -60, width: SLIDE_W + (hide ? 320 : 120), height: SLIDE_H + (hide ? 320 : 120), objectFit: 'cover', objectPosition: `50% ${slide.posY}%`,
+            filter: `${design === 'noir' ? 'grayscale(1) ' : ''}blur(${hide ? 70 : slide.kind === 'hook' ? 6 : 30}px) brightness(${hide ? 0.3 : slide.kind === 'hook' ? 0.42 : 0.3})` }} />
+        )}
+        {!paper && textureLayers(theme).map((st, i) => <div key={i} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', ...st }} />)}
+        <div style={{ position: 'absolute', left: 72, right: 72, top: 110, bottom: 130, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: 36 }}>
+          {slide.kicker && <div style={{ fontFamily: font, fontSize: 30, fontWeight: 800, letterSpacing: 6, color: accent }}>{slide.kicker}</div>}
+          {slide.heading && <div style={{ ...head, maxWidth: 936 }}>{slide.heading}</div>}
+          {slide.kind === 'hook' && lines.length > 0 && <div style={{ fontFamily: font, fontSize: 40, fontWeight: 800, padding: '14px 38px', borderRadius: 999, background: accent, color: paper ? '#fff' : '#111' }}>{lines.join(' ')}</div>}
+          {slide.kind === 'rating' && lines.length > 0 && <div style={{ fontFamily: font, fontSize: 96, fontWeight: 800, letterSpacing: 8, color: accent }}>{lines.join(' ')}</div>}
+          {slide.kind === 'poll' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 24, width: '100%' }}>
+              {lines.map((l, i) => (
+                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 26, fontFamily: font, fontSize: 46, fontWeight: 700, padding: '20px 34px', borderRadius: 28, border: `4px solid ${accent}`, background: paper ? 'rgba(255,255,255,0.4)' : 'rgba(0,0,0,0.3)', textAlign: 'left', color: ink }}>
+                  <span style={{ flexShrink: 0, width: 72, height: 72, borderRadius: '50%', background: accent, color: paper ? '#fff' : '#111', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900 }}>{i + 1}</span>
+                  <span>{l}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div style={{ position: 'absolute', left: 64, right: 64, bottom: 44, display: 'flex', justifyContent: 'space-between', fontFamily: font, fontSize: 26, fontWeight: 700, color: ink, opacity: 0.85 }}>
+          <span style={{ color: accent }}>{x.handle}</span><span>{hide ? '' : x.profile.film.title}</span>
         </div>
       </div>
     );

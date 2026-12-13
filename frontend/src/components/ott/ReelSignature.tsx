@@ -23,12 +23,27 @@ const DEFAULT: Signature = {
 };
 const KEY = 'reelSignature.v1';
 
+const EVT = 'reelSignature:change';
+const readSig = (): Signature => { try { return { ...DEFAULT, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return DEFAULT; } };
+/** live copy of the photo when it was too big to save (so other open cards still show it) */
+let memo: Signature | null = null;
+
+/** Your signature — every card and editor open on the page stays in step. */
 export function useSignature(): [Signature, (p: Partial<Signature>) => void] {
-  const [sig, setSig] = useState<Signature>(() => {
-    try { return { ...DEFAULT, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return DEFAULT; }
-  });
-  useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(sig)); } catch { /* photo too big for storage — still used this time */ } }, [sig]);
-  return [sig, p => setSig(s => ({ ...s, ...p }))];
+  const [sig, setSig] = useState<Signature>(() => memo || readSig());
+  useEffect(() => {
+    const on = () => setSig(memo || readSig());
+    window.addEventListener(EVT, on);
+    return () => window.removeEventListener(EVT, on);
+  }, []);
+  const set = (p: Partial<Signature>) => {
+    const next = { ...(memo || readSig()), ...p };
+    memo = next;
+    try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* photo too big for storage — still used this time */ }
+    setSig(next);
+    window.dispatchEvent(new Event(EVT));
+  };
+  return [sig, set];
 }
 
 /** Where the signature goes, for N slides (returns the index to insert at). */
@@ -77,11 +92,10 @@ export function SignatureCard({ sig, handle, accent = '#a855f7' }: { sig: Signat
 }
 
 /** Settings row in the Reel maker: checkbox, where, how long, and an editor for the card. */
-export function SignatureSettings({ sig, set, handle, accent, trailer }: { sig: Signature; set: (p: Partial<Signature>) => void; handle: string; accent?: string; trailer: boolean }) {
-  const [edit, setEdit] = useState(false);
+/** The signature's own fields (line, Tamil line, call to action, style, photo) — used by Reels and carousel slides. */
+export function SignatureFields({ sig, set }: { sig: Signature; set: (p: Partial<Signature>) => void }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const sel = 'rounded-md bg-slate-950 border border-slate-700 px-2 py-1 text-xs';
-  const S = 0.2;
   const onPhoto = (f?: File) => {
     if (!f) return;
     const r = new FileReader();
@@ -99,6 +113,31 @@ export function SignatureSettings({ sig, set, handle, accent, trailer }: { sig: 
     };
     r.readAsDataURL(f);
   };
+  return (
+    <div className="min-w-0 flex-1 space-y-1.5 text-xs text-slate-300">
+      <input value={sig.text} onChange={e => set({ text: e.target.value })} maxLength={32} placeholder="Your signature line" className={`${sel} w-full`} />
+      <label className="flex items-center gap-1.5"><input type="checkbox" checked={sig.showTamil} onChange={e => set({ showTamil: e.target.checked })} /> Tamil line</label>
+      {sig.showTamil && <input value={sig.tamil} onChange={e => set({ tamil: e.target.value })} maxLength={40} className={`${sel} w-full`} />}
+      <input value={sig.cta} onChange={e => set({ cta: e.target.value })} maxLength={40} placeholder="e.g. Follow for more 🎬" className={`${sel} w-full`} />
+      <div className="flex flex-wrap items-center gap-1">
+        {(['glow', 'gold', 'clean'] as const).map(s => (
+          <button key={s} onClick={() => set({ style: s })} className={`rounded px-2 py-0.5 ${sig.style === s ? 'bg-violet-600 text-white' : 'bg-slate-800 text-slate-300'}`}>{s === 'glow' ? 'Neon glow' : s === 'gold' ? 'Gold' : 'Clean white'}</button>
+        ))}
+      </div>
+      <div className="flex items-center gap-1.5">
+        <button onClick={() => fileRef.current?.click()} className="flex items-center gap-1 rounded bg-slate-800 px-2 py-0.5 hover:bg-slate-700"><Upload className="w-3 h-3" /> {sig.photo ? 'Change photo' : 'Add my photo'}</button>
+        {sig.photo && <button onClick={() => set({ photo: null })} className="flex items-center gap-0.5 text-slate-500 hover:text-red-400"><X className="w-3 h-3" /> Remove</button>}
+        <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={e => onPhoto(e.target.files?.[0])} />
+      </div>
+      <p className="text-[11px] text-slate-500">Saved — every Reel on every desk can use it. Your handle comes from the Brand box.</p>
+    </div>
+  );
+}
+
+export function SignatureSettings({ sig, set, handle, accent, trailer }: { sig: Signature; set: (p: Partial<Signature>) => void; handle: string; accent?: string; trailer: boolean }) {
+  const [edit, setEdit] = useState(false);
+  const sel = 'rounded-md bg-slate-950 border border-slate-700 px-2 py-1 text-xs';
+  const S = 0.2;
   return (
     <section className="space-y-2 rounded-lg border border-violet-900/60 bg-violet-950/20 p-2.5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-slate-300">
@@ -121,23 +160,7 @@ export function SignatureSettings({ sig, set, handle, accent, trailer }: { sig: 
           <div className="shrink-0 overflow-hidden rounded-md border border-slate-700" style={{ width: 1080 * S, height: 1350 * S }}>
             <div style={{ transform: `scale(${S})`, transformOrigin: 'top left' }}><SignatureCard sig={sig} handle={handle} accent={accent} /></div>
           </div>
-          <div className="min-w-0 flex-1 space-y-1.5 text-xs text-slate-300">
-            <input value={sig.text} onChange={e => set({ text: e.target.value })} maxLength={32} placeholder="Your signature line" className={`${sel} w-full`} />
-            <label className="flex items-center gap-1.5"><input type="checkbox" checked={sig.showTamil} onChange={e => set({ showTamil: e.target.checked })} /> Tamil line</label>
-            {sig.showTamil && <input value={sig.tamil} onChange={e => set({ tamil: e.target.value })} maxLength={40} className={`${sel} w-full`} />}
-            <input value={sig.cta} onChange={e => set({ cta: e.target.value })} maxLength={40} placeholder="e.g. Follow for more 🎬" className={`${sel} w-full`} />
-            <div className="flex flex-wrap items-center gap-1">
-              {(['glow', 'gold', 'clean'] as const).map(s => (
-                <button key={s} onClick={() => set({ style: s })} className={`rounded px-2 py-0.5 ${sig.style === s ? 'bg-violet-600 text-white' : 'bg-slate-800 text-slate-300'}`}>{s === 'glow' ? 'Neon glow' : s === 'gold' ? 'Gold' : 'Clean white'}</button>
-              ))}
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button onClick={() => fileRef.current?.click()} className="flex items-center gap-1 rounded bg-slate-800 px-2 py-0.5 hover:bg-slate-700"><Upload className="w-3 h-3" /> {sig.photo ? 'Change photo' : 'Add my photo'}</button>
-              {sig.photo && <button onClick={() => set({ photo: null })} className="flex items-center gap-0.5 text-slate-500 hover:text-red-400"><X className="w-3 h-3" /> Remove</button>}
-              <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={e => onPhoto(e.target.files?.[0])} />
-            </div>
-            <p className="text-[11px] text-slate-500">Saved — every Reel on every desk can use it. Your handle comes from the Brand box.</p>
-          </div>
+          <div className="min-w-0 flex-1"><SignatureFields sig={sig} set={set} /></div>
         </div>
       )}
     </section>

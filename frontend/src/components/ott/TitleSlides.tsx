@@ -11,9 +11,14 @@ import { genreList, lengthLabel, streamingIn } from '@/lib/world';
 import { PostTheme, frameBackground, textureLayers, titleStyle } from '@/lib/themes';
 import { OutroSlide, SLIDE_H, SLIDE_W, SlideBrand } from './OttSlides';
 import { BACKDROPS, OUTRO_DESIGNS, OUTRO_SUBS, outroSubFor, resolveBackdrop, resolveOutro } from './SlideDesigns';
+import { SignatureCard, SignatureFields, useSignature } from './ReelSignature';
+import { defaultVerdict, hookIdeas, mysteryHooks, reelFilmOf } from '@/lib/reelHooks';
+import { appStory } from '@/lib/reelStory';
 
 /* 'why' | 'ratings' | 'review' are older kinds — still drawn if saved, no longer offered. */
-export type InfoKind = 'story' | 'highlights' | 'take' | 'where' | 'text' | 'end' | 'photo' | 'why' | 'ratings' | 'review';
+export type InfoKind = 'story' | 'highlights' | 'take' | 'where' | 'text' | 'end' | 'photo' | 'why' | 'ratings' | 'review'
+  /* from the Reel maker, now also as still slides */
+  | 'hook' | 'audience' | 'feel' | 'verdict' | 'poll' | 'signature';
 export interface SlideStyle {
   /** % of normal size */
   headSize: number;
@@ -31,7 +36,7 @@ export interface SlideStyle {
   /** picture slides: how much to darken it (0–80 %) so text stays readable */
   shade: number;
 }
-export interface InfoSlide { id: string; kind: InfoKind; on: boolean; heading: string; body: string; bullets: string[]; style?: Partial<SlideStyle>; auto?: boolean; /** picture slides */ image?: string; imageLabel?: string; /** end slide: design / pattern / second line ('auto' = varies per title) */ design?: string; backdrop?: string; sub?: string }
+export interface InfoSlide { id: string; kind: InfoKind; on: boolean; heading: string; body: string; bullets: string[]; style?: Partial<SlideStyle>; auto?: boolean; /** picture slides */ image?: string; imageLabel?: string; /** end slide: design / pattern / second line ('auto' = varies per title) */ design?: string; backdrop?: string; sub?: string; /** hook slide: hide the title and poster (guess the film) */ mystery?: boolean }
 export interface TitleSlidesState { order: string[]; slides: InfoSlide[]; swipeHint: boolean; pages: boolean }
 type Saved = TitleSlidesState;
 
@@ -41,8 +46,13 @@ const styleOf = (s: InfoSlide): SlideStyle => ({ ...DEFAULT_STYLE, ...(s.kind ==
 export const KIND_LABEL: Record<InfoKind, string> = {
   story: 'The story', highlights: 'Highlights', take: 'My take', where: 'Where to watch', text: 'Your own text', end: 'Follow slide', photo: 'Picture',
   why: 'Why watch', ratings: 'Ratings', review: 'My review',
+  hook: 'Hook / question', audience: 'Who it’s for', feel: 'What you’ll feel', verdict: 'Verdict', poll: 'Comment poll', signature: 'My signature',
 };
-export const OFFERED: InfoKind[] = ['story', 'highlights', 'take', 'where', 'text', 'end'];
+export const OFFERED: InfoKind[] = ['hook', 'story', 'highlights', 'why', 'audience', 'feel', 'take', 'verdict', 'where', 'poll', 'text', 'signature', 'end'];
+/** Kinds a bulk carousel can add after any title (pictures are picked separately). */
+export const CAROUSEL_KINDS: InfoKind[] = ['hook', 'story', 'highlights', 'why', 'audience', 'feel', 'take', 'verdict', 'where', 'poll', 'text', 'signature'];
+/** Poll answers for one title (a carousel's poll lists its titles instead). */
+export const POLL_ONE = ['🔥 Watching it this weekend', '📌 On my watchlist', '😴 Not for me'];
 /** First time: as few slides as possible — you can always add more. */
 const RECOMMENDED: InfoKind[] = ['story', 'highlights', 'take'];
 export const MAIN = 'main';
@@ -108,6 +118,18 @@ function defaults(kind: InfoKind, r: PostItem, extra: TitleExtra | null, review:
     return { ...base, body: where || 'Add where to watch', style: { valign: 'middle' } };
   }
   if (kind === 'end') return { ...base, heading: '', body: 'Save it for your watchlist!' };
+  const film = reelFilmOf({ ...r, originalYear: r.originalYear ?? w?.year ?? null, overview: w?.overview || r.overview, genres: w?.genres || r.genres }, displayTitle(r));
+  const story = appStory(film);
+  if (kind === 'hook') {
+    const h = hookIdeas([film])[0];
+    return { ...base, heading: (h?.text || 'Have you watched this one?').toUpperCase(), body: 'Swipe to find out →', style: { header: false, valign: 'middle', align: 'center', headSize: 130 } };
+  }
+  if (kind === 'why') return { ...base, heading: 'WHY WATCH IT', body: story.why, style: { valign: 'middle' } };
+  if (kind === 'audience') return { ...base, heading: 'PERFECT FOR', body: story.audience, style: { valign: 'middle' } };
+  if (kind === 'feel') return { ...base, heading: 'YOU’LL FEEL', bullets: story.feel, style: { valign: 'middle', align: 'center', bullet: 'none', bodySize: 130 } };
+  if (kind === 'verdict') return { ...base, heading: 'VERDICT', body: defaultVerdict([film]) || 'Must watch 👍', style: { valign: 'middle', align: 'center', stars: true } };
+  if (kind === 'poll') return { ...base, heading: 'YOUR PICK?', body: 'Comment your answer 👇', bullets: POLL_ONE, style: { valign: 'middle', align: 'center' } };
+  if (kind === 'signature') return { ...base, heading: '', body: '' };
   return { ...base, heading: 'YOUR HEADING', body: '' };
 }
 
@@ -141,11 +163,18 @@ export function useTitleSlides(domainKind: string, id: string) {
 export function TitleSlideNode({ slide, release, rating, image, theme, brand, page = '' }: {
   slide: InfoSlide; release: PostItem; extra?: TitleExtra | null; rating: number | null; image: string | null; theme: PostTheme; brand: SlideBrand; page?: string;
 }) {
+  if (slide.kind === 'signature') return <SignatureSlide accent={theme.accent} handle={brand.handle} />;
   return slide.kind === 'end'
     ? <OutroSlide brand={brand} line={slide.body || 'Save it for your watchlist!'} theme={theme}
         design={resolveOutro(slide.design || 'auto', release.id)} backdrop={resolveBackdrop(slide.backdrop || 'auto', release.id, 'outro')}
         sub={!slide.sub || slide.sub === 'auto' ? outroSubFor(release.id) : slide.sub === 'none' ? '' : slide.sub} />
     : <InfoSlideView slide={slide} release={release} rating={rating} image={image} theme={theme} brand={brand} page={page} />;
+}
+
+/** Your saved signature card (the same one Reels use), as a carousel slide. */
+function SignatureSlide({ accent, handle }: { accent: string; handle: string }) {
+  const [sig] = useSignature();
+  return <SignatureCard sig={sig} handle={handle} accent={accent} />;
 }
 
 export interface TitleSlidesApi {
@@ -316,9 +345,20 @@ export function TitleSlides({ domainKind, release, extra, rating, review, image,
   );
 }
 
+const FEEL_IDEAS = ['🔥 Goosebumps', '😱 Fear', '😂 Laughter', '❤️ Love', '🥹 Warmth', '💔 Heartbreak', '🤯 Shock', '😰 Tension', '⚡ Adrenaline', '👏 Whistles', '💭 Nostalgia', '🍿 Fun'];
+const POLL_IDEAS = [...POLL_ONE, '1️⃣ First half', '2️⃣ Second half', '👍 Theatre', '📺 OTT', '🔁 Rewatch', '⭐ 5/5'];
+const VERDICTS = ['Must watch 🔥', 'Worth a watch 👍', 'One-time watch', 'Watch it in theatres 🎬', 'Wait for OTT 📺', 'Only if you love the genre', 'Skip it 😴'];
+
+function SignatureEditor() {
+  const [sig, set] = useSignature();
+  return <SignatureFields sig={sig} set={set} />;
+}
+
 /** Edit one info slide: heading, text / points (with reviewer & genre ideas) and its look. Used by single posts and bulk carousels. */
-export function InfoSlideEditor({ slide: s, release, rating, domainKind, onUpdate, onRestyle, onClose, loadImages }: {
+export function InfoSlideEditor({ slide: s, release, list, rating, domainKind, onUpdate, onRestyle, onClose, loadImages }: {
   loadImages?: (q?: string) => Promise<ImageResults>;
+  /** the carousel's titles (hook / poll ideas speak about the whole list) */
+  list?: PostItem[];
   slide: InfoSlide;
   release: PostItem;
   rating: number | null;
@@ -357,9 +397,19 @@ export function InfoSlideEditor({ slide: s, release, rating, domainKind, onUpdat
   const facts = factsOf(release);
   const genreIdeas = genreLines(release.world?.genres || release.genres);
   const st = styleOf(s);
-  const hasBullets = s.kind === 'highlights' || s.kind === 'why' || s.kind === 'text';
-  const hasBody = s.kind !== 'highlights' && s.kind !== 'why';
-  const ideas = [...(reviewLines || []), ...genreIdeas, ...facts].filter((f, k, a) => a.indexOf(f) === k && !s.bullets.includes(f));
+  const hasBullets = s.kind === 'highlights' || s.kind === 'text' || s.kind === 'feel' || s.kind === 'poll';
+  const hasBody = s.kind !== 'highlights' && s.kind !== 'feel';
+  const film = reelFilmOf({ ...release, originalYear: release.originalYear ?? release.world?.year ?? null, overview: release.world?.overview || release.overview, genres: release.world?.genres || release.genres }, displayTitle(release));
+  const pool = s.kind === 'feel' ? FEEL_IDEAS : s.kind === 'poll' ? POLL_IDEAS : [...(reviewLines || []), ...genreIdeas, ...facts];
+  const ideas = pool.filter((f, k, a) => a.indexOf(f) === k && !s.bullets.includes(f));
+  /** one-tap lines for the heading / main text of the new kinds */
+  const films = list && list.length > 1 ? list.map(x => reelFilmOf(x, displayTitle(x))) : [film];
+  const lineIdeas: string[] = s.kind === 'hook' ? [...(s.mystery && films.length === 1 ? mysteryHooks(films) : hookIdeas(films)).map(h => h.text)]
+    : s.kind === 'verdict' ? [defaultVerdict([film]), ...VERDICTS].filter(Boolean)
+      : s.kind === 'why' ? [appStory(film).why]
+        : s.kind === 'audience' ? [appStory(film).audience]
+          : s.kind === 'poll' ? ['Comment your answer 👇', 'Comment the number 👇', 'Tell me in the comments 💬'] : [];
+  const lineTarget: 'heading' | 'body' = s.kind === 'hook' ? 'heading' : 'body';
   return (
               <div className="space-y-2.5 rounded-lg border border-indigo-900/60 bg-indigo-950/20 p-3 text-xs">
                 <div className="flex items-center gap-2">
@@ -387,8 +437,23 @@ export function InfoSlideEditor({ slide: s, release, rating, domainKind, onUpdat
                     </select>
                   </div>
                 )}
-                {s.kind !== 'end' && <input value={s.heading} onChange={e => update(s.id, { heading: e.target.value })} maxLength={40} className={`${sel} w-full`} placeholder="Heading (leave empty to hide)" />}
-                {hasBody && (
+                {s.kind === 'signature' && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] text-slate-400">Your signature card — the same one your Reels use. Changes here apply everywhere.</p>
+                    <SignatureEditor />
+                  </div>
+                )}
+                {s.kind === 'hook' && (
+                  <label className="flex items-center gap-1.5 text-slate-300"><input type="checkbox" checked={!!s.mystery} onChange={e => { onUpdate({ mystery: e.target.checked }); onRestyle({ header: !e.target.checked && styleOf(s).header }); }} /> Mystery — hide the title &amp; poster (“Guess the film”), reveal on the next slide</label>
+                )}
+                {lineIdeas.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    <span className="text-slate-500">{lineTarget === 'heading' ? 'Hook ideas:' : 'Ideas:'}</span>
+                    {lineIdeas.slice(0, 10).map(l => <button key={l} onClick={() => onUpdate(lineTarget === 'heading' ? { heading: s.kind === 'hook' ? l.toUpperCase() : l } : { body: l })} className="rounded-full bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-slate-300">{l}</button>)}
+                  </div>
+                )}
+                {s.kind !== 'end' && s.kind !== 'signature' && <input value={s.heading} onChange={e => update(s.id, { heading: e.target.value })} maxLength={40} className={`${sel} w-full`} placeholder="Heading (leave empty to hide)" />}
+                {hasBody && s.kind !== 'signature' && (
                   <textarea value={s.body} onChange={e => update(s.id, { body: e.target.value })} rows={s.kind === 'story' || s.kind === 'take' || s.kind === 'text' ? 5 : s.kind === 'photo' ? 3 : 2} maxLength={700}
                     className="w-full rounded-md bg-slate-950 border border-slate-700 p-2" placeholder={s.kind === 'take' ? 'Your own view of the film — in your words (or Tamil / Tanglish)' : s.kind === 'end' ? 'Line on the follow slide' : s.kind === 'photo' ? 'Optional text on the picture (a dialogue, a fact, “Interval block 🔥” …)' : 'Text'} />
                 )}
@@ -421,7 +486,7 @@ export function InfoSlideEditor({ slide: s, release, rating, domainKind, onUpdat
                   </div>
                 )}
 
-                {s.kind !== 'end' && (
+                {s.kind !== 'end' && s.kind !== 'signature' && (
                   <div className="space-y-1.5 rounded-md border border-slate-800 bg-slate-950/50 p-2">
                     <div className="font-semibold text-slate-400">Look of this slide</div>
                     <label className="grid grid-cols-[84px_1fr_40px] items-center gap-2">Heading size<input type="range" min={50} max={160} step={5} value={st.headSize} onChange={e => restyle(s.id, { headSize: +e.target.value })} /><span className="text-right">{st.headSize}%</span></label>
@@ -455,7 +520,7 @@ export function InfoSlideEditor({ slide: s, release, rating, domainKind, onUpdat
                     )}
                     <div className="flex flex-wrap gap-3">
                       <label className="flex items-center gap-1.5"><input type="checkbox" checked={st.header} onChange={e => restyle(s.id, { header: e.target.checked })} /> Title &amp; poster at the top</label>
-                      {(s.kind === 'take' || s.kind === 'review') && <label className="flex items-center gap-1.5"><input type="checkbox" checked={st.stars} onChange={e => restyle(s.id, { stars: e.target.checked })} /> My stars{rating == null ? ' (rate it in section 4)' : ''}</label>}
+                      {(s.kind === 'take' || s.kind === 'review' || s.kind === 'verdict') && <label className="flex items-center gap-1.5"><input type="checkbox" checked={st.stars} onChange={e => restyle(s.id, { stars: e.target.checked })} /> My stars{rating == null ? ' (rate it in section 4)' : ''}</label>}
                       <button onClick={() => update(s.id, { style: {} })} className="ml-auto text-slate-500 hover:text-white">Reset look</button>
                     </div>
                   </div>
@@ -479,7 +544,10 @@ function InfoSlideView({ slide, release, rating, image, theme: t, brand, page }:
   const year = release.world?.year || (release.releaseDate ? release.releaseDate.slice(0, 4) : '');
   const center = st.align === 'center';
   const top = st.header ? 270 : 110;
-  const showStars = (slide.kind === 'take' || slide.kind === 'review') && st.stars && rating != null;
+  const showStars = (slide.kind === 'take' || slide.kind === 'review' || slide.kind === 'verdict') && st.stars && rating != null;
+  const mystery = slide.kind === 'hook' && !!slide.mystery;
+  const big = slide.kind === 'verdict' || slide.kind === 'hook';
+  const poll = slide.kind === 'poll';
   return (
     <div style={{ width: SLIDE_W, height: SLIDE_H, position: 'relative', overflow: 'hidden', background: photo ? '#000' : frameBackground(t), color: photo ? '#fff' : t.text, textShadow: photo ? '0 2px 14px rgba(0,0,0,0.7)' : undefined, fontFamily: `${t.bodyFont}, var(--font-tamil)` }}>
       {photo && pic && (
@@ -491,11 +559,12 @@ function InfoSlideView({ slide, release, rating, image, theme: t, brand, page }:
           )}
         </>
       )}
-      {!photo && pic && st.bg === 'blur' && <img src={pic} alt="" style={{ position: 'absolute', inset: -60, width: SLIDE_W + 120, height: SLIDE_H + 120, objectFit: 'cover', filter: 'blur(36px) brightness(0.32) saturate(1.2)' }} />}
-      {!photo && pic && st.bg === 'clear' && <img src={pic} alt="" style={{ position: 'absolute', inset: 0, width: SLIDE_W, height: SLIDE_H, objectFit: 'cover', filter: 'brightness(0.42)' }} />}
+      {mystery && pic && <img src={pic} alt="" style={{ position: 'absolute', inset: -160, width: SLIDE_W + 320, height: SLIDE_H + 320, objectFit: 'cover', filter: 'blur(70px) brightness(0.3) saturate(1.3)' }} />}
+      {!mystery && !photo && pic && st.bg === 'blur' && <img src={pic} alt="" style={{ position: 'absolute', inset: -60, width: SLIDE_W + 120, height: SLIDE_H + 120, objectFit: 'cover', filter: 'blur(36px) brightness(0.32) saturate(1.2)' }} />}
+      {!mystery && !photo && pic && st.bg === 'clear' && <img src={pic} alt="" style={{ position: 'absolute', inset: 0, width: SLIDE_W, height: SLIDE_H, objectFit: 'cover', filter: 'brightness(0.42)' }} />}
       {!photo && st.bg !== 'plain' && <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, ${t.bg[0]}88, ${t.bg[1]}dd)` }} />}
       {!photo && textureLayers(t).map((s, i) => <div key={i} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', ...s }} />)}
-      {st.header && (
+      {st.header && !mystery && (
         <div style={{ position: 'absolute', left: 72, right: 72, top: 64, display: 'flex', alignItems: 'center', gap: 24, justifyContent: center ? 'center' : 'flex-start' }}>
           {thumb && <img src={thumb} alt="" style={{ width: 92, height: 138, objectFit: 'cover', borderRadius: 12, boxShadow: '0 10px 30px rgba(0,0,0,0.5)' }} />}
           <div style={{ minWidth: 0 }}>
@@ -516,8 +585,19 @@ function InfoSlideView({ slide, release, rating, image, theme: t, brand, page }:
           </div>
         )}
         {showStars && <div style={{ fontSize: 64 * k, color: t.accent, letterSpacing: 6 }}>{'★'.repeat(Math.floor(rating!))}{rating! % 1 ? '½' : ''} <span style={{ fontSize: 44 * k, color: t.text }}>{rating}/5</span></div>}
-        {text && <div style={{ fontSize: (slide.kind === 'where' ? 52 : auto(text.length)) * k, lineHeight: 1.38, fontWeight: slide.kind === 'where' ? 800 : 500, opacity: 0.95, whiteSpace: 'pre-wrap' }}>{text}</div>}
-        {bullets.length > 0 && (
+        {text && slide.kind === 'hook' && <div style={{ fontSize: 40 * k, fontWeight: 800, padding: '14px 36px', borderRadius: 999, background: t.accent, color: '#111', alignSelf: center ? 'center' : 'flex-start' }}>{text}</div>}
+        {text && slide.kind !== 'hook' && <div style={{ fontSize: (slide.kind === 'where' ? 52 : big ? 92 : auto(text.length)) * k, lineHeight: big ? 1.1 : 1.38, fontWeight: slide.kind === 'where' || big ? 800 : 500, color: big ? t.accent : undefined, opacity: 0.95, whiteSpace: 'pre-wrap' }}>{text}</div>}
+        {poll && bullets.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 24 * k, width: '100%', alignItems: 'stretch' }}>
+            {bullets.map((b, i) => (
+              <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 26, fontSize: 46 * k, fontWeight: 700, padding: `${22 * k}px 34px`, borderRadius: 28, border: `4px solid ${t.accent}`, background: 'rgba(0,0,0,0.28)', textAlign: 'left' }}>
+                <span style={{ flexShrink: 0, width: 72 * k, height: 72 * k, borderRadius: '50%', background: t.accent, color: '#111', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900 }}>{i + 1}</span>
+                <span>{b}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {!poll && bullets.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 26 * k, alignItems: center ? 'center' : 'stretch' }}>
             {bullets.map((b, i) => (
               <div key={i} style={{ display: 'flex', gap: 22, fontSize: (bullets.length > 4 ? 40 : 48) * k, lineHeight: 1.3, fontWeight: 600 }}>

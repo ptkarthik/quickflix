@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bookmark, ChevronLeft, ChevronRight, Copy, EyeOff, GripVertical, Heart, MessageCircle, MoreHorizontal, Plus, Send, Trash2, Undo2 } from 'lucide-react';
 import type { PostTheme } from '@/lib/themes';
-import { CharDesign, CharSlide, slideLabel } from '@/lib/characters';
+import { CHAR_KIND_LABEL, CharDesign, CharSlide, CharSlideKind, slideLabel } from '@/lib/characters';
 import { CharSlideView, SLIDE_H, SLIDE_W, type SlideExtras } from './CharSlideView';
 
 /** the phone's width — Instagram shows a 4:5 carousel full width */
@@ -16,7 +16,7 @@ const TS = THUMB / SLIDE_W;
  * slides in order: drag to reorder, duplicate, delete, add a new one or bring a removed one back. Clicking a slide
  * opens it in the editor.
  */
-export function InstagramCarousel({ slides, current, onSelect, design, theme, extras, handle, caption, nodeRef, onRemove, onDuplicate, onAdd, onRestore, onMove }: {
+export function InstagramCarousel({ slides, current, onSelect, design, theme, extras, handle, caption, nodeRef, onRemove, onDuplicate, onAdd, onAddKind, onRestore, onMove }: {
   slides: CharSlide[];
   /** the slide open in the editor */
   current: CharSlide | undefined;
@@ -32,6 +32,8 @@ export function InstagramCarousel({ slides, current, onSelect, design, theme, ex
   onDuplicate: (s: CharSlide) => void;
   /** a new text slide after this one */
   onAdd: (after: CharSlide | undefined) => void;
+  /** add a hook / poll / verdict / signature slide after this one */
+  onAddKind?: (kind: CharSlideKind, after: CharSlide | undefined) => void;
   onRestore: (s: CharSlide) => void;
   /** put `from` where `to` is */
   onMove: (from: CharSlide, to: CharSlide) => void;
@@ -150,6 +152,13 @@ export function InstagramCarousel({ slides, current, onSelect, design, theme, ex
         {menu && (
           <div className="mt-1 space-y-1 rounded-lg border border-slate-700 bg-slate-950 p-2">
             <button onClick={() => { onAdd(current); setMenu(false); }} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-slate-200 hover:bg-slate-800"><Plus className="h-3.5 w-3.5" /> New text slide <span className="text-slate-500">(after the open slide)</span></button>
+            {onAddKind && (
+              <div className="flex flex-wrap gap-1 px-2 py-1">
+                {(Object.keys(CHAR_KIND_LABEL) as CharSlideKind[]).map(k => (
+                  <button key={k} onClick={() => { onAddKind(k, current); setMenu(false); }} className="rounded-md bg-indigo-700/50 hover:bg-indigo-600 px-2 py-1 text-[11px] text-white">+ {CHAR_KIND_LABEL[k]}</button>
+                ))}
+              </div>
+            )}
             {hidden.length > 0 && <div className="px-2 pt-1 text-[10px] uppercase tracking-wide text-slate-500">Bring back</div>}
             {hidden.map(s => (
               <button key={s.id} onClick={() => { onRestore(s); setMenu(false); }} className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-slate-300 hover:bg-slate-800">

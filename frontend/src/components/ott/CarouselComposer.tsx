@@ -16,11 +16,12 @@ import { AiCaptionCopy, displayTitle, languageLabel, posterUrl, proxiedPoster } 
 import type { PostDomain, PostItem } from '@/lib/postDomain';
 import { CoverSlide, ImageSlide, OutroSlide, SLIDE_H, SLIDE_W, SlideBrand, TitleSlide } from './OttSlides';
 import { InstagramPublish } from './InstagramPublish';
+import { HashtagChips } from './HashtagChips';
 import { ReelMaker, musicMoodFor } from './ReelMaker';
 import { trailerTitleOf } from './YouTubeMarker';
-import { reelFilmOf } from '@/lib/reelHooks';
+import { hookIdeas, reelFilmOf } from '@/lib/reelHooks';
 import { InstagramPreview, PicturePicker, SlideStrip, SlideView } from './CarouselTools';
-import { InfoKind, InfoSlide, InfoSlideEditor, KIND_LABEL, SlideStyle, TitleSlideNode, newInfoSlide, newPhotoSlide } from './TitleSlides';
+import { CAROUSEL_KINDS, InfoKind, InfoSlide, InfoSlideEditor, KIND_LABEL, SlideStyle, TitleSlideNode, newInfoSlide, newPhotoSlide } from './TitleSlides';
 import { PhotoPicker } from './PhotoPicker';
 import { DEFAULT_DESIGN, SlideDesignChoice, outroSubFor, resolveBackdrop, resolveCover, resolveOutro } from './SlideDesigns';
 import { DesignControls, DesignGallery } from './DesignGallery';
@@ -220,8 +221,15 @@ export function CarouselComposer({
     const r = items.find(x => x.id === titleId);
     if (!r) return;
     if (kind === 'photo') { setPhotoFor(titleId); return; }
-    const sl = newInfoSlide(kind, r, extras[r.id] || null, r.myReview || '');
-    insertInfo(titleId, [kind === 'where' && whereMap[r.id] ? { ...sl, body: whereSlideText(whereMap[r.id], r) } : sl], true);
+    let sl = newInfoSlide(kind, r, extras[r.id] || null, r.myReview || '');
+    if (kind === 'where' && whereMap[r.id]) sl = { ...sl, body: whereSlideText(whereMap[r.id], r) };
+    // across a list: the poll asks which title, the hook uses list lines ("Have you watched these 5?")
+    if (kind === 'poll' && slideItems.length > 1) sl = { ...sl, heading: 'WHICH ONE FIRST?', body: 'Comment the number 👇', bullets: slideItems.slice(0, 6).map(x => displayTitle(x)) };
+    if (kind === 'hook' && slideItems.length > 1) {
+      const h = hookIdeas(slideItems.map(x => reelFilmOf(x, displayTitle(x))))[0];
+      if (h) sl = { ...sl, heading: h.text.toUpperCase() };
+    }
+    insertInfo(titleId, [sl], true);
   };
   const patchInfo = (id: string, patch: Partial<InfoSlide>) => setCustomSlides(cs => cs.map(c => (c.id === id && c.info ? { ...c, info: { ...c.info, slide: { ...c.info.slide, ...patch, auto: patch.auto ?? (patch.bullets ? false : c.info.slide.auto) } } } : c)));
   const restyleInfo = (id: string, patch: Partial<SlideStyle>) => setCustomSlides(cs => cs.map(c => (c.id === id && c.info ? { ...c, info: { ...c.info, slide: { ...c.info.slide, style: { ...c.info.slide.style, ...patch } } } } : c)));
@@ -512,7 +520,7 @@ export function CarouselComposer({
                   <select value="" onChange={ev => ev.target.value && addInfo(id, ev.target.value as InfoKind)} title="Add a slide about this title right after it"
                     className="w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-[11px] text-slate-200">
                     <option value="">+ Add for this title…</option>
-                    {(['photo', 'story', 'highlights', 'take', 'where', 'text'] as InfoKind[]).map(kd => <option key={kd} value={kd}>{kd === 'photo' ? 'Pictures (pick several)…' : KIND_LABEL[kd]}</option>)}
+                    {(['photo', ...CAROUSEL_KINDS] as InfoKind[]).map(kd => <option key={kd} value={kd}>{kd === 'photo' ? 'Pictures (pick several)…' : KIND_LABEL[kd]}</option>)}
                   </select>
                   {(() => {
                     const it = items.find(x => x.id === id);
@@ -608,7 +616,7 @@ export function CarouselComposer({
               <div className="mx-auto overflow-hidden rounded-md border border-slate-700" style={{ width: SLIDE_W * PS, height: SLIDE_H * PS }}>
                 <div style={{ transform: `scale(${PS})`, transformOrigin: 'top left', width: SLIDE_W, height: SLIDE_H }}>{view.node}</div>
               </div>
-              <InfoSlideEditor key={c.id} slide={c.info.slide} release={r} rating={r.myRating} domainKind={domain.kind} loadImages={q => domain.images(r.id, q)} onUpdate={p => patchInfo(c.id, p)} onRestyle={p => restyleInfo(c.id, p)} onClose={() => setInfoEdit(null)} />
+              <InfoSlideEditor key={c.id} slide={c.info.slide} release={r} list={slideItems} rating={r.myRating} domainKind={domain.kind} loadImages={q => domain.images(r.id, q)} onUpdate={p => patchInfo(c.id, p)} onRestyle={p => restyleInfo(c.id, p)} onClose={() => setInfoEdit(null)} />
               <button onClick={() => setInfoEdit(null)} className="w-full rounded-md bg-indigo-600 hover:bg-indigo-700 py-1.5 text-sm font-semibold text-white">Done</button>
             </div>
             </Overlay>
@@ -762,7 +770,8 @@ export function CarouselComposer({
           )}
           <textarea value={caption} onChange={e => setEditedCaption(e.target.value)} rows={14}
             className="w-full rounded-md bg-slate-950 border border-slate-700 p-3 text-sm font-mono leading-relaxed" />
-          <div className="text-xs text-slate-500">{caption.length}/2200 characters • {(caption.match(/#\w+/g) || []).length}/30 hashtags</div>
+          <div className="text-xs text-slate-500">{caption.length}/2200 characters</div>
+          <HashtagChips caption={caption} onChange={setEditedCaption} handle={brand.handle} films={slideItems.map(r => ({ title: displayTitle(r), genres: r.world?.genres || r.genres, platform: r.platform, kind: r.cinema ? 'cinema' as const : r.world ? 'world' as const : 'ott' as const }))} />
         </section>
 
         {slideItems.some(r => !r.posterPath) && (

@@ -5,6 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, Send, Settings2, X } from 'lucide-react';
 import { InstagramPost, InstagramStatus, ottApi } from '@/lib/ott';
 import { SendToPhone } from './SendToPhone';
+import { StoryShare } from './StoryShare';
 
 /** Instagram's posting API takes at most 10 pictures per carousel (the app itself allows 20) */
 export const API_MAX_SLIDES = 10;
@@ -92,6 +93,7 @@ export function InstagramPublish({
     <div className="space-y-1">
       <SendToPhone render={renderImages} caption={caption} title={title || kind} disabledReason={disabledReason} />
       {disabledReason && <p className="text-xs text-amber-400">{disabledReason}</p>}
+      {!disabledReason && <StoryShare renderImages={renderImages} title={title || kind} />}
     </div>
   );
   return (

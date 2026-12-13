@@ -18,11 +18,17 @@ import type { SlideBrand } from '@/components/ott/OttSlides';
 import { InstagramPublish } from '@/components/ott/InstagramPublish';
 import { ReelMaker, musicMoodFor } from '@/components/ott/ReelMaker';
 import {
-  CHAR_DESIGNS, CORE_SLIDES, CharDesign, CharacterPhotos, CharSlide, CharacterProfile, CharacterWriteup, CriticNote, LAYOUT_HINT, LAYOUT_LABEL, MIN_SLIDES, Pronoun, SlideId, buildSlides, type CharacterIntel, type Insight, type Quiz, type Take, insightKey, insightSlide, intelId, isIntelSlide, quizSlides, shortName, takeSlide, layoutsFor, pronounFor, pronounWords, renumber, slideLabel, charCaption, charactersApi, imgUrl,
+  CHAR_DESIGNS, CORE_SLIDES, CharDesign, type CharSlideKind, kindIdeas, kindSlide, CharacterPhotos, CharSlide, CharacterProfile, CharacterWriteup, CriticNote, LAYOUT_HINT, LAYOUT_LABEL, MIN_SLIDES, Pronoun, SlideId, buildSlides, type CharacterIntel, type Insight, type Quiz, type Take, insightKey, insightSlide, intelId, isIntelSlide, quizSlides, shortName, takeSlide, layoutsFor, pronounFor, pronounWords, renumber, slideLabel, charCaption, charactersApi, imgUrl,
 } from '@/lib/characters';
 import { CharSlideView, SLIDE_H, SLIDE_W, type SlideExtras } from './CharSlideView';
 import { InstagramCarousel } from './InstagramCarousel';
 import { CharacterIntelPanel, type DeckMode } from './CharacterIntelPanel';
+import { SignatureFields, useSignature } from '@/components/ott/ReelSignature';
+
+function CharSignatureFields() {
+  const [sig, set] = useSignature();
+  return <SignatureFields sig={sig} set={set} />;
+}
 
 const sel = 'rounded-md bg-slate-950 border border-slate-700 px-2 py-1 text-xs';
 const read = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : d; } catch { return d; } };
@@ -146,6 +152,13 @@ export function CharacterStudio({ kind, id, personId, character }: { kind: 'movi
     userEdited.current = true;
     const i = after ? at(after) : slides.length - 1;
     insertAfter(i, { id: newId(), on: true, kicker: 'YOUR TAKE', heading: 'Your heading', body: 'Write anything here — a scene you love, a stat, your opinion.', image: after?.image ?? null, posY: after?.posY ?? 35 });
+  };
+  /** a hook / poll / verdict / signature slide (the Reel maker's kinds), right after the open slide */
+  const addKindSlide = (kind: CharSlideKind, after: CharSlide | undefined) => {
+    if (!profile) return;
+    userEdited.current = true;
+    const i = after ? at(after) : slides.length - 1;
+    insertAfter(i, kindSlide(kind, profile, newId(), after?.image ?? slides[0]?.image ?? null, after?.posY ?? 35));
   };
   const restoreSlide = (s: CharSlide) => { userEdited.current = true; setSlides(v => v.map(x => (x.id === s.id ? { ...x, on: true } : x))); setCur(at(s)); };
   const moveSlide = (from: CharSlide, to: CharSlide) => {
@@ -547,9 +560,22 @@ export function CharacterStudio({ kind, id, personId, character }: { kind: 'movi
                     <button onClick={() => move(1)} disabled={cur === slides.length - 1} className="rounded bg-slate-800 p-1 hover:bg-slate-700 disabled:opacity-30" title="Later"><ArrowDown className="h-3.5 w-3.5" /></button>
                   </span>
                 </div>
+                {slide.kind === 'signature' && (
+                  <div className="space-y-1"><p className="text-[11px] text-slate-400">Your signature card — the same one your Reels and desk posts use. Changes apply everywhere.</p><CharSignatureFields /></div>
+                )}
+                {slide.kind && slide.kind !== 'signature' && profile && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-slate-500">Ideas:</span>
+                    {kindIdeas(slide.kind, profile).map(l => <button key={l} onClick={() => setSlide({ heading: l })} className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-300 hover:bg-slate-700">{l}</button>)}
+                    {slide.kind === 'hook' && <label className="ml-2 flex items-center gap-1"><input type="checkbox" checked={!!slide.mystery} onChange={e => setSlide({ mystery: e.target.checked })} /> Mystery (blur the picture)</label>}
+                  </div>
+                )}
+                {slide.kind === 'poll' && <p className="text-[11px] text-slate-500">Text below: one answer per line — each becomes a numbered box. Instagram has no feed polls, so people answer in the comments (good for reach).</p>}
+                {slide.kind !== 'signature' && <>
                 <label className="flex items-center gap-2"><span className="w-16 text-slate-500">Top line</span><input value={slide.kicker} onChange={e => setSlide({ kicker: e.target.value })} className={`${sel} flex-1`} /></label>
                 <label className="flex items-center gap-2"><span className="w-16 text-slate-500">Heading</span><input value={slide.heading} onChange={e => setSlide({ heading: e.target.value })} className={`${sel} flex-1`} /></label>
-                {layoutsFor(slide.id).length > 1 && extras(slide) && (
+                </>}
+                {!slide.kind && layoutsFor(slide.id).length > 1 && extras(slide) && (
                   <div className="space-y-1">
                     <div className="flex items-center gap-2"><span className="w-16 text-slate-500">Template</span><span className="text-[10px] text-slate-500">{LAYOUT_HINT[slide.layout || 'standard']}</span></div>
                     <div className="flex gap-2 overflow-x-auto pb-1 pl-[72px]">
@@ -597,7 +623,7 @@ export function CharacterStudio({ kind, id, personId, character }: { kind: 'movi
                     ))}
                     <p className="sm:col-span-2 text-[11px] text-slate-500">{allCritics.length ? 'Summaries of the critics’ lines above — keep them true to those lines.' : 'No critics’ lines found, so nothing was summarised — write your own only from reviews you read.'}</p>
                   </div>
-                ) : (
+                ) : slide.kind === 'signature' ? null : (
                   <label className="flex items-start gap-2"><span className="w-16 pt-1 text-slate-500">Text</span><textarea rows={slide.body.includes('\n') || slide.body.length > 240 ? 7 : 3} value={slide.body} onChange={e => setSlide({ body: e.target.value })} className={`${sel} flex-1`} /></label>
                 )}
                 {(slide.id === 'traits' || slide.id === 'facts') && <p className="pl-[72px] text-[10px] text-slate-500">One per line, starting with “• ”. {slide.id === 'facts' ? 'Facts come only from the casting / production / box-office text in Sources — check each one there.' : 'Each trait with the moment that shows it.'}</p>}
@@ -680,7 +706,7 @@ export function CharacterStudio({ kind, id, personId, character }: { kind: 'movi
         {/* how it will look on Instagram — and the slides in order (add / remove / reorder) */}
         <div className="self-start xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto xl:pr-1">
           <InstagramCarousel slides={slides} current={slide} onSelect={sl => setCur(at(sl))} design={design} theme={theme} extras={extras} handle={handle} caption={caption}
-            nodeRef={(sid, el) => { refs.current[sid] = el; }} onRemove={removeSlide} onDuplicate={duplicateSlide} onAdd={addSlide} onRestore={restoreSlide} onMove={moveSlide} />
+            nodeRef={(sid, el) => { refs.current[sid] = el; }} onRemove={removeSlide} onDuplicate={duplicateSlide} onAdd={addSlide} onAddKind={addKindSlide} onRestore={restoreSlide} onMove={moveSlide} />
           {/* the cover once more without "Swipe →", off screen — the Reel is made with this one */}
           {swipeCue && (() => {
             const c = onSlides.find(sl => sl.id === 'cover');

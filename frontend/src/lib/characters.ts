@@ -184,6 +184,30 @@ export interface CharSlide {
   image2?: string | null;
   /** "Source: The Hindu" / "Opinion" — shown in the slide's footer (insight, quiz and take slides) */
   credit?: string;
+  /** a slide you added from the Reel maker's kinds (drawn by CharSpecialSlide, not the design's layouts) */
+  kind?: CharSlideKind;
+  /** hook slide: blur the picture away ("Guess the character") */
+  mystery?: boolean;
+}
+export type CharSlideKind = 'hook' | 'poll' | 'rating' | 'signature';
+export const CHAR_KIND_LABEL: Record<CharSlideKind, string> = { hook: 'Hook / question', poll: 'Comment poll', rating: 'My verdict', signature: 'My signature' };
+
+/** A ready-to-edit slide of one of those kinds, written from the character (no AI). */
+export function kindSlide(kind: CharSlideKind, p: CharacterProfile, id: CharSlide['id'], image: string | null, posY = 35): CharSlide {
+  const name = shortName(p.character);
+  const base = { id, on: true, kind, image, posY, kicker: '', heading: '', body: '' };
+  if (kind === 'hook') return { ...base, kicker: p.film.title.toUpperCase(), heading: `Do you know ${name}’s full story?`, body: 'Swipe to find out →' };
+  if (kind === 'poll') return { ...base, kicker: 'COMMENT 👇', heading: `${name}: hero or villain?`, body: '🦸 Hero\n😈 Villain\n🤷 A bit of both' };
+  if (kind === 'rating') return { ...base, kicker: 'MY VERDICT', heading: 'Iconic 🔥', body: '★★★★★' };
+  return { ...base, heading: '' };
+}
+/** one-tap lines for the heading of a hook / poll / verdict slide */
+export function kindIdeas(kind: CharSlideKind, p: CharacterProfile): string[] {
+  const name = shortName(p.character);
+  if (kind === 'hook') return [`Do you know ${name}’s full story?`, 'Guess the character 👀', `Why everyone loves ${name} 👇`, `Is ${name} the greatest character in ${p.film.title}?`, `${name}: the full arc 🔥`, `Nobody talks about this side of ${name}`, 'Swipe if you’re a true fan 👉'];
+  if (kind === 'poll') return [`${name}: hero or villain?`, `Rate ${name} out of 10 👇`, `Best ${name} scene? Comment 👇`, `Would ${p.film.title} work without ${name}?`, `${name} or the actor — who made it iconic?`];
+  if (kind === 'rating') return ['Iconic 🔥', 'Legendary 👑', 'Underrated 💎', 'Overrated? 🤔', 'Masterclass acting 🎭', 'One of a kind ⭐'];
+  return [];
 }
 
 // ───────────────────────── templates ─────────────────────────
@@ -232,7 +256,7 @@ export const SLIDE_LABEL: Record<SlideId, string> = {
   impact: 'Impact on the film', critics: 'What critics said', verdict: 'Praised vs criticised', actor: 'The actor behind the role', end: 'Question / follow',
 };
 /** a slide's name in the editor: the built-in name, or the heading of one you added */
-export const slideLabel = (s: Pick<CharSlide, 'id' | 'heading'>) => (s.id in SLIDE_LABEL ? SLIDE_LABEL[s.id as SlideId] : s.heading.trim().slice(0, 28) || 'Your slide');
+export const slideLabel = (s: Pick<CharSlide, 'id' | 'heading'> & { kind?: CharSlideKind }) => (s.id in SLIDE_LABEL ? SLIDE_LABEL[s.id as SlideId] : s.kind ? CHAR_KIND_LABEL[s.kind] : s.heading.trim().slice(0, 28) || 'Your slide');
 
 /** the slides that tell the character's own story — the arc and their supremacy (the deck is built around these) */
 export const CORE_SLIDES: SlideId[] = ['arc1', 'arc2', 'arc3', 'arc4', 'arc5', 'supremacy', 'power1', 'power2', 'power3', 'power4', 'traits'];

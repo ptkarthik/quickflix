@@ -27,6 +27,7 @@ import { ThemePicker } from './ThemePicker';
 import { DEFAULT_CHOICE, PostTheme, ThemeChoice, resolveTheme } from '@/lib/themes';
 import { mediaApi, useCustomThemes, usePalettes } from '@/lib/useThemes';
 import { InstagramPublish } from './InstagramPublish';
+import { HashtagChips } from './HashtagChips';
 import { ReelMaker, musicMoodFor } from './ReelMaker';
 import { reelFilmOf } from '@/lib/reelHooks';
 import { trailerTitleOf } from './YouTubeMarker';
@@ -825,7 +826,8 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
           />
           <textarea value={caption} onChange={e => setEditedCaption(e.target.value)} rows={11}
             className="w-full rounded-md bg-slate-950 border border-slate-700 p-3 text-sm font-mono leading-relaxed" />
-          <div className="text-xs text-slate-500">{caption.length}/2200 characters • {(caption.match(/#\w+/g) || []).length}/30 hashtags</div>
+          <div className="text-xs text-slate-500">{caption.length}/2200 characters</div>
+          <HashtagChips caption={caption} onChange={setEditedCaption} handle={brand.handle} films={[{ title: displayTitle(release), genres: release.world?.genres || release.genres, platform: release.platform, kind: release.cinema ? 'cinema' : release.world ? 'world' : 'ott' }]} />
         </Section>
         <p className="text-xs text-slate-500 flex items-center gap-1.5">
           <ExternalLink className="w-3.5 h-3.5" /> Post with one click above, or download the JPEG + copy the caption and post from your phone.
