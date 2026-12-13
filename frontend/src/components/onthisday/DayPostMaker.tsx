@@ -3,19 +3,19 @@ import { PlatformBar, type ReelTarget } from '@/components/share/PlatformBar';
 import { pictureStatus } from '@/lib/youtube';
 import { Overlay } from '@/components/ott/Overlay';
 /* eslint-disable @next/next/no-img-element -- export-safe <img> via same-origin proxy */
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Download, Loader2, X } from 'lucide-react';
 import { toJpeg } from '@/lib/snapshot';
 import { CoverArt, DOMAINS, dateParts, specById, type CoverContent } from '@/covers';
 import { CoverPicker, type CoverChoice } from '@/covers/CoverPicker';
-import { DayFilm, DayPerson, fmtDay, loadChecked, ordinal, saveChecked, tmdbImg } from '@/lib/onthisday';
+import { DayFacts, DayFilm, DayPerson, awardLine, fmtDay, loadChecked, onThisDayApi, ordinal, saveChecked, tmdbImg } from '@/lib/onthisday';
 import { proxied } from '@/lib/ott';
 import { langName } from '@/lib/world';
 import { THEME_PRESETS, frameBackground, presetById, textureLayers, titleStyle } from '@/lib/themes';
 import { THEME_CATEGORIES, THEME_LIBRARY, freshEveryPost, rememberTheme, surpriseTheme } from '@/lib/themeLibrary';
 import { InstagramPublish } from '@/components/ott/InstagramPublish';
 import { ReelMaker } from '@/components/ott/ReelMaker';
-import { ExtraSlide, ExtraSlidesEditor, ExtraSlidesPreview, filledSlides, slideOf } from '@/components/share/ExtraSlides';
+import { ExtraSlide, ExtraSlidesEditor, ExtraSlidesPreview, filledSlides, slideFilled, slideOf } from '@/components/share/ExtraSlides';
 
 export type DaySubject = { type: 'birth' | 'death'; person: DayPerson } | { type: 'film'; film: DayFilm };
 
@@ -55,7 +55,23 @@ function defaults(s: DaySubject) {
   };
 }
 
-function captionFor(s: DaySubject, handle: string, style: number) {
+/** Fact lines for the caption (Wikidata / TMDB) — empty without facts. */
+function factLines(s: DaySubject, f: DayFacts | null | undefined): string[] {
+  if (!f) return [];
+  const top = f.awards.slice(0, 3).map(a => `${a.name}${a.year ? ` (${a.year})` : ''}`);
+  if (s.type === 'film') return [
+    top.length ? `🏆 ${top.join(', ')}${f.awards.length > 3 ? ` + ${f.awards.length - 3} more` : ''}` : '',
+    f.boxOffice ? `🎟 Box office: ${f.boxOffice}${f.budget ? ` (budget ${f.budget})` : ''}` : '',
+    f.cast.length ? `⭐ ${f.cast.slice(0, 3).map(c => c.name).join(', ')}` : '',
+  ].filter(Boolean);
+  return [
+    f.debut ? `🎬 Debut: ${f.debut.title} (${f.debut.year})${f.credits ? ` · ${f.credits} films & series since` : ''}` : '',
+    top.length ? `🏆 ${top.join(', ')}${f.awards.length > 3 ? ` + ${f.awards.length - 3} more` : ''}` : '',
+  ].filter(Boolean);
+}
+
+function captionFor(s: DaySubject, handle: string, style: number, facts?: DayFacts | null) {
+  const extra = factLines(s, facts);
   if (s.type === 'film') {
     const f = s.film;
     const y = f.years || 0;
@@ -64,7 +80,7 @@ function captionFor(s: DaySubject, handle: string, style: number) {
       [`🎬 ${y} ${y === 1 ? 'year' : 'years'} of ${f.title}!`, `${f.kind === 'tv' ? 'First aired' : 'Released'} on ${fmtDay(f.releaseDate)}.`, f.people ? `${f.kind === 'tv' ? 'Created by' : 'Directed by'} ${f.people.split(',')[0]}.` : '', '', `Where were you when you first watched it? 👇`],
       [`On this day in ${f.year}, ${f.title} hit ${f.kind === 'tv' ? 'screens' : 'theatres'} 🍿`, '', `${y} years later — still on your rewatch list? Rate it 1–10 in the comments!`],
     ][style % 2];
-    return [...lines, '', `Follow ${handle} for more`, `#${tag(f.title)} #${y}YearsOf${tag(f.title)} ${ind ? `#${tag(ind)}` : ''} #OnThisDay #Cinema`.replace(/\s+/g, ' ').trim()].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
+    return [...lines, ...(extra.length ? ['', ...extra] : []), '', `Follow ${handle} for more`, `#${tag(f.title)} #${y}YearsOf${tag(f.title)} ${ind ? `#${tag(ind)}` : ''} #OnThisDay #Cinema`.replace(/\s+/g, ' ').trim()].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
   }
   const p = s.person;
   const known = p.knownFor.slice(0, 3).map(k => `${k.title} (${k.year})`).join(', ');
@@ -79,44 +95,98 @@ function captionFor(s: DaySubject, handle: string, style: number) {
         ][style % 2]
     : [`Remembering ${p.name} 🕯️`, `${fmtDay(p.birth)} – ${fmtDay(p.death)}${p.years ? ` · ${ordinal(p.years)} death anniversary` : ''}.`, known ? `Their work lives on — ${known}.` : ''];
   const tags = s.type === 'birth' && !p.death ? `#HappyBirthday${tag(p.name)} #HBD${tag(p.name)}` : `#Remembering${tag(p.name)} #${tag(p.name)}`;
-  return [...lines.filter(Boolean), '', `Follow ${handle} for more`, `${tags} ${ind ? `#${tag(ind)}` : ''} #OnThisDay #Cinema`.replace(/\s+/g, ' ').trim()].join('\n');
+  return [...lines.filter(Boolean), ...(extra.length ? ['', ...extra] : []), '', `Follow ${handle} for more`, `${tags} ${ind ? `#${tag(ind)}` : ''} #OnThisDay #Cinema`.replace(/\s+/g, ' ').trim()].join('\n');
 }
 
 /**
- * The carousel after the cover. Facts (TMDB/Wikidata dates, credits, the TMDB story) start filled in;
- * what to highlight and what to say is yours — it starts empty with ideas to click.
+ * The carousel after the cover — the same kinds of slides the movie carousels have: a hook, the story,
+ * facts, awards, box office, cast and pictures, your take, a question and an end slide.
+ * Facts (Wikidata / Wikipedia / TMDB) start filled in and carry their source; what to highlight and what to
+ * say is yours — it starts empty with ideas to click. Slides cycle through different pictures.
  */
-function slidesFor(s: DaySubject): ExtraSlide[] {
+function slidesFor(s: DaySubject, facts: DayFacts | null, handle: string): ExtraSlide[] {
+  const still = (facts?.pictures || []).filter(p => p.kind === 'still').map(p => tmdbImg(p.path, 'w780')!);
+  const photos = (facts?.pictures || []).filter(p => p.kind === 'photo').map(p => tmdbImg(p.path, 'h632')!);
+  // a person's post leads with their own photos (a film still may show someone else); a film's with its stills
+  const bgs = s.type === 'film' ? [...still, ...photos] : [...photos, ...still];
+  let k = 0;
+  const nextBg = () => (bgs.length ? bgs[k++ % bgs.length] : null);
+  const won = facts?.awards || [];
+  const noms = facts?.nominations || [];
+  const awardSlide = (name: string) => slideOf({
+    label: 'Awards & honours', heading: 'AWARDS & HONOURS', source: 'Wikidata', bg: nextBg(),
+    bullets: won.slice(0, 5).map(a => `🏆 ${awardLine(a)}`),
+    ideas: [...won.slice(5).map(a => `🏆 ${awardLine(a)}`), ...noms.map(a => `🎖 Nominated: ${awardLine(a)}`), noms.length ? `🎖 ${noms.length} nominations` : '', won.length > 5 ? `🏆 ${won.length} awards in all` : ''],
+    ask: facts ? `Wikidata lists no awards for ${name} — add your own facts or untick` : 'loading awards…',
+  });
+  const end = slideOf({ label: 'End slide', heading: 'FOLLOW FOR MORE', big: true, body: `Follow ${handle} for daily cinema stories 🎬`, bodyIdeas: [`Follow ${handle} for daily cinema stories 🎬`, 'Save this post 📌 Share it with a fan 📤', `More “On this day” every morning — ${handle}`] });
+
   if (s.type === 'film') {
     const f = s.film;
+    const y = f.years || 0;
+    const kindWord = f.kind === 'tv' ? 'series' : 'film';
     const story = (f.overview || '').trim();
+    const cast = (facts?.cast || []).filter(c => c.photo).slice(0, 6);
     return [
-      slideOf({ label: 'The story (TMDB)', heading: 'THE STORY', body: story.length > 400 ? `${story.slice(0, 397).replace(/\s+\S*$/, '')}…` : story, ask: 'TMDB has no story — write one or untick' }),
-      slideOf({ label: 'The details', heading: 'THE DETAILS', bullets: [
+      slideOf({ label: 'Hook', heading: y ? `${f.year} → ${f.year! + y}` : 'ON THIS DAY', big: true, bg: nextBg(),
+        body: y ? `${y} years of ${f.title} 🎬` : `${f.title} 🎬`,
+        bodyIdeas: [y ? `${y} years of ${f.title} 🎬` : '', y ? `${f.title} turns ${y} today 🎉` : '', `Do you remember watching ${f.title} for the first time?`, facts?.tagline ? `“${facts.tagline}”` : '',
+          won.length ? `${won.length} award${won.length === 1 ? '' : 's'}. One ${kindWord}.${y ? ` ${y} years.` : ''}` : '', facts?.budget && facts?.boxOffice ? `Made for ${facts.budget}. Earned ${facts.boxOffice}.` : ''] }),
+      slideOf({ label: 'The story (TMDB)', heading: 'THE STORY', source: 'TMDB', bg: nextBg(), body: story.length > 400 ? `${story.slice(0, 397).replace(/\s+\S*$/, '')}…` : story, ask: 'TMDB has no story — write one or untick' }),
+      slideOf({ label: 'The details', heading: 'THE DETAILS', source: 'TMDB', bg: nextBg(), bullets: [
         f.releaseDate ? `📅 ${f.kind === 'tv' ? 'First aired' : 'Released'} ${fmtDay(f.releaseDate)}` : '',
-        f.people ? `🎬 ${f.kind === 'tv' ? 'Created by' : 'Directed by'} ${f.people.split(',')[0]}` : '',
         f.language ? `🗣 ${langName(f.language) || f.language}` : '',
         f.genres ? `🎭 ${f.genres.split(',').slice(0, 3).map(x => x.trim()).join(' • ')}` : '',
+        facts?.runtime ? `⏱ ${Math.floor(facts.runtime / 60)}h ${String(facts.runtime % 60).padStart(2, '0')}m` : '',
         f.score ? `⭐ ${f.score.toFixed(1)} ${f.scoreSource || ''}`.trim() : '',
+        facts?.basedOn && facts.basedOn.toLowerCase() !== f.title.toLowerCase() ? `📖 Based on ${facts.basedOn}` : facts?.basedOn ? '📖 Based on the book of the same name' : '',
       ].filter(Boolean) }),
-      slideOf({ label: 'Why it still matters', heading: f.years ? `${f.years} YEARS LATER` : 'WHY IT STILL MATTERS', ask: 'your take: what made it special — or untick',
+      slideOf({ label: 'Cast (with photos)', heading: 'THE CAST', source: 'TMDB', gallery: cast.map(c => ({ url: tmdbImg(c.photo, 'h632')!, label: c.character ? `${c.name} as ${c.character}` : c.name })), ask: facts ? 'no cast photos on TMDB — add pictures or untick' : 'loading cast…' }),
+      slideOf({ label: 'Behind the camera', heading: 'BEHIND THE CAMERA', source: 'TMDB', bg: nextBg(),
+        bullets: (facts?.crew || []).slice(0, 5).map(c => `${c.job === 'Director' ? '🎬' : c.job === 'Music' ? '🎵' : c.job === 'Cinematography' ? '🎥' : '✍️'} ${c.job}: ${c.name}`),
+        ideas: f.people ? [`🎬 ${f.kind === 'tv' ? 'Created by' : 'Directed by'} ${f.people.split(',')[0]}`] : [], ask: facts ? 'no crew on TMDB — untick' : 'loading…' }),
+      awardSlide(f.title),
+      slideOf({ label: 'Box office', heading: 'BOX OFFICE', source: 'Wikidata', bg: nextBg(),
+        bullets: [facts?.budget ? `💰 Budget: ${facts.budget}` : '', facts?.boxOffice ? `🎟 Box office: ${facts.boxOffice}` : ''].filter(Boolean),
+        ask: facts ? 'Wikidata has no box office figures — left out' : 'loading…' }),
+      slideOf({ label: 'In pictures', heading: 'IN PICTURES', gallery: still.slice(0, 4).map(u => ({ url: u, label: '' })), ask: facts ? 'add stills with the picture icon' : 'loading pictures…' }),
+      slideOf({ label: 'Did you know? (you pick)', heading: 'DID YOU KNOW?', source: facts?.bio ? 'Wikipedia' : undefined, bg: nextBg(), ask: 'pick a fact below — or untick',
+        ideas: [...(facts?.bio?.text.match(/[^.!?]+[.!?]+/g) || []).map(x => x.trim()), facts?.tagline ? `Its tagline: “${facts.tagline}”` : '', noms.length ? `It got ${noms.length} nominations` : ''] }),
+      slideOf({ label: 'Why it still matters (your take)', heading: y ? `${y} YEARS LATER` : 'WHY IT STILL MATTERS', bg: nextBg(), ask: 'your take: what made it special — or untick',
         ideas: ['Still on our rewatch list', 'The songs are still on repeat', 'A cult classic now', 'Way ahead of its time', 'The dialogues are still everywhere'] }),
-      slideOf({ label: 'Your question', heading: 'TELL US', body: 'Where were you when you first watched it? 👇', bodyIdeas: ['Where were you when you first watched it? 👇', 'Rate it 1–10 in the comments 👇', 'Favourite scene? Tell us 👇', 'Theatre memory? Share it 👇'] }),
+      slideOf({ label: 'Your question', heading: 'TELL US', big: true, bg: nextBg(), body: 'Where were you when you first watched it? 👇', bodyIdeas: ['Where were you when you first watched it? 👇', 'Rate it 1–10 in the comments 👇', 'Favourite scene? Tell us 👇', 'Theatre memory? Share it 👇'] }),
+      end,
     ];
   }
   const p = s.person;
   const alive = s.type === 'birth' && !p.death;
+  const role = p.occupations[0]?.toLowerCase() || 'artist';
   return [
-    slideOf({ label: 'Known for (you pick)', heading: 'KNOWN FOR', ask: 'pick their films below', ideas: p.knownFor.map(k => `${k.title}${k.year ? ` (${k.year})` : ''}${k.role ? ` — ${k.role}` : ''}`) }),
-    slideOf({ label: 'Life & career', heading: alive ? 'THE JOURNEY' : 'A LIFE IN CINEMA', bullets: [
-      p.birth ? `🎂 Born ${fmtDay(p.birth)}` : '',
+    slideOf({ label: 'Hook', heading: alive ? 'HAPPY BIRTHDAY' : s.type === 'birth' ? 'BIRTH ANNIVERSARY' : 'REMEMBERING', big: true, bg: nextBg(),
+      body: alive ? `Happy Birthday, ${p.name}! 🎂` : `Remembering ${p.name} 🕯️`,
+      bodyIdeas: [alive ? `Happy Birthday, ${p.name}! 🎂` : `Remembering ${p.name} 🕯️`,
+        facts?.credits && won.length ? `${facts.credits}+ titles. ${won.length} award${won.length === 1 ? '' : 's'}. One ${role}.` : '',
+        facts?.debut ? `From ${facts.debut.title} (${facts.debut.year}) to today` : '',
+        alive && p.age ? `${p.age} today — and still going strong` : '',
+        `Can you name 5 films of ${p.name}? 👇`] }),
+    slideOf({ label: 'Who they are (Wikipedia)', heading: alive ? 'THE STORY SO FAR' : 'A LIFE IN CINEMA', source: 'Wikipedia', bg: nextBg(), body: facts?.bio?.text || '', ask: facts ? 'Wikipedia has no summary — write one or untick' : 'loading…' }),
+    slideOf({ label: 'Life & career', heading: 'THE JOURNEY', source: 'Wikidata · TMDB', bg: nextBg(), bullets: [
+      p.birth ? `🎂 Born ${fmtDay(p.birth)}${facts?.birthplace ? ` in ${facts.birthplace}` : ''}` : '',
       p.death ? `🕯️ Passed away ${fmtDay(p.death)}${p.ageAtDeath ? ` (aged ${p.ageAtDeath})` : ''}` : '',
-      p.occupations.length ? `🎬 ${p.occupations.slice(0, 3).join(' • ')}` : '',
-      p.knownFor.length ? `🎞 ${p.knownFor.length}+ well-known titles on TMDB` : '',
+      facts?.debut ? `🎬 Debut: ${facts.debut.title} (${facts.debut.year})` : '',
+      facts?.credits ? `🎞 ${facts.credits} films & series` : '',
+      p.occupations.length ? `⭐ ${p.occupations.slice(0, 3).join(' • ')}` : '',
     ].filter(Boolean) }),
-    slideOf({ label: alive ? 'Your wish' : 'Your tribute', heading: alive ? 'HAPPY BIRTHDAY' : 'REMEMBERING', ask: 'write your message — or untick',
+    awardSlide(p.name),
+    slideOf({ label: 'Known for (you pick)', heading: 'KNOWN FOR', bg: nextBg(), ask: 'pick their films below', ideas: p.knownFor.map(k => `${k.title}${k.year ? ` (${k.year})` : ''}${k.role ? ` — ${k.role}` : ''}`) }),
+    slideOf({ label: 'Films (posters, you pick)', heading: 'THE FILMS', gallery: [], ask: 'pick posters with the picture icon' }),
+    slideOf({ label: 'In pictures', heading: 'IN PICTURES', gallery: photos.slice(0, 4).map(u => ({ url: u, label: '' })), ask: facts ? 'add pictures with the picture icon' : 'loading pictures…' }),
+    slideOf({ label: 'Did you know? (you pick)', heading: 'DID YOU KNOW?', source: facts?.bio ? 'Wikipedia' : undefined, bg: nextBg(), ask: 'pick a fact below — or untick',
+      ideas: [...(facts?.bio?.text.match(/[^.!?]+[.!?]+/g) || []).map(x => x.trim()), facts?.birthplace ? `Born in ${facts.birthplace}` : '', noms.length ? `${noms.length} award nominations` : ''] }),
+    slideOf({ label: alive ? 'Your wish' : 'Your tribute', heading: alive ? 'HAPPY BIRTHDAY' : 'REMEMBERING', big: true, bg: nextBg(), ask: 'write your message — or untick',
       bodyIdeas: alive ? ['Wishing you many more blockbusters! 🎉', 'Thank you for the memories 🙏', 'Drop your wishes below 👇'] : ['Their work lives on 🙏', 'Gone, but never forgotten 🕯️', 'Thank you for the memories 🙏'] }),
-    slideOf({ label: 'Your question', heading: 'TELL US', body: 'Favourite film of theirs? 👇', bodyIdeas: ['Favourite film of theirs? 👇', 'Favourite scene? Tell us 👇', 'Which role do you love most? 👇'] }),
+    slideOf({ label: 'Your question', heading: 'TELL US', big: true, bg: nextBg(), body: 'Your favourite film of theirs? 👇', bodyIdeas: ['Your favourite film of theirs? 👇', `Your favourite ${p.name} film? 👇`, 'Favourite scene? Tell us 👇', 'Which role do you love most? 👇'] }),
+    end,
   ];
 }
 
@@ -136,7 +206,31 @@ export function DayPostMaker({ subject, date, handle, onClose }: { subject: DayS
   /** one picture, or a carousel (cover + story / details / pictures / your words) */
   const [format, setFormat] = useState<'single' | 'carousel'>('carousel');
   const carousel = format === 'carousel';
-  const [slides, setSlides] = useState<ExtraSlide[]>(() => slidesFor(subject));
+  const [capStyle, setCapStyle] = useState(0);
+  const [caption, setCaption] = useState(() => captionFor(subject, handle, 0));
+  const captionEdited = useRef(false);
+  const capStyleRef = useRef(0);
+  const [slides, setSlidesRaw] = useState<ExtraSlide[]>(() => slidesFor(subject, null, handle));
+  /** once you've changed a slide, arriving facts only fill slides you haven't touched */
+  const touched = useRef(false);
+  const setSlides = (v: ExtraSlide[]) => { touched.current = true; setSlidesRaw(v); };
+  const [facts, setFacts] = useState<DayFacts | null>(null);
+  const [factsErr, setFactsErr] = useState<string | null>(null);
+  useEffect(() => {
+    let stop = false;
+    const q = subject.type === 'film'
+      ? { type: 'film' as const, kind: subject.film.kind, tmdbId: subject.film.tmdbId, imdbId: subject.film.imdbId }
+      : { type: 'person' as const, qid: subject.person.wikidataId, tmdbId: subject.person.tmdbId };
+    onThisDayApi.facts(q).then(f => {
+      if (stop) return;
+      setFacts(f);
+      if (!captionEdited.current) setCaption(captionFor(subject, handle, capStyleRef.current, f));
+      const fresh = slidesFor(subject, f, handle);
+      // untouched: take the full set; touched: refresh only the slides still empty, keep yours
+      setSlidesRaw(cur => (!touched.current ? fresh : cur.map(x => { const n = fresh.find(y => y.label === x.label); return n && !slideFilled(x) ? { ...n, id: x.id, on: x.on } : x; })));
+    }, (e: Error) => { if (!stop) setFactsErr(e.message); });
+    return () => { stop = true; };
+  }, [subject, handle]);
   const extraRender = useRef<(() => Promise<Blob[]>) | null>(null);
   const shownSlides = carousel ? filledSlides(slides) : [];
   const total = 1 + shownSlides.length;
@@ -144,7 +238,9 @@ export function DayPostMaker({ subject, date, handle, onClose }: { subject: DayS
   const pictures = useMemo(() => subject.type === 'film'
     ? images.map((u, i) => ({ url: u, label: i === 0 && subject.film.backdropPath ? 'Still' : 'Poster' }))
     : [...subject.person.images.map(i => ({ url: tmdbImg(i, 'h632')!, label: subject.person.name })), ...subject.person.knownFor.flatMap(k => [k.backdrop ? { url: tmdbImg(k.backdrop, 'w780')!, label: k.title } : null, k.poster ? { url: tmdbImg(k.poster, 'w500')!, label: `${k.title} poster` } : null]).filter(Boolean) as Array<{ url: string; label: string }>],
-  [subject, images]).filter((x, i, all) => all.findIndex(y => y.url === x.url) === i);
+  [subject, images]);
+  const allPictures = [...pictures, ...(facts?.pictures || []).map(p => ({ url: tmdbImg(p.path, p.kind === 'photo' ? 'h632' : 'w780')!, label: p.label })), ...(facts?.cast || []).filter(c => c.photo).map(c => ({ url: tmdbImg(c.photo, 'h632')!, label: c.name }))]
+    .filter((x, i, all) => all.findIndex(y => y.url === x.url) === i);
   /** trailers to cut clips from in the Reel: the film, or the person's best-known films */
   const trailerTitles = subject.type === 'film'
     ? [{ tmdbId: subject.film.tmdbId, kind: subject.film.kind, title: subject.film.title, year: subject.film.year, language: subject.film.language }]
@@ -155,8 +251,6 @@ export function DayPostMaker({ subject, date, handle, onClose }: { subject: DayS
   const [bw, setBw] = useState(subject.type === 'death' || (subject.type === 'birth' && !!subject.person.death));
   const [themeId, setThemeId] = useState(() => (freshEveryPost() ? surpriseTheme(subject.type === 'death' ? 'Black & white' : null).id : subject.type === 'film' ? 'brand' : subject.type === 'death' ? 'drama' : 'romance'));
   const theme = presetById(themeId) || THEME_PRESETS[0];
-  const [capStyle, setCapStyle] = useState(0);
-  const [caption, setCaption] = useState(() => captionFor(subject, handle, 0));
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -240,7 +334,7 @@ export function DayPostMaker({ subject, date, handle, onClose }: { subject: DayS
     </label>
   );
   const disabledReason = checked ? null : 'Tick “I’ve checked the facts” first.';
-  const facts = subject.type === 'film'
+  const checks = subject.type === 'film'
     ? [`TMDB date: ${fmtDay(subject.film.releaseDate)}`, subject.film.dateConfirmed === true ? '✓ Wikidata lists the same date' : subject.film.dateConfirmed === false ? `⚠ Wikidata lists ${subject.film.otherDates.map(x => fmtDay(x)).join(', ')} — not this day` : 'Not cross-checked', subject.film.indiaDate ? `India release (Wikidata): ${fmtDay(subject.film.indiaDate)}` : '']
     : [`${subject.type === 'birth' ? 'Born' : 'Died'} (Wikidata): ${fmtDay(subject.type === 'birth' ? subject.person.birth : subject.person.death)}`, subject.person.sourcesAgree === true ? '✓ TMDB agrees' : subject.person.sourcesAgree === false ? `⚠ TMDB says ${fmtDay(subject.type === 'birth' ? subject.person.tmdbBirth : subject.person.tmdbDeath)}` : 'TMDB has no date to compare'];
 
@@ -298,20 +392,21 @@ export function DayPostMaker({ subject, date, handle, onClose }: { subject: DayS
             {carousel && (
               <section className="space-y-1.5">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Slides 2+ — tick, write, click ideas in, add pictures (empty slides are left out)</h3>
-                <ExtraSlidesEditor slides={slides} onChange={setSlides} pictures={pictures} />
+                <p className="text-[11px] text-slate-400">{facts ? `Facts from ${facts.sources.join(', ') || 'no source found'} — ${facts.awards.length} award${facts.awards.length === 1 ? '' : 's'}, ${facts.nominations.length} nomination${facts.nominations.length === 1 ? '' : 's'}, ${allPictures.length} pictures. Check them before posting.` : factsErr ? `Couldn’t load facts (${factsErr}) — the slides still work with what TMDB gave.` : 'Loading awards, career facts and pictures (Wikidata, Wikipedia, TMDB)…'}</p>
+                <ExtraSlidesEditor slides={slides} onChange={setSlides} pictures={allPictures} />
               </section>
             )}
             <section className="space-y-1.5">
               <div className="flex items-center gap-2">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Caption</h3>
-                <button onClick={() => { const n = capStyle + 1; setCapStyle(n); setCaption(captionFor(subject, handle, n)); }} className="text-xs text-indigo-300 hover:text-white">Another style</button>
+                <button onClick={() => { const n = capStyle + 1; setCapStyle(n); capStyleRef.current = n; captionEdited.current = false; setCaption(captionFor(subject, handle, n, facts)); }} className="text-xs text-indigo-300 hover:text-white">Another style</button>
                 <button onClick={() => { navigator.clipboard.writeText(caption); setCopied(true); setTimeout(() => setCopied(false), 1500); }} className="ml-auto flex items-center gap-1 text-xs text-slate-300 hover:text-white">{copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} Copy</button>
               </div>
-              <textarea value={caption} onChange={e => setCaption(e.target.value)} rows={7} className="w-full rounded-md bg-slate-950 border border-slate-700 p-2 text-xs text-slate-200" />
+              <textarea value={caption} onChange={e => { captionEdited.current = true; setCaption(e.target.value); }} rows={7} className="w-full rounded-md bg-slate-950 border border-slate-700 p-2 text-xs text-slate-200" />
             </section>
             <section className="rounded-lg border border-slate-700 bg-slate-950/60 p-2.5 space-y-1.5">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Check the facts</h3>
-              <ul className="text-xs text-slate-300 space-y-0.5">{facts.filter(Boolean).map(f => <li key={f} className={f.startsWith('⚠') ? 'text-amber-400' : ''}>{f}</li>)}</ul>
+              <ul className="text-xs text-slate-300 space-y-0.5">{checks.filter(Boolean).map(f => <li key={f} className={f.startsWith('⚠') ? 'text-amber-400' : ''}>{f}</li>)}</ul>
               <label className="flex items-center gap-2 text-sm text-white"><input type="checkbox" checked={checked} onChange={e => toggleChecked(e.target.checked)} /> I’ve checked the facts (date, age, films)</label>
             </section>
             <div className="flex flex-wrap items-center gap-2">

@@ -8,12 +8,15 @@ import { AlertTriangle, Check, Copy, Download, ImagePlus, Loader2, Plus, X } fro
 import { toJpeg } from '@/lib/snapshot';
 import { CoverArt, DOMAINS, dateParts, specById, type CoverContent } from '@/covers';
 import { CoverPicker, type CoverChoice } from '@/covers/CoverPicker';
-import { Story } from '@/lib/trends';
+import { Story, trendsApi } from '@/lib/trends';
 import { THEME_PRESETS, frameBackground, presetById, textureLayers, titleStyle } from '@/lib/themes';
 import { THEME_CATEGORIES, THEME_LIBRARY, freshEveryPost, rememberTheme, surpriseTheme } from '@/lib/themeLibrary';
 import { InstagramPublish } from '@/components/ott/InstagramPublish';
 import { ReelMaker } from '@/components/ott/ReelMaker';
-import { ExtraSlide, ExtraSlidesEditor, ExtraSlidesPreview, filledSlides, slideOf } from '@/components/share/ExtraSlides';
+import { ExtraSlide, ExtraSlidesEditor, ExtraSlidesPreview, Pic, filledSlides, slideOf } from '@/components/share/ExtraSlides';
+import { PhotoPicker } from '@/components/ott/PhotoPicker';
+import type { ImageResults } from '@/lib/postDomain';
+import { proxied } from '@/lib/ott';
 
 const W = 1080;
 const H = 1350;
@@ -40,18 +43,40 @@ export function NewsPostMaker({ story, handle, onClose }: { story: Story; handle
   /** one picture, or a carousel: headline → what happened → why it matters → what's next → how it was reported → your question */
   const [format, setFormat] = useState<'single' | 'carousel'>('carousel');
   const carousel = format === 'carousel';
+  const [photo, setPhoto] = useState<string | null>(null);
+  const when = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '');
   const [slides, setSlides] = useState<ExtraSlide[]>(() => [
+    slideOf({ label: 'Hook', heading: sensitive ? 'NEWS UPDATE' : 'TRENDING NOW', big: true,
+      body: sensitive ? 'What we know so far' : 'Here’s what happened 👇',
+      bodyIdeas: sensitive ? ['What we know so far', 'The facts, in 60 seconds'] : ['Here’s what happened 👇', story.outlets > 1 ? `${story.outlets} outlets are reporting this` : '', 'Everything you need to know in 60 seconds', story.tamilNadu ? 'Tamil Nadu is talking about this 👀' : 'India is talking about this 👀', 'Did you hear about this? 👀'] }),
     slideOf({ label: 'What happened', heading: 'WHAT HAPPENED', ask: 'pick 3–5 key points (from the outlets below or your own words)', ideas: story.headlines.map(h => h.text.slice(0, 110)) }),
+    slideOf({ label: 'How it unfolded (you pick)', heading: 'HOW IT UNFOLDED', ask: 'pick the updates in order — or untick', on: story.headlines.length > 2,
+      ideas: [...story.headlines].filter(h => h.date).sort((a, b) => (a.date || '').localeCompare(b.date || '')).map(h => `${when(h.date)} · ${h.text}`.slice(0, 118)) }),
+    slideOf({ label: 'In pictures', heading: 'IN PICTURES', gallery: [], ask: 'find pictures or upload yours, then add them with the picture icon' }),
     slideOf({ label: 'Why it matters', heading: 'WHY IT MATTERS', ask: 'write who it affects and how — or untick' }),
     slideOf({ label: 'What happens next', heading: 'WHAT HAPPENS NEXT', ask: 'only what the sources say is next — or untick' }),
     slideOf({ label: 'How it was reported', heading: 'HOW IT WAS REPORTED', body: `Reported by ${outlets.slice(0, 5).join(', ')}`, ideas: story.headlines.map(h => `${h.outlet}: ${h.text}`.slice(0, 118)) }),
-    slideOf({ label: 'Your question', heading: sensitive ? 'STAY INFORMED' : 'YOUR TAKE?', on: !sensitive, body: sensitive ? '' : QUESTIONS[0], bodyIdeas: QUESTIONS }),
+    slideOf({ label: 'Your question', heading: sensitive ? 'STAY INFORMED' : 'YOUR TAKE?', big: true, on: !sensitive, body: sensitive ? '' : QUESTIONS[0], bodyIdeas: QUESTIONS }),
+    slideOf({ label: 'End slide', heading: 'FOLLOW FOR MORE', big: true, body: `Follow ${handle} for news that matters`, bodyIdeas: [`Follow ${handle} for news that matters`, 'Save this post 📌 Share it with someone 📤', `Daily updates — ${handle}`] }),
   ]);
+  /** pictures for this post: ones you found (web / TMDB) and your uploads */
+  const [pics, setPics] = useState<Pic[]>([]);
+  const [finding, setFinding] = useState(false);
+  /** found pictures: the first becomes the cover photo (if none), the rest go behind slides that have none */
+  const applyPics = (picks: Pic[]) => {
+    if (!picks.length) return;
+    setPics(ps => [...ps, ...picks.filter(p => !ps.some(x => x.url === p.url))]);
+    let rest = picks;
+    if (!photo) { setPhoto(picks[0].url); rest = picks.slice(1); }
+    setSlides(ss => {
+      let k = 0;
+      return ss.map(x => (x.big || x.gallery || x.image || x.bg || k >= rest.length ? (x.gallery && !x.gallery.length && rest.length ? { ...x, gallery: rest.slice(0, 4) } : x) : { ...x, bg: rest[k++].url }));
+    });
+  };
   const extraRender = useRef<(() => Promise<Blob[]>) | null>(null);
   const shownSlides = carousel ? filledSlides(slides) : [];
   const slideOfKind = (h: string) => shownSlides.find(x => x.heading === h);
   const [show, setShow] = useState({ label: true, source: true, date: true, question: !sensitive, emoji: !sensitive, handle: true });
-  const [photo, setPhoto] = useState<string | null>(null);
   const [themeId, setThemeId] = useState(() => (sensitive ? 'documentary' : freshEveryPost() ? surpriseTheme().id : 'brand'));
   const theme = presetById(themeId) || THEME_PRESETS[0];
   const [checked, setChecked] = useState(false);
@@ -176,7 +201,7 @@ export function NewsPostMaker({ story, handle, onClose }: { story: Story; handle
             {carousel && (
               <section className="space-y-1.5">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Slides 2+ — tick, write, or click an idea in (empty slides are left out)</h3>
-                <ExtraSlidesEditor slides={slides} onChange={setSlides} photoHint="Your own photo or screenshot (news photos belong to their agencies)" />
+                <ExtraSlidesEditor slides={slides} onChange={setSlides} pictures={pics} onFind={() => setFinding(true)} photoHint="Your own photo or screenshot (news photos belong to their agencies)" />
               </section>
             )}
             {!carousel && <section className="space-y-1.5">
@@ -198,9 +223,11 @@ export function NewsPostMaker({ story, handle, onClose }: { story: Story; handle
               {!sensitive && <button onClick={() => { const t = surpriseTheme(); setThemeId(t.id); rememberTheme(t.id); }} className="rounded-md bg-gradient-to-r from-fuchsia-600 to-indigo-600 px-2 py-1 text-white">🎲 Surprise</button>}
               <label className="flex cursor-pointer items-center gap-1 rounded-md bg-slate-800 hover:bg-slate-700 px-2 py-1" title="Your own photo (news photos belong to their agencies)">
                 <ImagePlus className="w-3.5 h-3.5" /> {photo ? 'Change photo' : 'Your photo'}
-                <input type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) { if (photo) URL.revokeObjectURL(photo); setPhoto(URL.createObjectURL(f)); } }} />
+                <input type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) { const u = URL.createObjectURL(f); setPhoto(u); setPics(ps => [...ps, { url: u, label: 'Your photo' }]); } }} />
               </label>
-              {photo && <button onClick={() => { URL.revokeObjectURL(photo); setPhoto(null); }} className="text-slate-500 hover:text-white">Remove photo</button>}
+              {photo && <button onClick={() => setPhoto(null)} className="text-slate-500 hover:text-white">Remove photo</button>}
+              <button onClick={() => setFinding(true)} className="rounded-md bg-gradient-to-r from-sky-700 to-indigo-700 px-2 py-1 text-white">🔎 Find pictures</button>
+              {pics.length > 0 && <span className="flex items-center gap-1">Cover: {pics.slice(0, 8).map(p => <button key={p.url} onClick={() => setPhoto(p.url)} className={`rounded overflow-hidden border-2 ${photo === p.url ? 'border-indigo-500' : 'border-transparent'}`}><img src={/^(blob|data):/.test(p.url) ? p.url : proxied(p.url)!} alt="" className="h-8 w-auto" /></button>)}</span>}
             </section>
             <section className="space-y-1.5">
               <div className="flex items-center gap-2">
@@ -230,7 +257,7 @@ export function NewsPostMaker({ story, handle, onClose }: { story: Story; handle
                 {libSpec && <div style={{ position: 'absolute', inset: 0, zIndex: 50 }}><CoverArt spec={libSpec} domain={DOMAINS.news} c={coverContent} /></div>}
                 {photo && (
                   <>
-                    <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 700, overflow: 'hidden' }}><img src={photo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', filter: theme.imageFilter }} /></div>
+                    <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 700, overflow: 'hidden' }}><img src={/^(blob|data):/.test(photo) ? photo : proxied(photo)!} alt="" crossOrigin={/^(blob|data):/.test(photo) ? undefined : 'anonymous'} style={{ width: '100%', height: '100%', objectFit: 'cover', filter: theme.imageFilter }} /></div>
                     <div style={{ position: 'absolute', left: 0, right: 0, top: 420, height: 300, background: `linear-gradient(180deg, transparent, ${theme.bg[0]})` }} />
                   </>
                 )}
@@ -265,6 +292,11 @@ export function NewsPostMaker({ story, handle, onClose }: { story: Story; handle
           </div>
         </div>
       </div>
+      {finding && (
+        <PhotoPicker title={story.trend?.term || headline.slice(0, 60)} slotsLeft={10}
+          load={q => trendsApi.pictures(q || story.trend?.term || story.title) as Promise<ImageResults>}
+          onAdd={picks => { applyPics(picks); setFinding(false); }} onClose={() => setFinding(false)} />
+      )}
       {libOpen && <CoverPicker domain="news" content={coverContent} current={lib?.spec || null} onPick={c => setLib(c.spec ? c : null)} onClose={() => setLibOpen(false)} />}
       {reel && <ReelMaker target={reel ? reel.target : undefined} autoMake={!!reel && reel.auto} renderImages={renderAll} caption={caption} slideCount={total} title={headline.slice(0, 90)} handle={handle} accent={theme.accent} kind="news-reel" releaseId={`news:${story.id}`} slug={`news-${story.id}`} films={[]} youtube={{ kind: 'news', slideTexts: carousel ? [headline, ...shownSlides.map(x => [x.heading, x.body, ...x.bullets].filter(Boolean).join(' — '))] : [headline, ...points], facts: story.headlines.map(h => ({ text: h.text, source: h.outlet, url: h.url })), pictures: [{ slide: 1, status: pictureStatus(photo) }, ...shownSlides.map((x, i) => ({ slide: i + 2, status: pictureStatus(x.image || null) }))] }} onClose={() => setReel(false)} />}
     </div>,

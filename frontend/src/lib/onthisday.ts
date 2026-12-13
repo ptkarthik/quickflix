@@ -71,8 +71,34 @@ async function json<T>(res: Response): Promise<T> {
   return body as T;
 }
 
+/** Awards, career, box office, cast, bio and pictures — each from Wikidata / Wikipedia / TMDB (never AI). */
+export interface Award { name: string; year: number | null; for: string | null }
+export interface DayFacts {
+  bio: { text: string; url: string } | null;
+  awards: Award[];
+  nominations: Award[];
+  birthplace: string | null;
+  debut: { title: string; year: number } | null;
+  credits: number | null;
+  tagline: string | null;
+  runtime: number | null;
+  budget: string | null;
+  boxOffice: string | null;
+  basedOn: string | null;
+  cast: Array<{ name: string; character: string | null; photo: string | null }>;
+  crew: Array<{ job: string; name: string }>;
+  pictures: Array<{ path: string; label: string; kind: 'still' | 'poster' | 'photo' }>;
+  sources: string[];
+}
+/** "Dadasaheb Phalke Award (2019)" */
+export const awardLine = (a: Award) => `${a.name}${a.year ? ` (${a.year})` : ''}${a.for ? ` — ${a.for}` : ''}`;
+
 export const onThisDayApi = {
   get: (date: string) => apiFetch(`/onthisday?date=${date}`).then(r => json<DayData>(r)),
+  facts: (q: { type: 'person'; qid: string; tmdbId?: number | null } | { type: 'film'; kind: 'movie' | 'tv'; tmdbId: number; imdbId?: string | null }) => {
+    const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)]));
+    return apiFetch(`/onthisday/facts?${p}`, undefined, 0).then(r => json<DayFacts>(r));
+  },
   refresh: (date: string) => apiFetch(`/onthisday/refresh?date=${date}`, { method: 'POST' }, 0).then(r => json<{ queued: string }>(r)),
 };
 

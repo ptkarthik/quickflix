@@ -117,6 +117,14 @@ export class OttMediaService {
     return { query: webQuery, tmdb, official, web: web.images, webError: web.error };
   }
 
+  /** Pictures for anything (a news story, a person): TMDB art when you name a TMDB title, plus web results. */
+  async searchImages(query: string, tmdbId?: number | null, type: 'movie' | 'tv' = 'movie') {
+    const q = (query || '').trim().slice(0, 120);
+    if (!q) throw new NotFoundException('Type what to search for');
+    const [tmdb, web] = await Promise.all([tmdbId ? this.tmdbImages(tmdbId, type, null, null) : Promise.resolve([]), this.webImages(q)]);
+    return { query: q, tmdb, official: [] as ImageOption[], web: web.images, webError: web.error };
+  }
+
   /** A cinema film in the shape the image search needs (theatrical films are always movies, no platform). */
   private async cinemaAsRelease(id: string) {
     const c = await this.prisma.cinemaRelease.findUnique({ where: { id }, include: { evidence: true } });

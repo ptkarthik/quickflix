@@ -83,6 +83,12 @@ export class OttController {
   }
 
   /** Image choices for a post: exact TMDB art, official trailer thumbnails, web (Bing) results. ?q= overrides the web search. */
+  /** GET /ott/images/search?q=… — pictures for a story or person (web + optional TMDB title) */
+  @Get('images/search')
+  searchImages(@Query('q') q: string, @Query('tmdbId') tmdbId?: string, @Query('type') type?: string) {
+    return this.media.searchImages(q, Number(tmdbId) || null, type === 'tv' ? 'tv' : 'movie');
+  }
+
   @Get('releases/:id/images')
   images(@Param('id') id: string, @Query('q') q?: string) {
     return this.media.imageOptions(id, q);

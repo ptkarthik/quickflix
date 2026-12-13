@@ -11,6 +11,12 @@ export class OnThisDayController {
     return this.svc.get(date);
   }
 
+  /** GET /onthisday/facts?type=person&qid=Q..&tmdbId=.. | ?type=film&kind=movie&tmdbId=..&imdbId=tt.. → awards, career, box office, bio, pictures */
+  @Get('facts')
+  facts(@Query('type') type?: string, @Query('qid') qid?: string, @Query('tmdbId') tmdbId?: string, @Query('imdbId') imdbId?: string, @Query('kind') kind?: string) {
+    return this.svc.facts({ type, qid, tmdbId, imdbId, kind });
+  }
+
   /** POST /onthisday/refresh?date=YYYY-MM-DD → fetch that day again from Wikidata + TMDB. */
   @Post('refresh')
   refresh(@Query('date') date?: string) {

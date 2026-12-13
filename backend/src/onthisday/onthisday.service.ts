@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   Credit, Event, Scope, WdPerson, indiaDatesQuery, industryOf, isMilestone, knownFor, parseDateParam, parseIndiaDates, parsePeople, peopleQuery, yearsSince,
 } from './onthisday.util';
+import { DayFacts, awardsQuery, careerOf, emptyFacts, filmInfoQuery, parseAwards, parseFilmInfo, personInfoQuery, shortBio } from './onthisday.facts';
 
 const DIR = path.join(process.cwd(), 'data', 'onthisday');
 const STALE_DAYS = 14;
@@ -107,6 +108,105 @@ export class OnThisDayService implements OnApplicationBootstrap, OnModuleDestroy
       await new Promise(res => setTimeout(res, 1500 * (attempt + 1)));
     }
     return null;
+  }
+
+  /** First sentences of an English Wikipedia article (free REST API). */
+  private async wikiBio(articleUrl: string | null): Promise<DayFacts['bio']> {
+    if (!articleUrl) return null;
+    const title = decodeURIComponent(articleUrl.split('/wiki/')[1] || '');
+    if (!title) return null;
+    const r = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15000) }).catch(() => null);
+    const j: any = r?.ok ? await r.json().catch(() => null) : null;
+    const text = shortBio(j?.extract || '');
+    return text ? { text, url: articleUrl } : null;
+  }
+
+  /**
+   * GET /onthisday/facts — awards, nominations, career numbers, box office, cast, bio and pictures for one
+   * person or film. Cached 14 days. Each part is optional: a failed source just leaves its part empty.
+   */
+  async facts(q: { type?: string; qid?: string; tmdbId?: string; imdbId?: string; kind?: string }): Promise<DayFacts> {
+    const person = q.type === 'person';
+    const tmdbId = Number(q.tmdbId) || null;
+    const kind = q.kind === 'tv' ? 'tv' : 'movie';
+    if (person ? !/^Q\d+$/.test(q.qid || '') : !tmdbId) throw new BadRequestException(person ? 'qid (Wikidata id) needed' : 'tmdbId needed');
+    if (q.imdbId && !/^tt\d+$/.test(q.imdbId)) throw new BadRequestException('bad imdbId');
+    const key = person ? `person-${q.qid}` : `${kind}-${tmdbId}`;
+    const file = path.join(DIR, 'facts', `${key}.json`);
+    try {
+      const c = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (Date.now() - new Date(c.fetchedAt).getTime() < STALE_DAYS * 86400000) return c.facts;
+    } catch { /* not cached */ }
+
+    const f = emptyFacts();
+    const src = new Set<string>();
+    const safe = async <T>(p: Promise<T>): Promise<T | null> => p.catch(e => { this.logger.warn(`[OnThisDay facts] ${key}: ${(e as Error).message}`); return null; });
+    if (person) {
+      const subj = `wd:${q.qid}`;
+      const [won, nom, info, t, tagged] = await Promise.all([
+        safe(this.sparql(awardsQuery(subj, 'P166'), 30000)),
+        safe(this.sparql(awardsQuery(subj, 'P1411'), 30000)),
+        safe(this.sparql(personInfoQuery(q.qid!), 30000)),
+        tmdbId ? this.tmdb(`person/${tmdbId}?append_to_response=combined_credits,images`) : Promise.resolve(null),
+        tmdbId ? this.tmdb(`person/${tmdbId}/tagged_images`) : Promise.resolve(null),
+      ]);
+      f.awards = parseAwards(won);
+      f.nominations = parseAwards(nom);
+      if (f.awards.length || f.nominations.length) src.add('Wikidata');
+      const b = (info as any)?.results?.bindings?.[0];
+      f.birthplace = b?.placeLabel?.value && !/^Q\d+$/.test(b.placeLabel.value) ? b.placeLabel.value : null;
+      if (f.birthplace) src.add('Wikidata');
+      f.bio = await safe(this.wikiBio(b?.article?.value || null));
+      if (f.bio) src.add('Wikipedia');
+      if (t) {
+        const c = careerOf(t.combined_credits);
+        f.credits = c.credits || null;
+        f.debut = c.debut;
+        src.add('TMDB');
+        f.pictures.push(...(t.images?.profiles || []).slice(0, 10).map((i: any) => ({ path: i.file_path, label: t.name, kind: 'photo' as const })));
+        // stills they're tagged in, then their best-known titles' stills
+        f.pictures.push(...(tagged?.results || []).filter((i: any) => i.image_type === 'backdrop' || i.aspect_ratio > 1.3).slice(0, 12).map((i: any) => ({ path: i.file_path, label: i.media?.title || i.media?.name || t.name, kind: 'still' as const })));
+        f.pictures.push(...knownFor(t.combined_credits, 10).flatMap(k => [k.backdrop ? { path: k.backdrop, label: k.title, kind: 'still' as const } : null, k.poster ? { path: k.poster, label: `${k.title} poster`, kind: 'poster' as const } : null]).filter(Boolean) as DayFacts['pictures']);
+      }
+    } else {
+      const [t, info] = await Promise.all([
+        this.tmdb(`${kind}/${tmdbId}?append_to_response=credits,images,external_ids&include_image_language=en,null,hi,ta,te,ml,kn`),
+        q.imdbId ? safe(this.sparql(filmInfoQuery(q.imdbId), 30000)) : Promise.resolve(null),
+      ]);
+      const imdb = q.imdbId || t?.external_ids?.imdb_id || t?.imdb_id || null;
+      const wd = parseFilmInfo(info ?? (imdb && imdb !== q.imdbId ? await safe(this.sparql(filmInfoQuery(imdb), 30000)) : null));
+      if (wd.qid) {
+        const [won, nom] = await Promise.all([safe(this.sparql(awardsQuery(`wd:${wd.qid}`, 'P166'), 30000)), safe(this.sparql(awardsQuery(`wd:${wd.qid}`, 'P1411'), 30000))]);
+        f.awards = parseAwards(won);
+        f.nominations = parseAwards(nom);
+      }
+      f.boxOffice = wd.boxOffice;
+      f.budget = wd.budget;
+      f.basedOn = wd.basedOn;
+      if (wd.qid) src.add('Wikidata');
+      f.bio = await safe(this.wikiBio(wd.article));
+      if (f.bio) src.add('Wikipedia');
+      if (t) {
+        src.add('TMDB');
+        f.tagline = t.tagline || null;
+        f.runtime = t.runtime || t.episode_run_time?.[0] || null;
+        f.cast = (t.credits?.cast || []).slice(0, 8).map((c: any) => ({ name: c.name, character: c.character || null, photo: c.profile_path || null }));
+        const jobs = ['Director', 'Original Music Composer', 'Music', 'Director of Photography', 'Screenplay', 'Writer', 'Producer', 'Editor'];
+        const crew = (t.credits?.crew || []).filter((c: any) => jobs.includes(c.job)).sort((a: any, b: any) => jobs.indexOf(a.job) - jobs.indexOf(b.job));
+        const seen = new Set<string>();
+        f.crew = crew.filter((c: any) => { const k = `${c.job}|${c.name}`; if (seen.has(k) || seen.size >= 6) return false; seen.add(k); return true; }).map((c: any) => ({ job: c.job === 'Original Music Composer' ? 'Music' : c.job === 'Director of Photography' ? 'Cinematography' : c.job, name: c.name }));
+        if (!f.crew.length && t.created_by?.length) f.crew = t.created_by.slice(0, 2).map((c: any) => ({ job: 'Created by', name: c.name }));
+        f.pictures.push(...(t.images?.backdrops || []).slice(0, 16).map((i: any) => ({ path: i.file_path, label: i.iso_639_1 ? 'Still (with title)' : 'Still', kind: 'still' as const })));
+        f.pictures.push(...(t.images?.posters || []).slice(0, 6).map((i: any) => ({ path: i.file_path, label: 'Poster', kind: 'poster' as const })));
+        f.pictures.push(...f.cast.filter(c => c.photo).slice(0, 6).map(c => ({ path: c.photo!, label: c.name, kind: 'photo' as const })));
+      }
+    }
+    const seenPic = new Set<string>();
+    f.pictures = f.pictures.filter(p => p.path && !seenPic.has(p.path) && !!seenPic.add(p.path));
+    f.sources = [...src];
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ fetchedAt: new Date().toISOString(), facts: f }));
+    return f;
   }
 
   private async enrich(p: WdPerson, event: Event): Promise<Person> {

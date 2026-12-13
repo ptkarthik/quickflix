@@ -24,6 +24,10 @@ export const trendsApi = {
   list: (q: { scope: string; category?: string; sensitive?: boolean }) =>
     apiFetch(`/trends?${new URLSearchParams({ scope: q.scope, ...(q.category ? { category: q.category } : {}), ...(q.sensitive ? { sensitive: 'true' } : {}) })}`).then(r => json<TrendsData>(r)),
   refresh: () => apiFetch('/trends/refresh', { method: 'POST' }, 0).then(r => json<TrendsData>(r)),
+  /** pictures for a story (web search; TMDB art too when you give a TMDB title) */
+  pictures: (q: string, tmdbId?: number | null) =>
+    apiFetch(`/ott/images/search?${new URLSearchParams({ q, ...(tmdbId ? { tmdbId: String(tmdbId) } : {}) })}`, undefined, 0)
+      .then(r => json<{ query: string; tmdb: Array<{ url: string; thumb: string; label?: string; source: string }>; official: Array<{ url: string; thumb: string; label?: string; source: string }>; web: Array<{ url: string; thumb: string; label?: string; source: string }>; webError?: string }>(r)),
 };
 
 export const ago = (iso: string | null) => {
