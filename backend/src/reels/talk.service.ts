@@ -17,6 +17,7 @@ import { Upload, placeUpload } from './upload.util';
 import {
   BrollKind, CAP_POSITIONS, CapPos, Silence, TalkFun, TALK_LAYOUTS, TALK_PROMPT, TALK_TRANSITIONS, TalkLayout, TalkPlan, TalkSegment, TalkTransition,
   CAPTION_BAND, analyseArgs, pauseFilter, buildPieces, cleanPlan, clipPieceArgs, finalArgs, joinList, joinListArgs, outroArgs, gifMoments, markRepeats, noiseFloor, parseLooseJson, parseSilences, splitGeometry, pieceArgs, piecesSeconds, snapToPauses,
+  TalkWant, WANT_ALL, readWant, wantNote, wantsFun,
 } from './talk-reel.util';
 import { FUN_FROM_TEXT, appendAfter, missedSpeech, planFromPauses, planFromTranscript } from './backup-plan.util';
 import { MOOD_IDS } from './fun.util';
@@ -27,7 +28,7 @@ const MAX_SECONDS = 180; // Instagram Reels can be 3 minutes
 const SESSION_MS = 3 * 3600_000;
 const VIDEO_EXT = ['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.3gp'];
 
-interface Session { dir: string; video: string; duration: number; silences: Silence[]; created: number; /** HDR phone video → converted to normal colours */ hdr?: boolean; /** what the director pass needs again when you change the tone */ ctx?: { plan: TalkPlan; raw: TalkFun[]; facts: FilmFacts[]; script: 'latin' | 'native'; gifs: number; clips?: number } }
+interface Session { dir: string; video: string; duration: number; silences: Silence[]; created: number; /** HDR phone video → converted to normal colours */ hdr?: boolean; /** what the director pass needs again when you change the tone */ ctx?: { plan: TalkPlan; raw: TalkFun[]; facts: FilmFacts[]; script: 'latin' | 'native'; gifs: number; clips?: number; want?: TalkWant } }
 
 
 /** "Smart edit": your own talking video → transcript + plan (Gemini) → cut, cutaways, captions → Reel. */
@@ -84,13 +85,17 @@ export class TalkService {
    * The director pass: a second AI call (text only) that knows each film's genre + synopsis, reads the whole talk,
    * decides the Reel's tone and where reactions go — then the tone rules (code) keep only what fits, and GIFs are picked.
    */
-  private async direct(plan: TalkPlan, raw: TalkFun[], facts: FilmFacts[], script: 'latin' | 'native', duration: number, gifs: number, force?: Tone, clips = 2) {
+  private async direct(plan: TalkPlan, raw: TalkFun[], facts: FilmFacts[], script: 'latin' | 'native', duration: number, gifs: number, force?: Tone, clips = 2, want: TalkWant = WANT_ALL) {
     let tone: Tone | null = force || null;
     let why = force ? 'chosen by you' : '';
-    let moments = raw;
+    // every reaction part turned off → no moments at all, and the director AI isn't asked for any
+    const ask = wantsFun(want);
+    let moments = ask ? raw : [];
     let by = 'rules';
-    try {
-      const { text, model } = await this.ai.generateParts([{ text: DIRECTOR_PROMPT({ films: facts, sentences: plan.sentences, language: plan.language, script, forceTone: force }) }], {
+    if (!want.gifs) gifs = 0;
+    if (!want.clips) clips = 0;
+    if (ask) try {
+      const { text, model } = await this.ai.generateParts([{ text: DIRECTOR_PROMPT({ films: facts, sentences: plan.sentences, language: plan.language, script, forceTone: force, note: wantNote(want) }) }], {
         json: true, maxTokens: 12000, temperature: 0.3, prefer: ['gemini-3.6-flash', 'gemini-3.7-flash', 'gemini-3.5-flash', 'gemini-3-flash-preview'], timeoutMs: 60000,
         accept: t => !!readDirector(parseLooseJson(t), duration),
       });
@@ -115,6 +120,7 @@ export class TalkService {
     // the tone's built-in sound only when you have none for that mood
     const usedSounds = new Set<string>();
     for (const f of fun) {
+      if (!want.sounds) { f.sound = ''; continue; } // sound effects turned off
       if (f.sound === '' && (f.strength || 1) < 2) continue; // the tone keeps this one quiet
       const own = this.fun.soundFor(f.mood, usedSounds);
       if (own) f.sound = own;
@@ -146,12 +152,12 @@ export class TalkService {
   async retone(token: string, tone: unknown) {
     const s = this.sessions.get(token);
     if (!s?.ctx) throw new GoneException('SESSION_GONE');
-    const d = await this.direct(s.ctx.plan, s.ctx.raw, s.ctx.facts, s.ctx.script, s.duration, s.ctx.gifs, isTone(tone) ? tone : undefined, s.ctx.clips);
+    const d = await this.direct(s.ctx.plan, s.ctx.raw, s.ctx.facts, s.ctx.script, s.duration, s.ctx.gifs, isTone(tone) ? tone : undefined, s.ctx.clips, s.ctx.want);
     this.logger.log(`[Talk] tone → ${d.tone} (${d.by}): ${d.fun.length} moments, ${d.gifs} GIFs`);
     return { fun: d.fun, tone: d.tone, toneWhy: d.why };
   }
 
-  async analyze(video: Upload, opts: { films?: unknown; script?: unknown; clean?: unknown; fun?: unknown; gifs?: unknown; tone?: unknown; clips?: unknown }) {
+  async analyze(video: Upload, opts: { films?: unknown; script?: unknown; clean?: unknown; fun?: unknown; gifs?: unknown; tone?: unknown; clips?: unknown; want?: unknown }) {
     if (!FFMPEG) throw new ServiceUnavailableException('ffmpeg is not installed (npm i ffmpeg-static in backend).');
     this.sweep();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'talk-'));
@@ -180,6 +186,8 @@ export class TalkService {
       }
       const films = (Array.isArray(opts.films) ? opts.films : []).map(f => String(f).slice(0, 80)).slice(0, 20);
       const script = opts.script === 'native' ? 'native' : 'latin';
+      /** what you ticked (captions, hook, stickers, sounds, GIFs, meme clips) — the AI is told to leave out the rest */
+      const want = readWant(opts.want);
       let plan: TalkPlan;
       let model: string;
       /** which way the plan was made: Gemini listened / the backup speech-to-text / no AI (cut at pauses) */
@@ -187,7 +195,7 @@ export class TalkService {
       try {
         if (!process.env.GEMINI_API_KEY) throw new ServiceUnavailableException('no Gemini key');
         const g = await this.ai.generateParts(
-          [{ text: TALK_PROMPT(films, script) }, { inline_data: { mime_type: 'audio/mp3', data: fs.readFileSync(mp3).toString('base64') } }],
+          [{ text: TALK_PROMPT(films, script, want) }, { inline_data: { mime_type: 'audio/mp3', data: fs.readFileSync(mp3).toString('base64') } }],
           {
             json: true, maxTokens: 60000, temperature: 0.2, prefer: ['gemini-3.5-flash', 'gemini-3-flash-preview'], timeoutMs: 180000,
             // an answer without any sentences (or not JSON at all) → try the next model
@@ -202,7 +210,7 @@ export class TalkService {
         // the AI sometimes stops writing early (only the first part of the talk) — fill in what it left out
         const lost = missedSpeech(plan, silences, info.duration);
         if (lost > 3) {
-          const fill = await this.backupPlan(mp3, films, script, info.duration, silences, plan.sentences[plan.sentences.length - 1].end);
+          const fill = await this.backupPlan(mp3, films, script, info.duration, silences, plan.sentences[plan.sentences.length - 1].end, want);
           const added = appendAfter(plan, fill.plan, plan.sentences[plan.sentences.length - 1].end);
           this.logger.warn(`[Talk] ${model} left out ~${lost.toFixed(0)} s of talk at the end → ${added} sentence(s) added by ${fill.model}`);
           if (added) model = `${model} + ${fill.model}`;
@@ -210,7 +218,7 @@ export class TalkService {
       } catch (e) {
         // Gemini can't listen right now → the backups, so the smart edit keeps working
         this.logger.warn(`[Talk] Gemini couldn’t make the plan (${(e as Error).message}) — using the backup`);
-        const b = await this.backupPlan(mp3, films, script, info.duration, silences);
+        const b = await this.backupPlan(mp3, films, script, info.duration, silences, undefined, want);
         ({ plan, model, backup } = b);
         if (!plan.sentences.length) throw new BadRequestException('No speech was found in this video.');
       }
@@ -218,18 +226,21 @@ export class TalkService {
       // the app's own check for repeated lines / false starts — catches what the AI let through
       plan.sentences = markRepeats(snapToPauses(plan.sentences, silences));
       const drops = plan.sentences.filter(s => !s.keep).length;
+      // whatever the AI still wrote for a part you turned off is left out
+      if (!want.captions) plan.captions = [];
+      if (!want.hook) plan.hook = '';
       // the director: tone of the Reel (from the films' genres + what you say) → reactions that fit it → GIFs
       const wantGifs = clamp(opts.gifs, 0, 12, 5);
       const facts = await this.filmTrailers.facts(films).catch(() => []);
       const rawFun = plan.fun;
       const wantClips = clamp(opts.clips, 0, 6, 2);
-      const d = await this.direct(plan, rawFun, facts, script, info.duration, wantGifs, isTone(opts.tone) ? opts.tone : undefined, wantClips);
+      const d = await this.direct(plan, rawFun, facts, script, info.duration, wantGifs, isTone(opts.tone) ? opts.tone : undefined, wantClips, want);
       plan.fun = d.fun;
       plan.tone = d.tone;
       plan.toneWhy = d.why;
       const gifs = d.gifs;
       const token = crypto.randomBytes(12).toString('hex');
-      this.sessions.set(token, { dir, video: file, duration: info.duration, silences, created: Date.now(), hdr: !!info.hdr, ctx: { plan: { ...plan, fun: [] }, raw: rawFun, facts, script, gifs: wantGifs, clips: wantClips } });
+      this.sessions.set(token, { dir, video: file, duration: info.duration, silences, created: Date.now(), hdr: !!info.hdr, ctx: { plan: { ...plan, fun: [] }, raw: rawFun, facts, script, gifs: wantGifs, clips: wantClips, want } });
       this.logger.log(`[Talk] analysed ${info.duration.toFixed(1)} s with ${model}: ${plan.sentences.length} sentences (${drops} to drop — ${aiDrops} by the AI, ${drops - aiDrops} by the app), ${plan.captions.length} captions, tone ${plan.tone} (${d.by}), ${plan.fun.length} moments (${gifs} GIFs, ${d.clips} clips), ${silences.length} pauses, noise ${noise ? `${noise.before} → ${noise.after} dB` : '?'}`);
       return { token, duration: info.duration, model, backup, cleanUsed, hdr: !!info.hdr, plan, silences, noise, drops: { ai: aiDrops, app: drops - aiDrops } };
     } catch (e) {
@@ -242,13 +253,15 @@ export class TalkService {
    * The smart edit without Gemini: the backup speech-to-text (words + times, then the app finds films, captions and
    * retakes itself; a text AI adds reactions if one answers) — or, with no AI at all, parts cut at your pauses.
    */
-  private async backupPlan(mp3: string, films: string[], script: 'latin' | 'native', duration: number, silences: ReturnType<typeof parseSilences>, fillFrom?: number): Promise<{ plan: TalkPlan; model: string; backup: 'speech' | 'pauses' }> {
+  private async backupPlan(mp3: string, films: string[], script: 'latin' | 'native', duration: number, silences: ReturnType<typeof parseSilences>, fillFrom?: number, want: TalkWant = WANT_ALL): Promise<{ plan: TalkPlan; model: string; backup: 'speech' | 'pauses' }> {
     const tr = await this.ai.transcribe(fs.readFileSync(mp3), 'voice.mp3').catch(() => null);
     if (tr && tr.segments.length) {
       const plan = planFromTranscript(tr, films, duration);
       if (fillFrom != null) return { plan, model: tr.model, backup: 'speech' };
+      // nothing to ask the text AI for (no reactions, no hook wanted) → skip it
+      if (!wantsFun(want) && !want.hook) return { plan, model: `${tr.model} (backup)`, backup: 'speech' };
       try {
-        const { text } = await this.ai.generate(FUN_FROM_TEXT(plan, films, script, MOOD_IDS), { json: true, maxTokens: 4000, temperature: 0.4 });
+        const { text } = await this.ai.generate(FUN_FROM_TEXT(plan, films, script, MOOD_IDS, wantNote(want)), { json: true, maxTokens: 4000, temperature: 0.4 });
         const j = parseLooseJson(text) as { hook?: unknown; fun?: unknown } | null;
         plan.fun = cleanPlan({ sentences: [], captions: [], fun: j?.fun }, duration, films.length).fun;
         if (typeof j?.hook === 'string' && j.hook.trim()) plan.hook = j.hook.trim().slice(0, 60);

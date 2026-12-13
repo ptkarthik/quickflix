@@ -267,7 +267,48 @@ export function analyseArgs(video: string, mp3: string, clean = '', model: strin
     '-map', '[out]', '-ac', '1', '-ar', '16000', '-b:a', '32k', mp3];
 }
 
-export const TALK_PROMPT = (films: string[], script: 'latin' | 'native') => `You are the assistant of a video editor. The audio is a creator talking to camera for an Instagram Reel about films / series.
+/** What the creator ticked for the smart edit. Off = the AI is told not to make it, and the app leaves it out of the Reel. */
+export interface TalkWant {
+  /** your words on screen */
+  captions: boolean;
+  /** the on-screen hook title for the first seconds */
+  hook: boolean;
+  /** animated stickers / emoji + reaction words */
+  reactions: boolean;
+  /** sound effects */
+  sounds: boolean;
+  /** reaction GIFs */
+  gifs: boolean;
+  /** your meme clips cut in */
+  clips: boolean;
+}
+export const WANT_ALL: TalkWant = { captions: true, hook: true, reactions: true, sounds: true, gifs: true, clips: true };
+export function readWant(v: unknown): TalkWant {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  const out = { ...WANT_ALL };
+  for (const k of Object.keys(out) as Array<keyof TalkWant>) if (o[k] === false) out[k] = false;
+  return out;
+}
+/** any of the "funny moment" parts on → the AI looks for moments */
+export const wantsFun = (w: TalkWant) => w.reactions || w.sounds || w.gifs || w.clips;
+/** The lines added to every AI prompt so it does not make what the creator turned off. '' when everything is on. */
+export function wantNote(w: TalkWant): string {
+  const off: string[] = [];
+  if (!w.captions) off.push('captions (return "captions": [])');
+  if (!w.hook) off.push('the hook title (return "hook": "")');
+  if (!wantsFun(w)) off.push('all reactions / funny moments (return "fun": [] — no stickers, no sounds, no GIFs, no meme clips)');
+  else {
+    if (!w.reactions) off.push('animated stickers and on-screen reaction words');
+    if (!w.sounds) off.push('sound effects');
+    if (!w.gifs) off.push('reaction GIFs');
+    if (!w.clips) off.push('meme clips');
+  }
+  if (!off.length) return '';
+  const on = wantsFun(w) ? [w.reactions && 'stickers / reaction words', w.sounds && 'sound effects', w.gifs && 'reaction GIFs', w.clips && 'meme clips'].filter(Boolean) : [];
+  return `\nIMPORTANT — the creator has turned these OFF for this Reel. Do NOT make or suggest them: ${off.join('; ')}.${on.length && on.length < 4 ? ` Moments are only used for: ${on.join(', ')}.` : ''}`;
+}
+
+export const TALK_PROMPT = (films: string[], script: 'latin' | 'native', want: TalkWant = WANT_ALL) => `You are the assistant of a video editor. The audio is a creator talking to camera for an Instagram Reel about films / series.
 ${films.length ? `The post is about these titles (index: title):\n${films.map((f, i) => `${i + 1}: ${f}`).join('\n')}` : 'No title list was given.'}
 
 Return ONLY JSON, no markdown:
@@ -288,7 +329,7 @@ Rules:
 - "fun": EVERY moment where a meme-style reaction (an animated emoji + a sound effect + a reaction word) could make the Reel more fun to watch — be generous, short-form editors add one every few seconds: jokes, sarcasm, exaggeration, a shocking fact, a twist, strong praise, disappointment, something scary / sad / romantic, a number or box-office fact, a rhetorical question, an emphasised word, a dramatic pause. "at" = the second right AFTER the punchline / key word is said. "mood" is one of: ${MOOD_IDS.join(', ')}. "strength": 3 = a big laugh / big reveal, 2 = a clear reaction, 1 = a small accent. "text" = a 1–3 word reaction caption in the creator's style${script === 'latin' ? ' (Tanglish is fine, e.g. "Vera level", "Mokka", "Ayyo")' : ''}. At least 1.5 s apart; aim for roughly one every 3–4 seconds of speech (fewer only if the talk is very serious).
 - In "fun", "gif" = a 2–3 word search phrase for a well-known Indian reaction GIF that fits that moment (Tamil / Indian comedy and film reactions first: e.g. "vadivelu laugh", "santhanam comedy", "rajinikanth style", "brahmanandam shock", "indian aunty shocked", "bollywood crying").
 - Retakes matter a lot: the creator often says a line, stumbles, and says it again. Whenever words are started and then restarted, put the abandoned part in its OWN sentence with keep=false — even when it is only two or three words — so it can be cut out. Compare each sentence with the next ones: if the same thing is said again, only the last complete version has keep=true.
-- Never invent words that were not spoken.`;
+- Never invent words that were not spoken.${wantNote(want)}`;
 
 /** 9:16 "cover" scale for any input + optional zoom factor. */
 const cover = (zoom = 1) => `scale=${Math.round(W * zoom)}:${Math.round(H * zoom)}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H},setsar=1`;

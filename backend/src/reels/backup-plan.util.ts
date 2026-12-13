@@ -126,9 +126,9 @@ export function appendAfter(plan: TalkPlan, extra: TalkPlan, from: number): numb
 }
 
 /** For the text AI (Gemini or the backup): reactions + a hook from the transcript (it can't hear, it reads). */
-export const FUN_FROM_TEXT = (plan: TalkPlan, films: string[], script: 'latin' | 'native', moods: readonly string[]) => `A creator talks to camera for an Instagram Reel about films. Here is what they say, with times in seconds:
+export const FUN_FROM_TEXT = (plan: TalkPlan, films: string[], script: 'latin' | 'native', moods: readonly string[], note = '') => `A creator talks to camera for an Instagram Reel about films. Here is what they say, with times in seconds:
 ${plan.sentences.map(s => `[${s.start.toFixed(1)}-${s.end.toFixed(1)}] ${s.text}`).join('\n')}
 ${films.length ? `\nThe films: ${films.join(', ')}` : ''}
 
 Return ONLY JSON: {"hook": "on-screen hook for the first seconds, max 7 words${script === 'latin' ? ', Tamil words in English letters (Tanglish)' : ''}", "fun": [{"at": 7.4, "mood": "shock", "text": "WAIT WHAT?!", "why": "the twist", "strength": 3, "gif": "vadivelu shocked"}]}
-"fun" = moments for a meme-style reaction: jokes, sarcasm, exaggeration, shocking facts, strong praise, disappointment. "at" = the end time of that sentence. "mood" is one of: ${moods.join(', ')}. "strength" 1-3. "text" 1-3 words. "gif" = a 2-3 word search for a well-known Indian reaction GIF. At least 1.5 s apart, about one every 4 seconds.`;
+"fun" = moments for a meme-style reaction: jokes, sarcasm, exaggeration, shocking facts, strong praise, disappointment. "at" = the end time of that sentence. "mood" is one of: ${moods.join(', ')}. "strength" 1-3. "text" 1-3 words. "gif" = a 2-3 word search for a well-known Indian reaction GIF. At least 1.5 s apart, about one every 4 seconds.${note}`;

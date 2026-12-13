@@ -96,7 +96,7 @@ export function applyTone(fun: TalkFun[], tone: Tone): TalkFun[] {
 
 export interface FilmFacts { title: string; year?: string; genres: string[]; tagline?: string; overview?: string }
 
-export const DIRECTOR_PROMPT = (o: { films: FilmFacts[]; sentences: TalkSentence[]; language: string; script: 'latin' | 'native'; forceTone?: Tone }) => `You are the senior editor of an Indian (mostly Tamil) film-review Instagram channel. A junior editor transcribed the creator's talk. You decide the TONE of the Reel and where reactions go. Your reputation depends on taste: a reaction that doesn't match the feeling of the film ruins the Reel.
+export const DIRECTOR_PROMPT = (o: { films: FilmFacts[]; sentences: TalkSentence[]; language: string; script: 'latin' | 'native'; forceTone?: Tone; note?: string }) => `You are the senior editor of an Indian (mostly Tamil) film-review Instagram channel. A junior editor transcribed the creator's talk. You decide the TONE of the Reel and where reactions go. Your reputation depends on taste: a reaction that doesn't match the feeling of the film ruins the Reel.
 
 ${o.films.length ? `Films talked about:\n${o.films.map(f => `- ${f.title}${f.year ? ` (${f.year})` : ''} — ${f.genres.join(', ') || 'genre unknown'}${f.tagline ? ` — "${f.tagline}"` : ''}${f.overview ? ` — ${f.overview}` : ''}`).join('\n')}` : 'No film information was found.'}
 
@@ -118,7 +118,7 @@ Rules for moments:
 - For comedy / mass tones reactions can be frequent and loud (one every 3–5 seconds).
 - "gif" must show THAT feeling with Indian (Tamil first) faces — e.g. emotional: "kamal haasan emotional", "indian emotional tears", "sivaji ganesan proud"; respect: "rajinikanth salute", "standing ovation indian"; comedy only when the tone is comedy: "vadivelu laugh", "santhanam comedy".
 - "at" = the second right after the key word is said (use the times above). "strength" 3 = the peak of the Reel, 1 = a light accent.
-- "text" = a 1–3 word on-screen reaction in the creator's own style${o.script === 'latin' ? ' (Tanglish in English letters is fine: "Vera level", "Manasu kashtam", "Goosebumps!")' : ''} that fits the tone.`;
+- "text" = a 1–3 word on-screen reaction in the creator's own style${o.script === 'latin' ? ' (Tanglish in English letters is fine: "Vera level", "Manasu kashtam", "Goosebumps!")' : ''} that fits the tone.${o.note || ''}`;
 
 /** The director's JSON → tone + clean moments (null when it can't be used). */
 export function readDirector(raw: unknown, duration: number): { tone: Tone; why: string; moments: TalkFun[] } | null {

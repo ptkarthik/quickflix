@@ -26,6 +26,20 @@ const TONES = [
   { id: 'romantic', label: '❤️ Romantic' },
   { id: 'feelgood', label: '😊 Feel-good' },
 ];
+/** What goes into the smart edit — ticked before Analyse / One-click. Off = the AI is told not to make it and the Reel leaves it out. */
+interface Want { captions: boolean; hook: boolean; reactions: boolean; sounds: boolean; gifs: boolean; clips: boolean; cutaways: boolean }
+const WANT_ALL: Want = { captions: true, hook: true, reactions: true, sounds: true, gifs: true, clips: true, cutaways: true };
+const WANT_KEY = 'talk.want';
+const WANTS: Array<{ id: keyof Want; label: string; tip: string }> = [
+  { id: 'captions', label: '📝 Captions (my words on screen)', tip: 'What you say, written on the screen as you say it' },
+  { id: 'hook', label: '🪝 Hook title', tip: 'A big title over the first 3 seconds' },
+  { id: 'cutaways', label: '🎬 Film pictures while I talk', tip: 'The film’s slide, trailer or stills on screen when you talk about it (you in the corner / split screen)' },
+  { id: 'reactions', label: '😂 Animated stickers & reaction words', tip: 'Emoji / stickers that pop up and words like “Vera level!”' },
+  { id: 'sounds', label: '🔊 Sound effects', tip: 'Meme sounds at the funny / big moments' },
+  { id: 'gifs', label: '🎞️ Reaction GIFs', tip: 'Reaction GIFs (Indian / Tamil first) at your strongest moments' },
+  { id: 'clips', label: '📼 Meme clips', tip: 'Your own meme video clips, cut in full screen with their sound' },
+];
+const wantsFun = (w: Want) => w.reactions || w.sounds || w.gifs || w.clips;
 const POP_W = 900;
 const POP_H = 260;
 let momentKey = 1;
@@ -83,8 +97,17 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
   const [segs, setSegs] = useState<SegUI[]>([]);
   const [caps, setCaps] = useState<Caption[]>([]);
   const [hook, setHook] = useState('');
-  const [hookOn, setHookOn] = useState(true);
-  const [capsOn, setCapsOn] = useState(true);
+  /** your ticks: what the smart edit may add (remembered) */
+  const [want, setWantState] = useState<Want>(WANT_ALL);
+  useEffect(() => {
+    const t = setTimeout(() => { try { const v = JSON.parse(localStorage.getItem(WANT_KEY) || 'null'); if (v && typeof v === 'object') setWantState({ ...WANT_ALL, ...v }); } catch { /* keep all on */ } }, 0);
+    return () => clearTimeout(t);
+  }, []);
+  const setWant = (patch: Partial<Want>) => setWantState(w => { const n = { ...w, ...patch }; try { localStorage.setItem(WANT_KEY, JSON.stringify(n)); } catch { /* not saved */ } return n; });
+  const hookOn = want.hook;
+  const setHookOn = (v: boolean) => setWant({ hook: v });
+  const capsOn = want.captions;
+  const setCapsOn = (v: boolean) => setWant({ captions: v });
   const [capStyle, setCapStyle] = useState<CapStyle>('box');
   const [transition, setTransition] = useState('zoom');
   const [tighten, setTighten] = useState(true);
@@ -147,13 +170,21 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
     }
     return { key: momentKey++, at: Math.round(at * 10) / 10, mood, sticker: p.sticker, sound: p.sound, text: text || p.text, showText: true, place: n % 2 ? 'right' : 'left', dur: 1.8, why, gif: null, gifMode: 'auto' };
   };
+  /** a moment with only the parts you ticked (null when nothing of it is left) */
+  const fitWant = (m: Moment, w: Want = want): Moment | null => {
+    const clip = isClip(m.gif);
+    const out: Moment = { ...m, sticker: w.reactions ? m.sticker : null, showText: w.reactions && m.showText, sound: w.sounds ? m.sound : null, gif: m.gif && (clip ? w.clips : w.gifs) ? m.gif : null };
+    return out.sticker || out.sound || out.gif || (out.showText && out.text.trim()) ? out : null;
+  };
   const setMoment = (key: number, patch: Partial<Moment>) => setMoments(ms => ms.map(m => (m.key === key ? { ...m, ...patch } : m)));
-  const addMoment = (at: number, mood: Mood = 'laugh') => setMoments(ms => [...ms, momentFor(at, mood, ms.length)].sort((a, b) => a.at - b.at));
+  const addMoment = (at: number, mood: Mood = 'laugh') => setMoments(ms => [...ms, fitWant(momentFor(at, mood, ms.length)) || momentFor(at, mood, ms.length)].sort((a, b) => a.at - b.at));
   const minStrength = (l: string) => (l === 'few' ? 3 : l === 'normal' ? 2 : 1);
   const aiMoments = (hints: FunHint[] | undefined, level = funLevel) => (hints || []).filter(h => (h.strength ?? 2) >= minStrength(level))
     // a moment with a GIF shows the GIF instead of the emoji (the sound and the reaction word stay)
     .map((h, i) => (h.clip ? { ...momentFor(h.at, h.mood, i, h.text, h.why, ''), gif: h.clip, sticker: null, sound: null, showText: false }
-      : h.gif ? { ...momentFor(h.at, h.mood, i, h.text, h.why, h.sound), gif: h.gif, sticker: null } : momentFor(h.at, h.mood, i, h.text, h.why, h.sound)));
+      : h.gif ? { ...momentFor(h.at, h.mood, i, h.text, h.why, h.sound), gif: h.gif, sticker: null } : momentFor(h.at, h.mood, i, h.text, h.why, h.sound)))
+    // only the parts you ticked
+    .map(m => fitWant(m)).filter((m): m is Moment => !!m);
   const isClip = (id: string | null) => !!id && cat?.items.find(i => i.id === id)?.kind === 'clip';
   const itemName = (id: string | null) => (id ? cat?.items.find(i => i.id === id)?.name || id : '');
   const preview = (id: string) => { new Audio(funFileUrl(id)).play().catch(() => null); };
@@ -222,7 +253,8 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
     try {
       const fd = new FormData();
       fd.append('video', video, video.name);
-      fd.append('options', JSON.stringify({ films: films.map(f => f.label), script, clean, gifs: gifCount, clips: clipCount, tone: toneChoice || undefined }));
+      const { cutaways: _c, ...aiWant } = want; void _c;
+      fd.append('options', JSON.stringify({ films: films.map(f => f.label), script, clean, gifs: want.gifs ? gifCount : 0, clips: want.clips ? clipCount : 0, tone: toneChoice || undefined, want: aiWant }));
       const res = await uploadWithProgress('/reels/talk/analyze', fd, (f, l, t) => setBusy(f >= 1 ? 'Cleaning your voice, listening and picking GIFs… (≈ 30–120 s)' : uploadLabel(f, l, t)));
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error((body as { message?: string }).message || `Failed (${res.status})`);
@@ -233,6 +265,7 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
       setHook(a.plan.hook);
       setCaps(a.plan.captions);
       setMoments(aiMoments(a.plan.fun));
+      setFunOn(wantsFun(want));
       // cutaways: when you talk about a film (not in your opening line), show its slide; trailer clips in order if a trailer file is loaded
       let firstKept = true;
       let clipNo = 0;
@@ -241,7 +274,7 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
         const f = s.film ? films[s.film - 1] : undefined;
         const ft = f ? visuals[f.label] : undefined;
         const ui: SegUI = { keep: s.keep, broll: 'none', slide: f?.slide ?? 0, trailerAt: trailerClips[clipNo % Math.max(1, trailerClips.length)]?.start ?? 0, trailerId: '', layout: '', dStart: 0, dEnd: 0 };
-        if (s.keep && !firstKept && f) {
+        if (s.keep && !firstKept && f && want.cutaways) {
           if (ft?.clips.length) {
             // that film's own trailer, a different shot each time you talk about it
             const k = (perFilm[f.label] = (perFilm[f.label] ?? -1) + 1);
@@ -256,7 +289,7 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
       });
       setSegs(next);
       // films whose visuals are pictures (not a trailer): the AI gives every sentence its own pictures that fit what you say
-      await matchPictures(a, next, visuals);
+      if (want.cutaways) await matchPictures(a, next, visuals);
     } catch (e) {
       autoRun.current = false;
       setErr((e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message);
@@ -307,7 +340,7 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
         capBlobs.push(await (await fetch(png)).blob());
       }
       // funny moments → effects (text pops are drawn here, like captions)
-      const usedMoments = funOn ? moments.filter(m => kept.some(x => m.at >= x.s.start - 0.5 && m.at <= x.s.end + 0.5)) : [];
+      const usedMoments = funOn && wantsFun(want) ? moments.map(m => fitWant(m)).filter((m): m is Moment => !!m).filter(m => kept.some(x => m.at >= x.s.start - 0.5 && m.at <= x.s.end + 0.5)) : [];
       const pops: Blob[] = [];
       const fun: Array<Record<string, unknown>> = [];
       for (const m of usedMoments) {
@@ -398,6 +431,29 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
         <b> From a trailer</b> — with you in the corner. Captions and a hook are added. You can change every choice before making the Reel.
       </div>
 
+      <div className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-950/50 p-2.5">
+        <div className="flex flex-wrap items-center gap-2 text-slate-200">
+          <span className="font-semibold">What the edit may add</span>
+          <span className="text-[11px] text-slate-500">— untick anything you don’t want. The AI is told to leave it out, and the Reel won’t have it.</span>
+          <button onClick={() => setWant(WANT_ALL)} className="text-[11px] text-indigo-300 hover:underline">All</button>
+          <button onClick={() => { setWant({ captions: false, hook: false, reactions: false, sounds: false, gifs: false, clips: false, cutaways: false }); setSegs(sg => sg.map(x => ({ ...x, broll: 'none' }))); }}
+            className="text-[11px] text-indigo-300 hover:underline">None (just cut my pauses & retakes)</button>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {WANTS.map(w => (
+            <label key={w.id} title={w.tip} className={`flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] ${want[w.id] ? 'border-violet-700 bg-violet-950/40 text-slate-100' : 'border-slate-800 text-slate-500 line-through'}`}>
+              <input type="checkbox" checked={want[w.id]} onChange={e => {
+                const on = e.target.checked;
+                setWant({ [w.id]: on });
+                // turned off after the analysis → it goes from this edit straight away
+                if (!on && w.id === 'cutaways') setSegs(sg => sg.map(x => ({ ...x, broll: 'none' })));
+                if (on && w.id !== 'captions' && w.id !== 'hook' && w.id !== 'cutaways') setFunOn(true);
+              }} /> {w.label}
+            </label>
+          ))}
+        </div>
+        {an && <p className="text-[11px] text-slate-500">Turned something back on after the analysis? Press <b>Analyse again</b> so the AI makes it.</p>}
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex cursor-pointer items-center gap-1.5 rounded-md bg-slate-800 hover:bg-slate-700 px-3 py-1.5 font-semibold text-slate-100">
           <Upload className="w-3.5 h-3.5" /> {video ? 'Change video' : 'Choose your video'}
@@ -419,15 +475,15 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
             <option value="off">Off</option>
           </select>
         </label>
-        <label className="flex items-center gap-1.5" title="Reaction GIFs the app places by itself at your strongest moments — Indian / Tamil reactions first; your own GIFs tagged with a mood are used before GIPHY">GIFs
+        {want.gifs && <label className="flex items-center gap-1.5" title="Reaction GIFs the app places by itself at your strongest moments — Indian / Tamil reactions first; your own GIFs tagged with a mood are used before GIPHY">GIFs
           <select value={gifCount} onChange={e => setGifCount(Number(e.target.value))} className={sel}>
             <option value={0}>None</option>
             <option value={3}>A few (3)</option>
             <option value={5}>Some (5)</option>
             <option value={10}>Many (10)</option>
           </select>
-        </label>
-        <label className="flex items-center gap-1.5" title="Your own meme video clips (Fun library → 🎬 Meme clips), cut in full screen with their sound right after your strongest lines. Each one makes the Reel a few seconds longer.">Meme clips
+        </label>}
+        {want.clips && <label className="flex items-center gap-1.5" title="Your own meme video clips (Fun library → 🎬 Meme clips), cut in full screen with their sound right after your strongest lines. Each one makes the Reel a few seconds longer.">Meme clips
           <select value={clipCount} onChange={e => setClipCount(Number(e.target.value))} className={sel}>
             <option value={0}>None</option>
             <option value={1}>1</option>
@@ -435,7 +491,7 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
             <option value={3}>3</option>
             <option value={4}>4</option>
           </select>
-        </label>
+        </label>}
         <label className="flex items-center gap-1.5" title="The feeling of the Reel. Auto: decided from the films' genre and what you say. Reactions, sounds and GIFs follow it.">Tone
           <select value={toneChoice} onChange={e => setToneChoice(e.target.value)} className={sel}>
             <option value="">Auto</option>
@@ -445,7 +501,7 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
         <button onClick={() => analyse()} disabled={!video || !!busy} className="flex items-center gap-1.5 rounded-md bg-violet-600 hover:bg-violet-700 disabled:opacity-50 px-3 py-1.5 font-semibold text-white">
           {busy && !an ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />} {an ? 'Analyse again' : 'Analyse'}
         </button>
-        <button onClick={async () => { autoRun.current = true; setErr(null); analyse(await fetchVisuals()); }} disabled={!video || !!busy}
+        <button onClick={async () => { autoRun.current = true; setErr(null); analyse(want.cutaways ? await fetchVisuals() : filmTrailers); }} disabled={!video || !!busy}
           title="Analyse and make the Reel in one go — film shots / posters where you talk about each film, captions, hook, reactions. You can still change everything afterwards and make it again."
           className="flex items-center gap-1.5 rounded-md bg-pink-600 hover:bg-pink-700 disabled:opacity-50 px-3 py-1.5 font-semibold text-white">
           <Zap className="w-3.5 h-3.5" /> One-click edit
