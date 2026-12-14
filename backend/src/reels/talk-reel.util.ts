@@ -350,6 +350,50 @@ export const TALK_LAYOUTS: TalkLayout[] = ['split', 'pip', 'full'];
 export type CapPos = 'auto' | 'film' | 'bottom' | 'low' | 'middle' | 'top';
 export const CAP_POSITIONS: CapPos[] = ['auto', 'film', 'bottom', 'low', 'middle', 'top'];
 
+/** Colour of your video (the editor's Colour panel). Neutral = no change. */
+export interface Grade {
+  /** -0.4 … 0.4 (0 = as filmed) */
+  brightness: number;
+  /** 0.5 … 1.6 (1) */
+  contrast: number;
+  /** 0 … 2 (1; 0 = black & white) */
+  saturation: number;
+  /** 0.6 … 1.6 (1) — lifts or deepens the shadows */
+  gamma: number;
+  /** -1 cool … 1 warm (0) */
+  warmth: number;
+  /** 0 … 1.5 (0) */
+  sharpen: number;
+  /** dark corners */
+  vignette: boolean;
+  /** smooth out phone grain */
+  denoise: boolean;
+}
+export const GRADE_NEUTRAL: Grade = { brightness: 0, contrast: 1, saturation: 1, gamma: 1, warmth: 0, sharpen: 0, vignette: false, denoise: false };
+const lim = (v: unknown, lo: number, hi: number, d: number) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);
+export function readGrade(v: unknown): Grade {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  return {
+    brightness: lim(o.brightness, -0.4, 0.4, 0), contrast: lim(o.contrast, 0.5, 1.6, 1), saturation: lim(o.saturation, 0, 2, 1), gamma: lim(o.gamma, 0.6, 1.6, 1),
+    warmth: lim(o.warmth, -1, 1, 0), sharpen: lim(o.sharpen, 0, 1.5, 0), vignette: o.vignette === true, denoise: o.denoise === true,
+  };
+}
+/** The ffmpeg filters for a grade, ending with "," ('' when nothing changes). */
+export function gradeFilter(g: Grade): string {
+  const f: string[] = [];
+  if (g.denoise) f.push('hqdn3d=1.5:1.5:6:6');
+  if (g.brightness || g.contrast !== 1 || g.saturation !== 1 || g.gamma !== 1)
+    f.push(`eq=brightness=${g.brightness.toFixed(3)}:contrast=${g.contrast.toFixed(3)}:saturation=${g.saturation.toFixed(3)}:gamma=${g.gamma.toFixed(3)}`);
+  if (g.warmth) {
+    const w = (g.warmth * 0.14).toFixed(3);
+    const c = (-g.warmth * 0.14).toFixed(3);
+    f.push(`colorbalance=rs=${w}:rm=${w}:rh=${(g.warmth * 0.06).toFixed(3)}:bs=${c}:bm=${c}:bh=${(-g.warmth * 0.06).toFixed(3)}`);
+  }
+  if (g.sharpen) f.push(`unsharp=5:5:${g.sharpen.toFixed(2)}:5:5:0`);
+  if (g.vignette) f.push('vignette=angle=PI/5');
+  return f.length ? `${f.join(',')},` : '';
+}
+
 export interface PieceRender {
   talk: string;
   /** your video is HDR (iPhone default) → converted to normal colours */
@@ -387,6 +431,10 @@ export interface PieceRender {
   capPos?: CapPos;
   /** split screen: height of the caption band between the two pictures (0 = none, just a divider line) */
   band?: number;
+  /** colour of your video (filters from gradeFilter) */
+  grade?: string;
+  /** the same colour on the film pictures / trailer too */
+  gradeFilm?: boolean;
 }
 
 const even = (n: number) => Math.round(n / 2) * 2;
@@ -433,8 +481,8 @@ export function pieceArgs(p: PieceRender, out: string): string[] {
     const g = splitGeometry(p.ratio, p.band ?? 0, p.filmOnTop !== false);
     const { filmH, youH } = g;
     const face = Math.min(1, Math.max(0, p.face ?? 0.35));
-    f.push(`[0:v]${p.hdr ? HDR_TO_SDR : ''}fps=30,${p.mirror ? 'hflip,' : ''}scale=${even(W * zoom)}:${even(youH * zoom)}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${youH}:(iw-ow)/2:(ih-oh)*${face},setsar=1[you]`);
-    f.push(panelFit(`[${brollIn}:v]fps=30,`, 'film', W, filmH, p.broll === 'slide' ? dur : undefined));
+    f.push(`[0:v]${p.hdr ? HDR_TO_SDR : ''}fps=30,${p.grade || ''}${p.mirror ? 'hflip,' : ''}scale=${even(W * zoom)}:${even(youH * zoom)}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${youH}:(iw-ow)/2:(ih-oh)*${face},setsar=1[you]`);
+    f.push(panelFit(`[${brollIn}:v]fps=30,${p.gradeFilm ? p.grade || '' : ''}`, 'film', W, filmH, p.broll === 'slide' ? dur : undefined));
     const top = g.bandY;
     if (g.band > 0) {
       // film / caption band / you — the band is its own strip, so captions cover neither picture
@@ -452,10 +500,11 @@ export function pieceArgs(p: PieceRender, out: string): string[] {
     }
   } else {
     // you (full screen, or small in the corner) — not needed when the film alone fills the screen (ffmpeg refuses unused outputs)
-    if (brollIn < 0 || layout !== 'full') f.push(`[0:v]${p.hdr ? HDR_TO_SDR : ''}fps=30,${p.mirror ? 'hflip,' : ''}${cover(zoom)}[tk]`);
+    if (brollIn < 0 || layout !== 'full') f.push(`[0:v]${p.hdr ? HDR_TO_SDR : ''}fps=30,${p.grade || ''}${p.mirror ? 'hflip,' : ''}${cover(zoom)}[tk]`);
     if (brollIn >= 0) {
-      if (p.broll === 'slide') f.push(slideFit(`[${brollIn}:v]fps=30,`, '[bg]', dur));
-      else f.push(`[${brollIn}:v]fps=30,${cover()}[bg]`);
+      const fg = p.gradeFilm ? p.grade || '' : '';
+      if (p.broll === 'slide') f.push(slideFit(`[${brollIn}:v]fps=30,${fg}`, '[bg]', dur));
+      else f.push(`[${brollIn}:v]fps=30,${fg}${cover()}[bg]`);
       if (layout === 'full') v = '[bg]';
       else {
         // you, small, top-right (clear of Instagram's buttons and caption area)
@@ -535,6 +584,8 @@ export interface FinalRender {
   progress?: string;
   /** music dips automatically while you talk (default on) */
   duck?: boolean;
+  /** 'max' = near-original quality (bigger file); default 'high' (best for Instagram) */
+  quality?: 'high' | 'max';
 }
 
 /** Join the pieces, hook over the start, optional end slide, voice levelled, optional quiet music. */
@@ -585,7 +636,9 @@ export function finalArgs(o: FinalRender, out: string): string[] {
     else f.push('[voice][mu]amix=inputs=2:duration=first:normalize=0[a]');
   } else f.push('[voice]anull[a]');
   args.push('-filter_complex', f.join(';'), '-map', '[v]', '-map', '[a]',
-    '-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-maxrate', '16M', '-bufsize', '32M', '-profile:v', 'high', '-level', '4.2', '-r', '30',
-    '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', out);
+    ...(o.quality === 'max'
+      ? ['-c:v', 'libx264', '-preset', 'slow', '-crf', '14', '-maxrate', '40M', '-bufsize', '80M', '-profile:v', 'high', '-level', '5.1', '-r', '30']
+      : ['-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-maxrate', '16M', '-bufsize', '32M', '-profile:v', 'high', '-level', '4.2', '-r', '30']),
+    '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-c:a', 'aac', '-b:a', o.quality === 'max' ? '320k' : '192k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', out);
   return args;
 }

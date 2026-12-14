@@ -170,6 +170,8 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
   const single = slideCount <= 1;
   /** "My video (smart edit)": a video of you talking drives the Reel instead */
   const [talk, setTalk] = useState(false);
+  /** the preview column's box the smart edit draws its live preview into */
+  const [talkSlot, setTalkSlot] = useState<HTMLDivElement | null>(null);
   const [parts, setPartsState] = useState<Parts>({ post: true, shots: false, story: false });
   /** one trailer per film of the post — shared by the trailer shots and the smart edit */
   const [filmTrailers, setFilmTrailers] = useState<FilmTrailers>({});
@@ -711,7 +713,7 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
 
             {talk && (
               <TalkReelEditor renderImages={renderImages} slideLabels={slideLabels ?? (single ? [title] : [])} trailer={oneTrailer?.src.file || null} trailerClips={oneTrailer?.src.file ? oneTrailer.clips : []}
-                filmTrailers={filmTrailers} onFilmTrailers={setFilmTrailers} tracks={tracks} accent={accent} handle={handle} onResult={r => { finish(r); }} />
+                filmTrailers={filmTrailers} onFilmTrailers={setFilmTrailers} tracks={tracks} accent={accent} handle={handle} previewSlot={talkSlot} onResult={r => { finish(r); setShowPlan(false); }} />
             )}
 
             {!talk && parts.post && (
@@ -970,10 +972,10 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
           </div>
 
           <div className="space-y-2 md:sticky md:top-0 md:self-start">
-            {result && !talk && (
+            {result && (
               <div className="flex gap-1 text-xs">
                 <button onClick={() => setShowPlan(false)} className={`rounded-md px-2.5 py-1 ${!showPlan ? 'bg-pink-600 text-white' : 'bg-slate-800 text-slate-300'}`}>Made Reel</button>
-                <button onClick={() => setShowPlan(true)} className={`rounded-md px-2.5 py-1 ${showPlan ? 'bg-pink-600 text-white' : 'bg-slate-800 text-slate-300'}`}>Preview plan</button>
+                <button onClick={() => setShowPlan(true)} className={`rounded-md px-2.5 py-1 ${showPlan ? 'bg-pink-600 text-white' : 'bg-slate-800 text-slate-300'}`}>{talk ? 'Preview edit' : 'Preview plan'}</button>
               </div>
             )}
             {coverVersions.length > 1 && !showPlan && (
@@ -987,7 +989,9 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
                 </div>
               </div>
             )}
-            {!talk && (!result || showPlan) ? (
+            {talk && (!result || showPlan) ? (
+              <div ref={setTalkSlot} />
+            ) : !talk && (!result || showPlan) ? (
               <ReelPreview frames={frames} edit={planEdit} size={sizeOf} onRefresh={parts.post || filmCards ? drawPost : undefined} refreshing={drawing} />
             ) : (
               <div style={{ aspectRatio: talk ? '9 / 16' : `${sizeOf.w} / ${sizeOf.h}` }} className="w-full rounded-lg overflow-hidden border border-slate-800 bg-black flex items-center justify-center">

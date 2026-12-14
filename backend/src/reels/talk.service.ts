@@ -17,7 +17,7 @@ import { Upload, placeUpload } from './upload.util';
 import {
   BrollKind, CAP_POSITIONS, CapPos, Silence, TalkFun, TALK_LAYOUTS, TALK_PROMPT, TALK_TRANSITIONS, TalkLayout, TalkPlan, TalkSegment, TalkTransition,
   CAPTION_BAND, analyseArgs, pauseFilter, buildPieces, cleanPlan, clipPieceArgs, finalArgs, joinList, joinListArgs, outroArgs, gifMoments, markRepeats, noiseFloor, parseLooseJson, parseSilences, splitGeometry, pieceArgs, piecesSeconds, snapToPauses,
-  TalkWant, WANT_ALL, readWant, wantNote, wantsFun,
+  TalkWant, WANT_ALL, readWant, wantNote, wantsFun, gradeFilter, readGrade,
 } from './talk-reel.util';
 import { FUN_FROM_TEXT, appendAfter, missedSpeech, planFromPauses, planFromTranscript } from './backup-plan.util';
 import { MOOD_IDS } from './fun.util';
@@ -27,6 +27,9 @@ const FFMPEG: string | null = (() => { try { return require('ffmpeg-static'); } 
 const MAX_SECONDS = 180; // Instagram Reels can be 3 minutes
 const SESSION_MS = 3 * 3600_000;
 const VIDEO_EXT = ['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.3gp'];
+
+/** thrown to skip every AI step ("Edit by hand") */
+class ManualEdit extends Error {}
 
 interface Session { dir: string; video: string; duration: number; silences: Silence[]; created: number; /** HDR phone video → converted to normal colours */ hdr?: boolean; /** what the director pass needs again when you change the tone */ ctx?: { plan: TalkPlan; raw: TalkFun[]; facts: FilmFacts[]; script: 'latin' | 'native'; gifs: number; clips?: number; want?: TalkWant } }
 
@@ -148,6 +151,38 @@ export class TalkService {
     return { fun, tone, why, by, gifs: picked, clips: clipCount };
   }
 
+  /**
+   * On-screen texts for the editor's "✨ Auto texts": short callouts of what you SAY (a film's name, a number, a strong
+   * line) at the second you say it. AI first; without one, a title card where you first talk about each film.
+   */
+  async texts(body: { sentences?: unknown; films?: unknown; script?: unknown }) {
+    const sentences = (Array.isArray(body?.sentences) ? body.sentences : []).slice(0, 200)
+      .map((x: Record<string, unknown>) => ({ start: clamp(x?.start, 0, 36000, 0), end: clamp(x?.end, 0, 36000, 0), text: String(x?.text ?? '').slice(0, 300), film: Number.isInteger(x?.film) ? (x.film as number) : null }))
+      .filter(x => x.end > x.start && x.text.trim());
+    const films = (Array.isArray(body?.films) ? body.films : []).map(f => String(f).slice(0, 80)).slice(0, 20);
+    const latin = body?.script !== 'native';
+    const titleCards = () => {
+      const seen = new Set<number>();
+      return sentences.filter(x => x.film && films[x.film - 1] && !seen.has(x.film) && seen.add(x.film)).map(x => ({ at: x.start, dur: 2.2, text: `🎬 ${films[x.film! - 1]}` }));
+    };
+    if (!sentences.length) return { texts: [], by: 'none' };
+    try {
+      const { text, model } = await this.ai.generate(`A creator talks to camera for an Instagram Reel about films. What they say ([start–end seconds] text):
+${sentences.map(x => `[${x.start.toFixed(1)}–${x.end.toFixed(1)}] ${x.text}`).join('\n')}
+${films.length ? `Films: ${films.join(', ')}` : ''}
+
+Pick 3 to 8 moments for a short ON-SCREEN TEXT callout (like a video editor adds): a film's name when it is first mentioned, a number / rating / year / box-office figure, a strong opinion line. Use ONLY what the creator actually says — never add facts.${latin ? ' Write Tamil words in English letters (Tanglish).' : ''}
+Return ONLY JSON: {"texts": [{"at": 12.3, "dur": 2.0, "text": "max 5 words"}]}. "at" = when it is said. At least 3 s apart.`, { json: true, maxTokens: 2000, temperature: 0.3 });
+      const j = parseLooseJson(text) as { texts?: Array<Record<string, unknown>> } | null;
+      const end = sentences[sentences.length - 1].end;
+      const out = (Array.isArray(j?.texts) ? j.texts : [])
+        .map(x => ({ at: clamp(x?.at, 0, end, 0), dur: clamp(x?.dur, 1, 4, 2), text: String(x?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 40) }))
+        .filter(x => x.text).slice(0, 10);
+      if (out.length) return { texts: out, by: model };
+    } catch { /* no AI right now → title cards */ }
+    return { texts: titleCards(), by: 'no AI — film title cards' };
+  }
+
   /** Change the tone of an analysed video (re-runs only the director pass — a few seconds). */
   async retone(token: string, tone: unknown) {
     const s = this.sessions.get(token);
@@ -157,7 +192,7 @@ export class TalkService {
     return { fun: d.fun, tone: d.tone, toneWhy: d.why };
   }
 
-  async analyze(video: Upload, opts: { films?: unknown; script?: unknown; clean?: unknown; fun?: unknown; gifs?: unknown; tone?: unknown; clips?: unknown; want?: unknown }) {
+  async analyze(video: Upload, opts: { films?: unknown; script?: unknown; clean?: unknown; fun?: unknown; gifs?: unknown; tone?: unknown; clips?: unknown; want?: unknown; manual?: unknown }) {
     if (!FFMPEG) throw new ServiceUnavailableException('ffmpeg is not installed (npm i ffmpeg-static in backend).');
     this.sweep();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'talk-'));
@@ -187,12 +222,14 @@ export class TalkService {
       const films = (Array.isArray(opts.films) ? opts.films : []).map(f => String(f).slice(0, 80)).slice(0, 20);
       const script = opts.script === 'native' ? 'native' : 'latin';
       /** what you ticked (captions, hook, stickers, sounds, GIFs, meme clips) — the AI is told to leave out the rest */
-      const want = readWant(opts.want);
+      const want = opts.manual === true ? readWant({ captions: false, hook: false, reactions: false, sounds: false, gifs: false, clips: false }) : readWant(opts.want);
       let plan: TalkPlan;
       let model: string;
       /** which way the plan was made: Gemini listened / the backup speech-to-text / no AI (cut at pauses) */
       let backup: 'none' | 'speech' | 'pauses' = 'none';
       try {
+        // "Edit by hand": no AI at all — your recording cut at its pauses, you arrange everything on the timeline
+        if (opts.manual === true) throw new ManualEdit();
         if (!process.env.GEMINI_API_KEY) throw new ServiceUnavailableException('no Gemini key');
         const g = await this.ai.generateParts(
           [{ text: TALK_PROMPT(films, script, want) }, { inline_data: { mime_type: 'audio/mp3', data: fs.readFileSync(mp3).toString('base64') } }],
@@ -216,11 +253,17 @@ export class TalkService {
           if (added) model = `${model} + ${fill.model}`;
         }
       } catch (e) {
+        if (e instanceof ManualEdit) {
+          plan = planFromPauses(silences, info.duration, films.length);
+          model = 'by hand — cut at your pauses';
+          backup = 'pauses';
+        } else {
         // Gemini can't listen right now → the backups, so the smart edit keeps working
         this.logger.warn(`[Talk] Gemini couldn’t make the plan (${(e as Error).message}) — using the backup`);
         const b = await this.backupPlan(mp3, films, script, info.duration, silences, undefined, want);
         ({ plan, model, backup } = b);
         if (!plan.sentences.length) throw new BadRequestException('No speech was found in this video.');
+        }
       }
       const aiDrops = plan.sentences.filter(s => !s.keep).length;
       // the app's own check for repeated lines / false starts — catches what the AI let through
@@ -396,6 +439,9 @@ export class TalkService {
         return { file, start: clamp(capTimes[i]?.start, 0, s.duration, 0), end: clamp(capTimes[i]?.end, 0, s.duration, 0), h: capH };
       }).filter(c => c.end > c.start);
       const mirror = o.mirror === true || o.mirror === 'true';
+      /** the Colour panel: brightness, contrast, filters… on your video (and the film pictures when asked) */
+      const grade = gradeFilter(readGrade(o.grade));
+      const gradeFilm = o.gradeFilms === true;
       const level = pickLevel(o.clean);
       const voiceFile = await this.cleanVoice(s.dir, s.video, level) || undefined;
       const clean = voiceFile ? '' : cleanFilter(level, await rnnModel());
@@ -425,7 +471,7 @@ export class TalkService {
           trailerFile: seg.broll === 'trailer' ? (ft ? ft.file : trailerFile) : undefined,
           trailerAt: (seg.trailerAt ?? 0) + segOffset, trailerHasAudio: ft ? ft.hasAudio : trailerHasAudio,
           trailerVolume: clamp(o.trailerVolume, 0, 1, 0.12), transition, captions: caps, mirror, clean, voiceFile,
-          layout: seg.layout ?? layout, ...look, band,
+          layout: seg.layout ?? layout, ...look, band, grade, gradeFilm,
           label: seg.label != null && labelFiles[seg.label] ? { file: labelFiles[seg.label], h: labelH } : undefined,
         }, out), 180000, `Cutting piece ${i + 1}`);
         files.push(out);
@@ -552,8 +598,8 @@ export class TalkService {
       await this.ffmpeg(finalArgs({
         pieces: [joined], outroSeconds: 0, hook, hookSeconds: clamp(o.hookSeconds, 1, 8, 3), music,
         musicStart: clamp(o.audioStart, 0, 600, 0), musicVolume: clamp(o.musicVolume, 0, 0.6, 0.12), total, fun,
-        progress: o.progress === true ? accent : undefined, duck: o.duck !== false,
-      }, out), Math.max(240000, total * 8000), 'Joining the Reel');
+        progress: o.progress === true ? accent : undefined, duck: o.duck !== false, quality: o.quality === 'max' ? 'max' : 'high',
+      }, out), Math.max(240000, total * (o.quality === 'max' ? 14000 : 8000)), 'Joining the Reel');
       const mp4 = fs.readFileSync(out);
       this.logger.log(`[Talk] smart edit: ${segments.length} sentence(s) → ${pieces.length} piece(s), ${segments.filter(x => x.broll !== 'none').length} cutaway(s), ${caps.length} captions, ${fun.length} effect(s), ${inserts.length} meme clip(s)${skipped ? ` (${skipped} unreadable skipped)` : ''}, ${total.toFixed(1)} s, ${(mp4.length / 1e6).toFixed(1)} MB`);
       return { mp4, seconds: total, credit: [credit, ...credits].filter(Boolean).join(' · ') || null };

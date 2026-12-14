@@ -1,8 +1,12 @@
 'use client';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { toPng } from '@/lib/snapshot';
-import { Loader2, Play, Plus, Smile, Sparkles, Trash2, Upload, Wand2, Zap } from 'lucide-react';
-import { apiFetch } from '@/lib/api';
+import { Hand, Loader2, Play, Plus, Scissors, Smile, Sparkles, Trash2, Type, Upload, Wand2, Zap } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { API_BASE, apiFetch } from '@/lib/api';
+import { PreviewMoment, PreviewPiece, TalkPreview } from './TalkPreview';
+import { TLClip, TLItem, TalkTimeline } from './TalkTimeline';
+import { OnText, TEXT_H, TEXT_POS, TEXT_STYLES, TEXT_W, TextChip, TextPos, TextSize, TextStyleId } from './talkText';
 import { uploadLabel, uploadWithProgress } from '@/lib/upload';
 import { FunCatalog, MOODS, Mood, PLACES, Place, funFileUrl, loadFun, pickForMood } from '@/lib/fun';
 import { FunLibrary, FunLibraryStatus } from './FunLibrary';
@@ -40,6 +44,29 @@ const WANTS: Array<{ id: keyof Want; label: string; tip: string }> = [
   { id: 'clips', label: '📼 Meme clips', tip: 'Your own meme video clips, cut in full screen with their sound' },
 ];
 const wantsFun = (w: Want) => w.reactions || w.sounds || w.gifs || w.clips;
+/** The Colour panel (same values the export uses). */
+interface Grade { brightness: number; contrast: number; saturation: number; gamma: number; warmth: number; sharpen: number; vignette: boolean; denoise: boolean }
+const GRADE0: Grade = { brightness: 0, contrast: 1, saturation: 1, gamma: 1, warmth: 0, sharpen: 0, vignette: false, denoise: false };
+const FILTERS: Array<{ id: string; label: string; g: Partial<Grade> }> = [
+  { id: 'none', label: 'Original', g: {} },
+  { id: 'bright', label: '☀️ Bright & clear', g: { brightness: 0.06, contrast: 1.08, saturation: 1.08, sharpen: 0.5 } },
+  { id: 'warm', label: '🌅 Warm', g: { warmth: 0.5, saturation: 1.08, contrast: 1.04 } },
+  { id: 'cool', label: '❄️ Cool', g: { warmth: -0.5, contrast: 1.05 } },
+  { id: 'cinematic', label: '🎬 Cinematic', g: { contrast: 1.16, saturation: 0.88, warmth: 0.18, gamma: 0.94, vignette: true } },
+  { id: 'vivid', label: '🌈 Vivid', g: { saturation: 1.35, contrast: 1.1 } },
+  { id: 'moody', label: '🌑 Moody', g: { brightness: -0.05, contrast: 1.2, saturation: 0.75, warmth: -0.15, vignette: true } },
+  { id: 'vintage', label: '📼 Vintage', g: { contrast: 0.88, saturation: 0.72, warmth: 0.45, gamma: 1.08 } },
+  { id: 'bw', label: '⚫ Black & white', g: { saturation: 0, contrast: 1.18 } },
+];
+/** the export's colour as a CSS filter, for the live preview (a close match) */
+const gradeCss = (g: Grade) => {
+  const f = [`brightness(${(1 + g.brightness * 1.4 + (g.gamma - 1) * 0.35).toFixed(3)})`, `contrast(${g.contrast.toFixed(3)})`, `saturate(${g.saturation.toFixed(3)})`];
+  if (g.warmth > 0) f.push(`sepia(${(g.warmth * 0.32).toFixed(3)})`);
+  if (g.warmth < 0) f.push(`hue-rotate(${(g.warmth * -14).toFixed(1)}deg)`, `saturate(${(1 + g.warmth * 0.1).toFixed(3)})`);
+  return f.join(' ');
+};
+const isNeutral = (g: Grade) => JSON.stringify(g) === JSON.stringify(GRADE0);
+let textKey = 1;
 const POP_W = 900;
 const POP_H = 260;
 let momentKey = 1;
@@ -72,7 +99,7 @@ const TRANSITIONS = [
  * pauses and retakes are cut, the post's slide (or a clip from your trailer file) is shown while you talk about a film,
  * captions and a hook are added. Every decision is shown and can be changed before the Reel is made.
  */
-export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClips, filmTrailers: filmTrailersProp = {}, onFilmTrailers, tracks, accent = '#FACC15', handle, onResult }: {
+export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClips, filmTrailers: filmTrailersProp = {}, onFilmTrailers, tracks, accent = '#FACC15', handle, onResult, previewSlot }: {
   renderImages: () => Promise<Blob[]>;
   /** one label per slide: the film's title on title slides, '' on others */
   slideLabels: string[];
@@ -86,6 +113,8 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
   accent?: string;
   handle?: string;
   onResult: (r: TalkResult) => void;
+  /** where the live preview of the edit is drawn (the Reel maker's preview column) */
+  previewSlot?: HTMLElement | null;
 }) {
   const [video, setVideo] = useState<File | null>(null);
   const videoUrl = useMemo(() => (video ? URL.createObjectURL(video) : null), [video]);
@@ -149,6 +178,20 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
   const hearRef = useRef<HTMLAudioElement | null>(null);
   const [fxVolume, setFxVolume] = useState(0.8);
   const [picker, setPicker] = useState<{ kind: 'sound' | 'sticker'; key: number | null } | null>(null);
+  // ── the editor: timeline, texts, colour, export quality ──
+  const [texts, setTexts] = useState<OnText[]>([]);
+  const textRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
+  const [grade, setGrade] = useState<Grade>(GRADE0);
+  const [gradeFilms, setGradeFilms] = useState(false);
+  const [quality, setQuality] = useState<'high' | 'max'>('high');
+  const [selected, setSelected] = useState<string | null>(null);
+  /** the preview's position (recording time) and jumps asked by the timeline */
+  const [playhead, setPlayhead] = useState(0);
+  const [seek, setSeek] = useState<{ t: number; n: number } | undefined>(undefined);
+  const seekTo = (t: number) => { setPlayhead(t); setSeek(x => ({ t, n: (x?.n || 0) + 1 })); };
+  const [manual, setManual] = useState(false);
+  const [fixing, setFixing] = useState(false);
+  const [texting, setTexting] = useState(false);
   const popRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
   const reloadFun = () => { loadFun().then(setCat).catch(() => null); };
   useEffect(() => { const t = setTimeout(reloadFun, 0); return () => clearTimeout(t); }, []);
@@ -246,16 +289,40 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
     setSegs(s => s.map((x, i) => (patch[i] ? { ...x, ...patch[i] } : x)));
   };
 
-  const analyse = async (visuals: FilmTrailers = filmTrailers) => {
+  /** default cutaways: when you talk about a film (not in your opening line), show its trailer / pictures / slide */
+  const autoSegs = (a: Analysis, visuals: FilmTrailers, cutaways = want.cutaways): SegUI[] => {
+    let firstKept = true;
+    let clipNo = 0;
+    const perFilm: Record<string, number> = {};
+    return a.plan.sentences.map(s => {
+      const f = s.film ? films[s.film - 1] : undefined;
+      const ft = f ? visuals[f.label] : undefined;
+      const ui: SegUI = { keep: s.keep, broll: 'none', slide: f?.slide ?? 0, trailerAt: trailerClips[clipNo % Math.max(1, trailerClips.length)]?.start ?? 0, trailerId: '', layout: '', dStart: 0, dEnd: 0 };
+      if (s.keep && !firstKept && f && cutaways) {
+        if (ft?.clips.length) {
+          // that film's own trailer, a different shot each time you talk about it
+          const k = (perFilm[f.label] = (perFilm[f.label] ?? -1) + 1);
+          Object.assign(ui, { broll: 'trailer', trailerId: ft.id, trailerAt: ft.clips[k % ft.clips.length].start });
+        } else {
+          ui.broll = trailer && trailerClips.length ? 'trailer' : 'slide';
+          if (ui.broll === 'trailer') clipNo++;
+        }
+      }
+      if (s.keep) firstKept = false;
+      return ui;
+    });
+  };
+
+  const analyse = async (visuals: FilmTrailers = filmTrailers, byHand = false) => {
     if (!video) return;
-    setErr(null); setAn(null);
+    setErr(null); setAn(null); setManual(byHand); setTexts([]); setSelected(null);
     setBusy(`Uploading ${(video.size / 1e6).toFixed(0)} MB…`);
     try {
       const fd = new FormData();
       fd.append('video', video, video.name);
       const { cutaways: _c, ...aiWant } = want; void _c;
-      fd.append('options', JSON.stringify({ films: films.map(f => f.label), script, clean, gifs: want.gifs ? gifCount : 0, clips: want.clips ? clipCount : 0, tone: toneChoice || undefined, want: aiWant }));
-      const res = await uploadWithProgress('/reels/talk/analyze', fd, (f, l, t) => setBusy(f >= 1 ? 'Cleaning your voice, listening and picking GIFs… (≈ 30–120 s)' : uploadLabel(f, l, t)));
+      fd.append('options', JSON.stringify({ films: films.map(f => f.label), script, clean, gifs: want.gifs ? gifCount : 0, clips: want.clips ? clipCount : 0, tone: toneChoice || undefined, want: aiWant, manual: byHand || undefined }));
+      const res = await uploadWithProgress('/reels/talk/analyze', fd, (f, l, t) => setBusy(f >= 1 ? (byHand ? 'Cleaning your voice and finding your pauses…' : 'Cleaning your voice, listening and picking GIFs… (≈ 30–120 s)') : uploadLabel(f, l, t)));
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error((body as { message?: string }).message || `Failed (${res.status})`);
       const a = body as Analysis;
@@ -266,30 +333,10 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
       setCaps(a.plan.captions);
       setMoments(aiMoments(a.plan.fun));
       setFunOn(wantsFun(want));
-      // cutaways: when you talk about a film (not in your opening line), show its slide; trailer clips in order if a trailer file is loaded
-      let firstKept = true;
-      let clipNo = 0;
-      const perFilm: Record<string, number> = {};
-      const next = a.plan.sentences.map(s => {
-        const f = s.film ? films[s.film - 1] : undefined;
-        const ft = f ? visuals[f.label] : undefined;
-        const ui: SegUI = { keep: s.keep, broll: 'none', slide: f?.slide ?? 0, trailerAt: trailerClips[clipNo % Math.max(1, trailerClips.length)]?.start ?? 0, trailerId: '', layout: '', dStart: 0, dEnd: 0 };
-        if (s.keep && !firstKept && f && want.cutaways) {
-          if (ft?.clips.length) {
-            // that film's own trailer, a different shot each time you talk about it
-            const k = (perFilm[f.label] = (perFilm[f.label] ?? -1) + 1);
-            Object.assign(ui, { broll: 'trailer', trailerId: ft.id, trailerAt: ft.clips[k % ft.clips.length].start });
-          } else {
-            ui.broll = trailer && trailerClips.length ? 'trailer' : 'slide';
-            if (ui.broll === 'trailer') clipNo++;
-          }
-        }
-        if (s.keep) firstKept = false;
-        return ui;
-      });
+      const next = autoSegs(a, visuals, want.cutaways && !byHand);
       setSegs(next);
       // films whose visuals are pictures (not a trailer): the AI gives every sentence its own pictures that fit what you say
-      if (want.cutaways) await matchPictures(a, next, visuals);
+      if (want.cutaways && !byHand) await matchPictures(a, next, visuals);
     } catch (e) {
       autoRun.current = false;
       setErr((e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message);
@@ -312,6 +359,173 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
     : [];
   const keptSeconds = kept.reduce((a, x) => a + (x.s.end - x.s.start), 0);
   const usedCaps = capsOn ? caps.filter(c => c.text.trim() && kept.some(x => c.end > x.s.start && c.start < x.s.end)) : [];
+
+  // ── live preview of the edit (drawn in the Reel maker's preview column) ──
+  const trailerUrl = useMemo(() => (trailer ? URL.createObjectURL(trailer) : null), [trailer]);
+  useEffect(() => () => { if (trailerUrl) URL.revokeObjectURL(trailerUrl); }, [trailerUrl]);
+  /** the post's slides as pictures, for slide cutaways and the end slide in the preview */
+  const [slideUrls, setSlideUrls] = useState<string[]>([]);
+  const needSlidePics = !!an && (endSlide || segs.some(x => x.keep && x.broll === 'slide'));
+  const drawSlidePics = async () => {
+    try {
+      const blobs = await renderImages();
+      setSlideUrls(old => { old.forEach(u => URL.revokeObjectURL(u)); return blobs.map(b => URL.createObjectURL(b)); });
+    } catch { /* the preview shows the film's name instead */ }
+  };
+  useEffect(() => {
+    if (!needSlidePics || slideUrls.length) return;
+    const t = setTimeout(() => { void drawSlidePics(); }, 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when slides are first needed
+  }, [needSlidePics]);
+  const previewPieces: PreviewPiece[] = kept.map(x => {
+    const byId = x.ui.trailerId ? [...Object.entries(filmTrailersProp), ...Object.entries(autoVisuals)].find(([, t]) => t.id === x.ui.trailerId) : undefined;
+    const tUrl = x.ui.broll === 'trailer' ? (byId ? `${API_BASE}/reels/film-trailers/${x.ui.trailerId}/file` : trailerUrl || undefined) : undefined;
+    const filmName = byId?.[0] || (x.ui.broll === 'slide' ? films.find(f => f.slide === x.ui.slide)?.label : x.s.film ? films[x.s.film - 1]?.label : undefined);
+    const broll: PreviewPiece['broll'] = x.ui.broll === 'trailer' && !tUrl ? 'none' : x.ui.broll;
+    return { start: x.s.start, end: x.s.end, broll, slideUrl: slideUrls[x.ui.slide], trailerUrl: tUrl, trailerAt: x.ui.trailerAt, layout: x.ui.layout || layout, label: labelsOn ? filmName : undefined };
+  });
+  const previewMoments: PreviewMoment[] = funOn && wantsFun(want)
+    ? moments.map(m => fitWant(m)).filter((m): m is Moment => !!m).map(m => ({
+      at: m.at, dur: Math.max(m.dur, m.gif ? 1.8 : 0), text: m.text, showText: m.showText, sound: !!m.sound, clip: isClip(m.gif),
+      stickerUrl: m.sticker ? funFileUrl(m.sticker, true) : undefined, gifUrl: m.gif && !isClip(m.gif) ? funFileUrl(m.gif, true) : undefined,
+    }))
+    : [];
+
+  // ── timeline ──
+  const tlClips: TLClip[] = an ? an.plan.sentences.map((s, i) => ({ s, ui: segs[i], i })).filter(x => x.ui?.keep).map(x => ({
+    i: x.i, start: Math.max(0, x.s.start + x.ui.dStart), end: Math.min(an.duration, x.s.end + x.ui.dEnd), text: x.s.text, broll: x.ui.broll,
+    film: x.ui.broll === 'slide' ? films.find(f => f.slide === x.ui.slide)?.label : x.s.film ? films[x.s.film - 1]?.label : undefined,
+  })).filter(c => c.end > c.start + 0.2) : [];
+  const firstStart = tlClips[0]?.start ?? 0;
+  const tlItems: TLItem[] = [
+    ...(hookOn && hook.trim() ? [{ id: 'hook', row: 'caption' as const, start: firstStart, end: firstStart + 3, label: `🪝 ${hook}`, tone: 'bg-fuchsia-700 text-white', locked: true }] : []),
+    ...(capsOn ? caps.map((c, i) => ({ id: `cap${i}`, row: 'caption' as const, start: c.start, end: c.end, label: c.text, tone: 'bg-slate-600 text-white' })) : []),
+    ...texts.map(x => ({ id: `t${x.key}`, row: 'text' as const, start: x.at, end: x.at + x.dur, label: `🔤 ${x.text}`, tone: 'bg-amber-600 text-black' })),
+    ...(funOn ? moments.map(m => ({
+      id: `m${m.key}`, row: 'fx' as const, start: m.at, end: m.at + m.dur,
+      label: `${isClip(m.gif) ? '📼' : m.gif ? '🎞' : m.sticker ? '😀' : ''}${m.sound ? '🔊' : ''} ${m.showText && !m.gif ? m.text : ''}`.trim() || '·',
+      tone: m.gif ? 'bg-pink-700 text-white' : 'bg-rose-600 text-white',
+    })) : []),
+  ];
+  const onTlMove = (id: string, start: number, end: number) => {
+    const r = (n: number) => Math.round(n * 100) / 100;
+    if (id.startsWith('cap')) { const i = Number(id.slice(3)); setCaps(cs => cs.map((c, j) => (j === i ? { ...c, start: r(start), end: r(end) } : c))); }
+    else if (id.startsWith('t')) { const k = Number(id.slice(1)); setTexts(ts => ts.map(x => (x.key === k ? { ...x, at: r(start), dur: r(Math.max(0.5, end - start)) } : x))); }
+    else if (id.startsWith('m')) setMoment(Number(id.slice(1)), { at: r(start), dur: r(Math.max(0.6, end - start)) });
+  };
+  const onTlTrim = (i: number, start: number, end: number) => {
+    const s0 = an?.plan.sentences[i];
+    if (!s0) return;
+    setSeg(i, { dStart: Math.round((start - s0.start) * 100) / 100, dEnd: Math.round((end - s0.end) * 100) / 100 });
+  };
+  /** the playhead, moved into a kept part when it sits in a cut one (so what you add is in the Reel) */
+  const atPlayhead = () => {
+    if (tlClips.some(c => playhead >= c.start && playhead < c.end)) return playhead;
+    return (tlClips.find(c => c.start > playhead) || tlClips[tlClips.length - 1])?.start ?? playhead;
+  };
+  /** the clip under the playhead (or the selected one) */
+  const clipAt = () => (selected?.startsWith('c') ? tlClips.find(c => `c${c.i}` === selected) : undefined) || tlClips.find(c => playhead >= c.start && playhead < c.end);
+  /** ✂ split your clip at the playhead into two (each can have its own film picture / be removed) */
+  const splitAtPlayhead = () => {
+    const c = clipAt();
+    if (!an || !c) return;
+    const at = Math.round(playhead * 100) / 100;
+    if (at < c.start + 0.3 || at > c.end - 0.3) { setErr('Move the playhead inside a clip (not at its edge) to split it.'); return; }
+    const s0 = an.plan.sentences[c.i];
+    const words = s0.text.split(/\s+/);
+    const cutW = Math.max(1, Math.min(words.length - 1, Math.round(words.length * ((at - c.start) / (c.end - c.start)))));
+    const a1 = { ...s0, end: at, text: words.slice(0, cutW).join(' ') || s0.text };
+    const a2 = { ...s0, start: at, text: words.slice(cutW).join(' ') || s0.text };
+    setAn({ ...an, plan: { ...an.plan, sentences: [...an.plan.sentences.slice(0, c.i), a1, a2, ...an.plan.sentences.slice(c.i + 1)] } });
+    setSegs(sg => { const u = sg[c.i]; return [...sg.slice(0, c.i), { ...u, dEnd: 0 }, { ...u, dStart: 0 }, ...sg.slice(c.i + 1)]; });
+    setSelected(null); setErr(null);
+  };
+  const deleteSelected = () => {
+    const id = selected;
+    if (!id) return;
+    if (id.startsWith('cap')) { const i = Number(id.slice(3)); setCaps(cs => cs.map((c, j) => (j === i ? { ...c, text: '' } : c))); }
+    else if (id.startsWith('t')) { const k = Number(id.slice(1)); setTexts(ts => ts.filter(x => x.key !== k)); }
+    else if (id.startsWith('m')) { const k = Number(id.slice(1)); setMoments(ms => ms.filter(m => m.key !== k)); }
+    else if (id.startsWith('c')) setSeg(Number(id.slice(1)), { keep: false });
+    else if (id === 'hook') setHookOn(false);
+    setSelected(null);
+  };
+  const addText = (text = 'Your text', at = atPlayhead()) => {
+    const key = textKey++;
+    const t: OnText = { key, at: Math.round(at * 10) / 10, dur: 2.2, text, style: 'pill', pos: 'top', size: 'm' };
+    setTexts(ts => [...ts, t].sort((a, b) => a.at - b.at));
+    setSelected(`t${key}`);
+  };
+  /** ✨ texts from what you say (AI; without it, the film's name where you first talk about it) */
+  const autoTexts = async () => {
+    if (!an) return;
+    setTexting(true); setErr(null);
+    try {
+      const r = await apiFetch('/reels/talk/texts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sentences: kept.map(x => ({ ...x.s })), films: films.map(f => f.label), script }) }, 0);
+      const b = (await r.json().catch(() => ({}))) as { texts?: Array<{ at: number; dur: number; text: string }> };
+      if (!r.ok) throw new Error(`Failed (${r.status})`);
+      const got = (b.texts || []).map((x, n) => ({ key: textKey++, at: x.at, dur: x.dur, text: x.text, style: (n % 2 ? 'accent' : 'pill') as TextStyleId, pos: 'top' as TextPos, size: 'm' as TextSize }));
+      if (!got.length) setErr('No texts were found to add — add your own with “+ Text”.');
+      setTexts(ts => [...ts.filter(x => !got.some(g => Math.abs(g.at - x.at) < 1)), ...got].sort((a, b2) => a.at - b2.at));
+    } catch (e) { setErr((e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message); } finally { setTexting(false); }
+  };
+  /** ✨ let the AI arrange everything again from its analysis (film pictures, captions, hook, reactions) */
+  const aiArrange = () => {
+    if (!an) return;
+    setSegs(sg => autoSegs(an, filmTrailers, want.cutaways).map((u, i) => ({ ...u, keep: sg[i]?.keep ?? u.keep, dStart: sg[i]?.dStart ?? 0, dEnd: sg[i]?.dEnd ?? 0 })));
+    setCaps(an.plan.captions);
+    if (an.plan.hook) setHook(an.plan.hook);
+    setMoments(aiMoments(an.plan.fun));
+    setFunOn(wantsFun(want));
+  };
+  /** 🧹 start from a clean timeline: no film pictures, reactions or texts (captions stay) */
+  const clearAll = () => {
+    setSegs(sg => sg.map(u => ({ ...u, broll: 'none' })));
+    setMoments([]); setTexts([]); setSelected(null);
+  };
+  /** 🪄 measures your video's light and colour and sets the Colour panel to correct it */
+  const autoFix = async () => {
+    if (!videoUrl) return;
+    setFixing(true);
+    try {
+      const v = document.createElement('video');
+      v.muted = true; v.src = videoUrl; v.preload = 'auto';
+      await new Promise<void>((ok, bad) => { v.onloadeddata = () => ok(); v.onerror = () => bad(new Error('read')); });
+      const c = document.createElement('canvas');
+      c.width = 72; c.height = 128;
+      const ctx = c.getContext('2d', { willReadFrequently: true })!;
+      let n = 0, sum = 0, sq = 0, sat = 0, warm = 0;
+      for (const f of [0.12, 0.3, 0.5, 0.7, 0.88]) {
+        v.currentTime = (v.duration || 1) * f;
+        await new Promise(ok => { v.onseeked = ok; });
+        ctx.drawImage(v, 0, 0, c.width, c.height);
+        const d = ctx.getImageData(0, 0, c.width, c.height).data;
+        for (let i = 0; i < d.length; i += 4) {
+          const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
+          const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          sum += y; sq += y * y; sat += Math.max(r, g, b) - Math.min(r, g, b); warm += r - b; n++;
+        }
+      }
+      const mean = sum / n;
+      const sd = Math.sqrt(Math.max(0, sq / n - mean * mean));
+      const cl = (x: number, lo: number, hi: number) => Math.round(Math.min(hi, Math.max(lo, x)) * 100) / 100;
+      setGrade(g => ({
+        ...g,
+        brightness: cl((0.47 - mean) * 0.7, -0.2, 0.22),
+        gamma: cl(mean < 0.35 ? 1.12 : mean > 0.62 ? 0.92 : 1, 0.8, 1.2),
+        contrast: cl(0.21 / Math.max(0.08, sd), 0.9, 1.3),
+        saturation: cl(sat / n < 0.16 ? 1.18 : sat / n > 0.42 ? 0.92 : 1.05, 0.8, 1.3),
+        warmth: cl(warm / n < -0.05 ? 0.25 : warm / n > 0.18 ? -0.15 : g.warmth, -0.5, 0.5),
+        sharpen: Math.max(g.sharpen, 0.4),
+      }));
+    } catch { setErr('Couldn’t read the video to fix its colour.'); } finally { setFixing(false); }
+  };
+  const selText = selected?.startsWith('t') ? texts.find(x => `t${x.key}` === selected) : undefined;
+  const selMoment = selected?.startsWith('m') ? moments.find(m => `m${m.key}` === selected) : undefined;
+  const selCap = selected?.startsWith('cap') ? Number(selected.slice(3)) : -1;
+  const selClip = selected && /^c\d/.test(selected) ? Number(selected.slice(1)) : -1;
+  const setText = (k: number, patch: Partial<OnText>) => setTexts(ts => ts.map(x => (x.key === k ? { ...x, ...patch } : x)));
 
   const make = async () => {
     if (!an || !video) return;
@@ -363,6 +577,16 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
           fun.push({ type: 'pop', pop: pops.length - 1, at: m.at, dur: m.dur, x: Math.min(0.66, Math.max(0.34, pl.x)), y, size: 640, ...(auto ? { role: 'word' } : {}) });
         }
       }
+      // your on-screen texts → pictures placed at their spot (same look as the preview)
+      // (a text in a cut part shows from the next kept part, as on the timeline)
+      for (const x of texts.filter(x => x.text.trim() && kept.some(k => x.at <= k.s.end))) {
+        const el = textRefs.current.get(x.key);
+        if (!el) continue;
+        setBusy(`Drawing text “${x.text}”…`);
+        const png = await toPng(el, { width: TEXT_W, height: TEXT_H, pixelRatio: 1, backgroundColor: 'transparent' });
+        pops.push(await (await fetch(png)).blob());
+        fun.push({ type: 'pop', pop: pops.length - 1, at: x.at, dur: x.dur, x: 0.5, y: TEXT_POS.find(p => p.id === x.pos)?.y ?? 0.44, size: TEXT_W });
+      }
       const labelBlobs: Blob[] = [];
       if (labelsOn && segments.some(sg => sg.label != null)) {
         setBusy('Drawing film titles…');
@@ -389,6 +613,7 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
         fd.append('options', JSON.stringify({
           token: an.token, segments, captions: usedCaps.map(c => ({ start: c.start, end: c.end })), capH: CAP_H, fun,
           transition, tighten, mirror, clean, layout, filmOnTop, ratio, face, accent, capPos, progress: progressOn, labelH: 110, hookSeconds: 3, trackId: trackId || undefined, musicVolume, trailerVolume: 0.12,
+          grade: isNeutral(grade) ? undefined : grade, gradeFilms, quality,
         }));
         return withVideo ? uploadWithProgress('/reels/talk/render', fd, (f, l, t) => setBusy(f >= 1 ? 'Cutting…' : uploadLabel(f, l, t))) : apiFetch('/reels/talk/render', { method: 'POST', body: fd }, 0);
       };
@@ -425,6 +650,13 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
 
   return (
     <section className="space-y-3">
+      {previewSlot && createPortal(
+        <TalkPreview videoUrl={videoUrl} pieces={previewPieces} captions={usedCaps} capCss={capStyleCss()} hook={hookOn ? hook : ''} moments={previewMoments}
+          filmOnTop={filmOnTop} ratio={ratio} mirror={mirror} accent={accent} progress={progressOn} analysed={!!an}
+          endSlideUrl={endSlide ? slideUrls[slideUrls.length - 1] : undefined}
+          seek={seek} onTime={setPlayhead} look={isNeutral(grade) ? undefined : gradeCss(grade)} vignette={grade.vignette} lookFilm={gradeFilms} texts={texts} />,
+        previewSlot,
+      )}
       <div className="rounded-lg border border-violet-900/60 bg-violet-950/20 p-2.5 text-[11px] text-violet-100">
         <b>Smart edit:</b> record yourself talking about the films (phone or webcam), choose the video here and press <b>Analyse</b>. The AI writes down what you
         say, drops retakes and long pauses, and when you talk about a film it cuts to that film’s slide — or to a clip from the trailer file you loaded in
@@ -501,6 +733,11 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
         <button onClick={() => analyse()} disabled={!video || !!busy} className="flex items-center gap-1.5 rounded-md bg-violet-600 hover:bg-violet-700 disabled:opacity-50 px-3 py-1.5 font-semibold text-white">
           {busy && !an ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />} {an ? 'Analyse again' : 'Analyse'}
         </button>
+        <button onClick={() => analyse(filmTrailers, true)} disabled={!video || !!busy}
+          title="No AI: your recording is cut at its pauses and you arrange everything yourself on the timeline — film pictures, texts, GIFs, sounds, music, colour."
+          className="flex items-center gap-1.5 rounded-md bg-slate-700 hover:bg-slate-600 disabled:opacity-50 px-3 py-1.5 font-semibold text-white">
+          <Hand className="w-3.5 h-3.5" /> Edit by hand
+        </button>
         <button onClick={async () => { autoRun.current = true; setErr(null); analyse(want.cutaways ? await fetchVisuals() : filmTrailers); }} disabled={!video || !!busy}
           title="Analyse and make the Reel in one go — film shots / posters where you talk about each film, captions, hook, reactions. You can still change everything afterwards and make it again."
           className="flex items-center gap-1.5 rounded-md bg-pink-600 hover:bg-pink-700 disabled:opacity-50 px-3 py-1.5 font-semibold text-white">
@@ -524,7 +761,12 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
               ⚠ Gemini wasn’t available, so the backup AI wrote down your words. Films, captions and retakes were worked out by the app, so check the sentences, and add reactions by hand if there are few. Captions may be in Tamil script.
             </p>
           )}
-          {an.backup === 'pauses' && (
+          {an.backup === 'pauses' && manual && (
+            <p className="rounded-md border border-slate-700 bg-slate-900/60 px-2 py-1.5 text-[11px] text-slate-300">
+              ✋ Editing by hand: your recording is cut at its pauses. Arrange it on the timeline — remove or split clips, add film pictures, texts, GIFs, sounds and music, and fix the colour. Press <b>✨ AI arrange</b> any time after <b>Analyse</b> to let the AI do it.
+            </p>
+          )}
+          {an.backup === 'pauses' && !manual && (
             <p className="rounded-md border border-amber-800/60 bg-amber-950/20 px-2 py-1.5 text-[11px] text-amber-200">
               ⚠ No AI was available, so your recording was cut at your pauses: no words, no captions, no automatic reactions. Untick the parts you don’t want, choose the film for each part, and add reactions by hand. Everything else (cuts, layout, pictures, music) works as usual.
             </p>
@@ -578,6 +820,134 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
             {an.plan.fun && <span>🎞️ GIFs placed: <b>{an.plan.fun.filter(h => h.gif).length}</b></span>}
             {an.plan.fun?.some(h => h.clip) && <span>🎬 Meme clips: <b>{an.plan.fun.filter(h => h.clip).length}</b></span>}
           </div>
+          {/* ── the editor: toolbar, timeline, selected item, colour ── */}
+          <div className="space-y-2 rounded-lg border border-indigo-900/60 bg-indigo-950/10 p-2.5">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="mr-1 font-semibold text-slate-200">🎛 Editor</span>
+              <button onClick={splitAtPlayhead} className="flex items-center gap-1 rounded bg-slate-800 px-2 py-1 hover:bg-slate-700" title="Split the clip under the playhead in two"><Scissors className="h-3 w-3" /> Split</button>
+              <button onClick={deleteSelected} disabled={!selected} className="flex items-center gap-1 rounded bg-slate-800 px-2 py-1 hover:bg-slate-700 disabled:opacity-40" title="Remove the selected block (a clip goes back to the list below, unticked)"><Trash2 className="h-3 w-3" /> Delete</button>
+              <span className="mx-1 text-slate-600">|</span>
+              <button onClick={() => addText()} className="flex items-center gap-1 rounded bg-amber-600 px-2 py-1 font-semibold text-black hover:bg-amber-500"><Type className="h-3 w-3" /> Text</button>
+              <button onClick={() => { setFunOn(true); setPicker({ kind: 'sticker', key: null }); }} className="rounded bg-pink-700 px-2 py-1 font-semibold text-white hover:bg-pink-600" title="Stickers, GIFs and meme clips from your library — added at the playhead">+ Sticker / GIF</button>
+              <button onClick={() => { setFunOn(true); setPicker({ kind: 'sound', key: null }); }} className="rounded bg-rose-700 px-2 py-1 font-semibold text-white hover:bg-rose-600" title="Sound effects from your library — added at the playhead">+ Sound</button>
+              <button onClick={() => { setFunOn(true); addMoment(atPlayhead()); }} className="rounded bg-slate-800 px-2 py-1 hover:bg-slate-700" title="A reaction (emoji + sound + word) picked for its mood">+ Reaction</button>
+              <span className="mx-1 text-slate-600">|</span>
+              <button onClick={autoTexts} disabled={texting} className="flex items-center gap-1 rounded bg-violet-700 px-2 py-1 font-semibold text-white hover:bg-violet-600 disabled:opacity-50" title="On-screen texts from what you say (film names, numbers, strong lines)">
+                {texting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />} Auto texts</button>
+              <button onClick={aiArrange} disabled={manual} className="flex items-center gap-1 rounded bg-violet-700 px-2 py-1 font-semibold text-white hover:bg-violet-600 disabled:opacity-40"
+                title={manual ? 'Press Analyse (not “Edit by hand”) to let the AI arrange' : 'Let the AI arrange film pictures, captions, hook and reactions again (your cuts stay)'}><Wand2 className="h-3 w-3" /> AI arrange</button>
+              <button onClick={clearAll} className="rounded bg-slate-800 px-2 py-1 hover:bg-slate-700" title="Remove all film pictures, reactions and texts — arrange by hand">🧹 Clear</button>
+            </div>
+            <TalkTimeline clips={tlClips} items={tlItems} music={tracks.find(t => t.id === trackId)?.title || ''} playhead={playhead} selected={selected}
+              onSeek={seekTo} onSelect={setSelected} onMove={onTlMove} onTrimClip={onTlTrim} />
+
+            {/* the selected block */}
+            {selClip >= 0 && segs[selClip] && (
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-emerald-900/60 bg-emerald-950/20 p-2 text-[11px]">
+                <span className="font-semibold text-emerald-200">🎥 Clip</span>
+                <span className="max-w-xs truncate text-slate-400">{an.plan.sentences[selClip]?.text}</span>
+                <select value={segs[selClip].broll} onChange={e => setSeg(selClip, { broll: e.target.value as Broll })} className={sel} title="What's on screen while you say this">
+                  <option value="none">You, full screen</option>
+                  {films.length > 0 && <option value="slide">Film slide + you</option>}
+                  <option value="trailer" disabled={!trailer && !Object.keys(filmTrailers).length}>Film trailer / pictures + you</option>
+                </select>
+                {segs[selClip].broll === 'slide' && films.length > 0 && (
+                  <select value={segs[selClip].slide} onChange={e => setSeg(selClip, { slide: Number(e.target.value) })} className={sel}>
+                    {films.map(f => <option key={f.slide} value={f.slide}>{f.label}</option>)}
+                  </select>
+                )}
+                {segs[selClip].broll === 'trailer' && Object.keys(filmTrailers).length > 0 && (
+                  <select value={segs[selClip].trailerId} onChange={e => { const t = Object.values(filmTrailers).find(x => x.id === e.target.value); setSeg(selClip, { trailerId: e.target.value, trailerAt: t?.clips[0]?.start ?? 0 }); }} className={sel}>
+                    {trailer && <option value="">The trailer file</option>}
+                    {Object.entries(filmTrailers).map(([label, t]) => <option key={t.id} value={t.id}>{label}</option>)}
+                  </select>
+                )}
+                {segs[selClip].broll !== 'none' && (
+                  <select value={segs[selClip].layout} onChange={e => setSeg(selClip, { layout: e.target.value as SegUI['layout'] })} className={sel}>
+                    <option value="">Layout: the Reel&apos;s default</option>
+                    <option value="split">Split screen</option>
+                    <option value="pip">Film + you in the corner</option>
+                    <option value="full">Film only</option>
+                  </select>
+                )}
+                <button onClick={() => seekTo(tlClips.find(c => c.i === selClip)?.start ?? 0)} className="text-indigo-300 hover:underline">Go to it</button>
+              </div>
+            )}
+            {selCap >= 0 && caps[selCap] && (
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-slate-700 bg-slate-900/60 p-2 text-[11px]">
+                <span className="font-semibold">📝 Caption</span>
+                <input value={caps[selCap].text} onChange={e => setCaps(cs => cs.map((x, j) => (j === selCap ? { ...x, text: e.target.value } : x)))} maxLength={60} className={`${sel} w-72`} />
+                <span className="text-slate-500">Empty = no caption here. Style and position for all captions are below.</span>
+              </div>
+            )}
+            {selected === 'hook' && (
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-fuchsia-900/60 bg-fuchsia-950/20 p-2 text-[11px]">
+                <span className="font-semibold">🪝 Hook (first 3 s)</span>
+                <input value={hook} onChange={e => setHook(e.target.value)} maxLength={70} className={`${sel} w-72`} />
+              </div>
+            )}
+            {selText && (
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-900/60 bg-amber-950/20 p-2 text-[11px]">
+                <span className="font-semibold text-amber-200">🔤 Text</span>
+                <input value={selText.text} onChange={e => setText(selText.key, { text: e.target.value })} maxLength={60} className={`${sel} w-56`} autoFocus />
+                <select value={selText.style} onChange={e => setText(selText.key, { style: e.target.value as TextStyleId })} className={sel}>{TEXT_STYLES.map(x => <option key={x.id} value={x.id}>{x.label}</option>)}</select>
+                <select value={selText.pos} onChange={e => setText(selText.key, { pos: e.target.value as TextPos })} className={sel}>{TEXT_POS.map(x => <option key={x.id} value={x.id}>{x.label}</option>)}</select>
+                <select value={selText.size} onChange={e => setText(selText.key, { size: e.target.value as TextSize })} className={sel}>
+                  <option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option>
+                </select>
+                <label className="flex items-center gap-1">for <input type="number" step={0.1} min={0.5} max={10} value={selText.dur} onChange={e => setText(selText.key, { dur: Math.max(0.5, Number(e.target.value) || 2) })} className={`${sel} w-14`} /> s</label>
+              </div>
+            )}
+            {selMoment && (
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-pink-900/60 bg-pink-950/20 p-2 text-[11px]">
+                <span className="font-semibold text-pink-200">😂 Effect</span>
+                {selMoment.sticker && <span className="flex items-center gap-1">😀 {itemName(selMoment.sticker)} <button onClick={() => setMoment(selMoment.key, { sticker: null })} className="text-slate-400 hover:text-white">✕</button></span>}
+                {selMoment.gif && <span className="flex items-center gap-1">{isClip(selMoment.gif) ? '📼' : '🎞'} {itemName(selMoment.gif)} <button onClick={() => setMoment(selMoment.key, { gif: null })} className="text-slate-400 hover:text-white">✕</button></span>}
+                {selMoment.sound && <span className="flex items-center gap-1">🔊 {itemName(selMoment.sound)} <button onClick={() => preview(selMoment.sound!)} className="text-slate-400 hover:text-white">▶</button><button onClick={() => setMoment(selMoment.key, { sound: null })} className="text-slate-400 hover:text-white">✕</button></span>}
+                <button onClick={() => setPicker({ kind: 'sticker', key: selMoment.key })} className="rounded bg-slate-800 px-2 py-0.5 hover:bg-slate-700">Change picture</button>
+                <button onClick={() => setPicker({ kind: 'sound', key: selMoment.key })} className="rounded bg-slate-800 px-2 py-0.5 hover:bg-slate-700">{selMoment.sound ? 'Change sound' : 'Add sound'}</button>
+                <label className="flex items-center gap-1"><input type="checkbox" checked={selMoment.showText} onChange={e => setMoment(selMoment.key, { showText: e.target.checked })} /> word</label>
+                {selMoment.showText && <input value={selMoment.text} onChange={e => setMoment(selMoment.key, { text: e.target.value })} maxLength={24} className={`${sel} w-32`} />}
+              </div>
+            )}
+            {!selected && <p className="text-[11px] text-slate-500">Click a block to change it. New texts, stickers, GIFs and sounds go in at the red playhead — click the ruler (or play the preview) to move it.</p>}
+
+            {/* colour */}
+            <div className="space-y-1.5 rounded-md border border-slate-800 bg-slate-950/60 p-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-semibold text-slate-200">🎨 Colour & filters</span>
+                <button onClick={autoFix} disabled={fixing} className="flex items-center gap-1 rounded bg-emerald-700 px-2 py-0.5 font-semibold text-white hover:bg-emerald-600 disabled:opacity-50" title="Measures your video's light and colour and corrects it">
+                  {fixing ? <Loader2 className="h-3 w-3 animate-spin" /> : '🪄'} Auto-fix</button>
+                {FILTERS.map(f => (
+                  <button key={f.id} onClick={() => setGrade({ ...GRADE0, ...f.g })} className="rounded bg-slate-800 px-2 py-0.5 hover:bg-slate-700">{f.label}</button>
+                ))}
+                <button onClick={() => setGrade(GRADE0)} className="text-indigo-300 hover:underline">Reset</button>
+              </div>
+              <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+                {([
+                  ['brightness', 'Brightness', -0.4, 0.4, 0.01],
+                  ['contrast', 'Contrast', 0.5, 1.6, 0.01],
+                  ['saturation', 'Colour', 0, 2, 0.01],
+                  ['gamma', 'Shadows (dark ↔ lifted)', 0.6, 1.6, 0.01],
+                  ['warmth', 'Cool ↔ warm', -1, 1, 0.01],
+                  ['sharpen', 'Sharpen', 0, 1.5, 0.05],
+                ] as const).map(([k, label, lo, hi, st]) => (
+                  <label key={k} className="flex items-center gap-2">
+                    <span className="w-36 shrink-0 text-slate-400">{label}</span>
+                    <input type="range" min={lo} max={hi} step={st} value={grade[k]} onChange={e => setGrade(g => ({ ...g, [k]: Number(e.target.value) }))} className="flex-1" />
+                    <span className="w-9 text-right text-slate-500">{grade[k].toFixed(2)}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-1"><input type="checkbox" checked={grade.vignette} onChange={e => setGrade(g => ({ ...g, vignette: e.target.checked }))} /> Dark corners (vignette)</label>
+                <label className="flex items-center gap-1" title="Smooths phone grain in low light"><input type="checkbox" checked={grade.denoise} onChange={e => setGrade(g => ({ ...g, denoise: e.target.checked }))} /> Smooth grain</label>
+                <label className="flex items-center gap-1"><input type="checkbox" checked={gradeFilms} onChange={e => setGradeFilms(e.target.checked)} /> Also on the film pictures</label>
+                <span className="text-slate-500">The preview shows it live (sharpen and grain only in the made Reel).</span>
+              </div>
+            </div>
+          </div>
+
           <div className="space-y-1">
             <div className="flex items-center justify-between font-semibold text-slate-200">
               <span>What you said — tick what stays</span>
@@ -803,9 +1173,15 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
             </label>
             {trackId && <label className="flex items-center gap-1.5">quiet <input type="range" min={0.03} max={0.3} step={0.01} value={musicVolume} onChange={e => setMusicVolume(Number(e.target.value))} /> loud</label>}
           </div>
+          <label className="flex items-center gap-1.5 text-[11px]" title="High: best for Instagram / YouTube. Maximum: as close to your original as possible — bigger file, takes longer.">Export quality
+            <select value={quality} onChange={e => setQuality(e.target.value as 'high' | 'max')} className={sel}>
+              <option value="high">High (1080×1920, best for Instagram)</option>
+              <option value="max">Maximum (near-original, bigger file)</option>
+            </select>
+          </label>
           <button onClick={make} disabled={!!busy || !kept.length || keptSeconds > 120}
             className="flex items-center gap-2 rounded-lg bg-pink-600 hover:bg-pink-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold text-white">
-            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />} Make smart-edit Reel
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />} Make / export the Reel
           </button>
         </>
       )}
@@ -818,7 +1194,7 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
             if (key != null) setMoment(key, it.kind === 'sound' ? { sound: it.id } : it.kind === 'clip' ? { gif: it.id, sticker: null, sound: null, showText: false } : it.id.startsWith('e-') ? { sticker: it.id, gif: null } : { gif: it.id, sticker: null });
             else {
               // from "Browse library": new moment at the video's current time with just this item
-              const at = Math.round((player.current?.currentTime || 0) * 10) / 10;
+              const at = Math.round((an ? atPlayhead() : player.current?.currentTime || 0) * 10) / 10;
               setFunOn(true);
               setMoments(ms => [...ms, { ...momentFor(at, 'laugh', ms.length), sticker: it.kind === 'sticker' && it.id.startsWith('e-') ? it.id : null, gif: it.kind === 'clip' || (it.kind === 'sticker' && !it.id.startsWith('e-')) ? it.id : null, sound: it.kind === 'sound' ? it.id : null, showText: false }].sort((a, b) => a.at - b.at));
             }
@@ -841,6 +1217,11 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
               fontSize: m.text.length > 14 ? 74 : 96, fontWeight: 900, lineHeight: 1.05, textTransform: 'uppercase', whiteSpace: 'nowrap',
               fontFamily: 'var(--font-geist-sans), "Segoe UI", "Nirmala UI", sans-serif',
             }}>{m.text}</span>
+          </div>
+        ))}
+        {texts.map(x => (
+          <div key={x.key} ref={el => { textRefs.current.set(x.key, el); }} style={{ width: TEXT_W, height: TEXT_H, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <TextChip t={x} accent={accent} u={px => `${px}px`} />
           </div>
         ))}
         {films.map((f, i) => (

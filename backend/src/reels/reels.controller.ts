@@ -178,6 +178,10 @@ export class ReelsController {
     return this.talk.analyze(video, opts).catch(e => { dropUploads(files); throw e; });
   }
 
+  /** POST /reels/talk/texts {sentences, films, script} — on-screen text callouts for the timeline (AI, else film title cards). */
+  @Post('talk/texts')
+  talkTexts(@Body() body: { sentences?: unknown; films?: unknown; script?: unknown }) { return this.talk.texts(body); }
+
   /** POST /reels/talk/retone {token, tone} — change the Reel's tone: reactions, sounds and GIFs are picked again to fit it. */
   @Post('talk/retone')
   talkRetone(@Body() body: { token?: string; tone?: string }) { return this.talk.retone(String(body?.token || ''), body?.tone); }
