@@ -71,6 +71,15 @@ export const readyApi = {
 // ───────────────────────── helpers ─────────────────────────
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** "Top 5 …" / "5 movies worth…" → the new number of titles (only that number changes; "2026" etc. stay). */
+export function recountText(x: string, from: number, to: number): string {
+  if (!x || from === to || from <= 0) return x;
+  const out = x.replace(new RegExp(`(^|\\D)${from}(?=\\D|$)`), `$1${to}`);
+  return out
+    .replace(/\b1 (movies|titles|films|series|shows|picks)\b/i, (_, w: string) => `1 ${/series/i.test(w) ? w : w.slice(0, -1)}`)
+    .replace(/\b(\d+) (movie|title|film|show|pick)\b(?!s)/i, (m0, n: string, w: string) => (n === '1' ? m0 : `${n} ${w}s`));
+}
 /** cover + 8 titles + end slide = 10, the most Instagram's posting API takes in one carousel */
 export const MAX_TITLES = 8;
 /** "Tamil", "Spanish"… (falls back to the browser's language names for codes the desk list doesn't have) */

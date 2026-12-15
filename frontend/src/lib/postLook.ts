@@ -114,7 +114,7 @@ export function defaultLook(surface: LookSurface): PostLook {
 }
 
 export const newTextBlock = (style: BlockStyle = 'plain'): LookBlock => ({
-  id: bid(), kind: 'text', on: true, place: style === 'label' ? 'picture-top' : 'below', size: 100, text: style === 'label' ? 'MUST WATCH' : 'Your text', style, color: style === 'label' ? 'accent' : 'white',
+  id: bid(), kind: 'text', on: true, place: style === 'label' ? 'picture-top' : 'below', size: 100, text: style === 'label' ? 'MUST WATCH' : '', style, color: style === 'label' ? 'accent' : 'white',
 });
 
 /** Older saved looks get any element added later (switched off), so nothing silently disappears. */

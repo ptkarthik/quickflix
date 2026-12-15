@@ -23,6 +23,7 @@ import { hookIdeas, reelFilmOf } from '@/lib/reelHooks';
 import { InstagramPreview, PicturePicker, SlideStrip, SlideView } from './CarouselTools';
 import { carouselKindsFor, isEmptyInfo, kindLabel, slideStage, InfoKind, InfoSlide, InfoSlideEditor, KIND_LABEL, SlideStyle, TitleSlideNode, newInfoSlide, newPhotoSlide } from './TitleSlides';
 import { PhotoPicker } from './PhotoPicker';
+import { recountText } from '@/lib/readyPosts';
 import { DEFAULT_DESIGN, OUTRO_SHOWS_SUB, OUTRO_SUBS, SlideDesignChoice, outroSubFor, resolveBackdrop, resolveCover, resolveOutro } from './SlideDesigns';
 
 /** your own end-slide words for one post ('' = the app's wording) */
@@ -336,6 +337,17 @@ export function CarouselComposer({
   }, [libKey]);
   const pickLib = (c: CoverChoice) => { const v = c.spec ? c : null; setLib(v); try { if (v) localStorage.setItem(libKey, JSON.stringify(v)); else localStorage.removeItem(libKey); } catch { /* only now */ } };
   const libSpec = specById(coverDom, lib?.spec);
+  // add or remove a title → the number in your own cover headline and end-slide words follows ("Top 5" → "Top 6")
+  const prevCount = useRef(items.length);
+  useEffect(() => {
+    const from = prevCount.current, to = items.length;
+    prevCount.current = to;
+    if (!from || !to || from === to) return;
+    if (lib?.headline) { const h = recountText(lib.headline, from, to); if (h !== lib.headline) pickLib({ ...lib, headline: h }); }
+    const line = recountText(endWords.line, from, to), sub = recountText(endWords.sub, from, to);
+    if (line !== endWords.line || sub !== endWords.sub) editEnd({ line, sub });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs only when the number of titles changes
+  }, [items.length]);
   const first = slideItems[0];
   const dp = dateParts(first?.releaseDate);
   const samePlatform = slideItems.length > 0 && slideItems.every(r => r.platform && r.platform === first?.platform) ? first?.platform : null;

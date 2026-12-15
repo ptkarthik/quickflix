@@ -100,7 +100,8 @@ function drawBlock(bl: LookBlock, c: LookContent, t: PostTheme, onPic: boolean, 
       ) : null;
     case 'text': {
       const text = bl.text?.trim();
-      if (!text) return null;
+      // nothing typed yet (older looks saved the stand-in words "Your text") — draw nothing
+      if (!text || text === 'Your text') return null;
       const col = colorOf(bl.color, t);
       if (bl.style === 'label') return <div style={{ display: 'inline-block', background: col, color: bl.color === 'white' || bl.color === 'accent' ? '#000' : '#fff', fontWeight: 900, fontSize: 30 * s, padding: `${8 * s}px ${20 * s}px`, borderRadius: 10, letterSpacing: 2, textTransform: 'uppercase', fontFamily: t.bodyFont }}>{text}</div>;
       if (bl.style === 'outline') return <div style={{ display: 'inline-block', border: `3px solid ${col}`, color: col, fontWeight: 800, fontSize: 30 * s, padding: `${8 * s}px ${20 * s}px`, borderRadius: 10, letterSpacing: 1.5, textTransform: 'uppercase', fontFamily: t.bodyFont }}>{text}</div>;
@@ -345,9 +346,9 @@ export function LookPanel({
             )}
             {b.on && (b.kind === 'text' || b.kind === 'kicker') && (
               <div className="mt-1.5 flex flex-wrap gap-1.5 pl-7">
-                <input value={b.kind === 'kicker' && kickerInput ? kickerInput.value : b.text || ''}
+                <input value={b.kind === 'kicker' && kickerInput ? kickerInput.value : b.text === 'Your text' ? '' : b.text || ''}
                   onChange={e => (b.kind === 'kicker' && kickerInput ? kickerInput.onChange(e.target.value) : set(b.id, { text: e.target.value }))} maxLength={b.kind === 'kicker' ? 30 : 120}
-                  placeholder={b.kind === 'kicker' ? kickerInput?.placeholder || 'Label wording — e.g. MUST WATCH, NEW ON NETFLIX' : 'Text on the picture'}
+                  placeholder={b.kind === 'kicker' ? kickerInput?.placeholder || 'Label wording — e.g. MUST WATCH, NEW ON NETFLIX' : 'Type your text — empty boxes don’t show on the slide'}
                   className="flex-1 min-w-[140px] rounded bg-slate-950 border border-slate-700 px-2 py-1 text-xs" />
                 {b.kind === 'text' && (
                   <>

@@ -9,7 +9,7 @@ import { CINEMA_CTAS, CinemaPostKind, cinemaDateLine, cinemaListCaption, ctaOf, 
 import { WORLD_CTAS, WorldTitle, awardLabel, ratingLabel, worldApi, worldCtaOf, worldListCaption } from '@/lib/world';
 import { CINEMA_DOMAIN, OTT_DOMAIN, PostItem, WORLD_DOMAIN, cinemaPostItem, worldPostItem } from '@/lib/postDomain';
 import { DEFAULT_CHOICE, ThemeChoice } from '@/lib/themes';
-import { WORLD_LANGS, baseTemplate, buildInLanguages, deskLanguages, langLabel } from '@/lib/readyPosts';
+import { WORLD_LANGS, baseTemplate, buildInLanguages, deskLanguages, langLabel, recountText } from '@/lib/readyPosts';
 import { Desk, Dropped, ReadyInput, ReadyPost, ReadyStatus, buildCinema, buildOtt, buildWorld, cinemaMisfit, keepPeriods, ottMisfit, ottNext, readyApi, readyStage, worldScope, usable, worldMisfit, worldPresetOf } from '@/lib/readyPosts';
 import { SlideBrand } from './OttSlides';
 import { CarouselComposer, CustomSlide, TitleSlideExtras } from './CarouselComposer';
@@ -361,10 +361,9 @@ function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand, extraT
   /** "Top 3 …" / "3 movies worth…" follow the number of titles (only that number changes) */
   const recount = (from: number, to: number) => {
     if (from === to) return;
-    const re = new RegExp(`(^|\\D)${from}(?=\\D|$)`);
-    const words = (x: string) => x.replace(/\b1 (movies|titles|films)\b/, (_, w: string) => `1 ${w.slice(0, -1)}`).replace(/\b(\d+) (movie|title|film)\b(?!s)/, (m0, n: string, w: string) => (n === '1' ? m0 : `${n} ${w}s`));
-    setHeading(h => h.replace(re, `$1${to}`));
-    setSub(x => words(x.replace(re, `$1${to}`)));
+    setKicker(k => recountText(k, from, to));
+    setHeading(h => recountText(h, from, to));
+    setSub(x => recountText(x, from, to));
   };
   const remove = (id: string) => { if (ids.includes(id)) recount(ids.length, ids.length - 1); setIds(xs => xs.filter(x => x !== id)); };
   const addId = (it: PostItem) => {
