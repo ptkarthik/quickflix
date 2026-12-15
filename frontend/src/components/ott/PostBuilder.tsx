@@ -86,7 +86,9 @@ export function ModeSwitch<M extends string>({ modes, labels, mode, onChange }: 
   );
 }
 
-export function PostBuilder({ approved, all, cinema = [], stage, initialSingleId, onChanged }: {
+export function PostBuilder({ approved, all, cinema = [], stage, kind = 'both', initialSingleId, onChanged }: {
+  /** the desk's Movies / Series / Both switch (approved is already filtered by it) */
+  kind?: 'movie' | 'tv' | 'both';
   /** the titles this tab can post: still to come (upcoming) or already streaming (released) */
   approved: OttRelease[];
   all?: OttRelease[];
@@ -159,7 +161,7 @@ export function PostBuilder({ approved, all, cinema = [], stage, initialSingleId
       hideCover={hideCover} setHideCover={setHideCover} includeOutro={includeOutro} setIncludeOutro={setIncludeOutro} />
   );
 
-  if (mode === 'ready') return <ReadyPosts desk="ott" stage={stage} ott={all || approved} cinema={cinema} onApprovedOtt={onChanged} brand={brand} extraTags={extraTags} controlsTop={<>{modeSwitch}{brandSection}</>} />;
+  if (mode === 'ready') return <ReadyPosts desk="ott" stage={stage} ottKind={kind} ott={all || approved} cinema={cinema} onApprovedOtt={onChanged} brand={brand} extraTags={extraTags} controlsTop={<>{modeSwitch}{brandSection}</>} />;
 
   if (mode === 'single') {
     return (

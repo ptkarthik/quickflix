@@ -24,8 +24,10 @@ const DESK_WORD = { ott: 'OTT', cinema: 'Cinema', world: 'World' };
  * "Ready-made" mode of a desk's post builder: posts the app makes every day from your titles.
  * Open one → everything in the normal carousel editor works (themes, slides, Reel, caption) → Post (with the usual confirm).
  */
-export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, controlsTop, onAddedTitles, onApprovedOtt, onApprovedCinema, stage, worldKind }: {
+export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, controlsTop, onAddedTitles, onApprovedOtt, onApprovedCinema, stage, worldKind, ottKind }: {
   desk: Desk;
+  /** OTT desk: only posts made of movies / of series ('both' or unset = every post) */
+  ottKind?: 'movie' | 'tv' | 'both';
   /** OTT desk: show only the posts for this tab (upcoming titles / titles already streaming) */
   stage?: Stage;
   /** World: only the movie or the series lists (mixed lists show in both) */
@@ -158,9 +160,15 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
   // posts from an earlier week/day are only still here because you edited them — mark them and put them last
   const current = new Set(keepPeriods(desk, today));
   const isOld = (r: Row) => !current.has(r.periodKey);
+  /** OTT "Movies" / "Series": a post fits when every title on it is that kind */
+  const postKinds = (r: Row) => new Set(r.itemIds.map(id => ottById.get(id)?.contentType).filter(Boolean));
+  const kindFits = (r: Row) => desk !== 'ott' || !ottKind || ottKind === 'both' || [...postKinds(r)].every(k => k === ottKind);
+  const mixedHidden = desk === 'ott' && ottKind && ottKind !== 'both'
+    ? (rows || []).filter(r => (r.status === 'READY' || r.status === 'NEEDS_OK') && (!stage || readyStage(desk, r, today) === stage) && !kindFits(r) && postKinds(r).has(ottKind)).length
+    : 0;
   const inStage = (r: Row) => desk === 'world'
     ? !worldKind || (worldScope(r.templateId, today)?.filter.kind ?? worldKind) === worldKind
-    : !stage || readyStage(desk, r, today) === stage;
+    : (!stage || readyStage(desk, r, today) === stage) && kindFits(r);
   // the same list made on several days: show the newest, plus any older copy you already edited
   const newest = new Map<string, string>();
   for (const r of rows || []) if (r.status === 'READY' || r.status === 'NEEDS_OK') if ((newest.get(r.templateId) || '') < r.periodKey) newest.set(r.templateId, r.periodKey);
@@ -198,6 +206,7 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
             <span className="text-slate-500">{busy || (lastRefresh ? `Last refreshed ${lastRefresh === today ? 'today' : lastRefresh}` : 'Not made yet')}</span>
           </div>
           {msg && <p className={`text-xs ${msg.err ? 'text-red-400' : 'text-emerald-300'}`}>{msg.text}</p>}
+          {mixedHidden > 0 && <p className="text-xs text-slate-400">Showing {ottKind === 'movie' ? 'movie' : 'series'}-only posts. {mixedHidden} more mix movies and series — pick <b>Both</b> at the top to see them.</p>}
           <div className="space-y-1.5 border-t border-amber-900/40 pt-2">
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <span className="font-semibold text-amber-200">🗣 By language</span>

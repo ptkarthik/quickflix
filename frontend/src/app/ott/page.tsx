@@ -1,6 +1,6 @@
 'use client';
 import React, { useEffect, useState } from 'react';
-import { CalendarClock, Clapperboard, ImagePlus, Library, Loader2, MonitorPlay, Plus, RefreshCw } from 'lucide-react';
+import { CalendarClock, Clapperboard, Film, ImagePlus, Layers, Library, Loader2, MonitorPlay, Plus, RefreshCw, Tv } from 'lucide-react';
 import { CinemaRelease, cinemaApi } from '@/lib/cinema';
 import { STAGE_COPY } from '@/lib/ottStage';
 import { OttRelease, RECENT_DAYS, TRUST_STYLE, Trust, addDays, confirmUnverified, displayTitle, fmtDate, fmtRange, isRecentlyOnOtt, isVerified, isVisible, languageLabel, ottApi, todayIst, weekStart } from '@/lib/ott';
@@ -14,6 +14,9 @@ type Tab = 'upcoming' | 'recent' | 'all';
 type Section = 'titles' | 'posts';
 /** Trust filter: one level, "verified" (✅ + 🟢 + checked by you) or everything. */
 type TrustPick = Trust | 'ALL' | 'VERIFIED' | 'CHECKED';
+/** Movies only, series only, or both (shown in two sections) — the whole desk follows it, posts included. */
+export type OttKind = 'movie' | 'tv' | 'both';
+const KIND_KEY = 'ottDesk.kind';
 
 const byDateAsc = (a: OttRelease, b: OttRelease) => (a.releaseDate || '9999').localeCompare(b.releaseDate || '9999');
 
@@ -48,6 +51,14 @@ export default function OttDeskPage() {
   const [view, setView] = useDeskView('ottDesk.view', ['grid', 'cards']);
   const [postTarget, setPostTarget] = useState<string | null>(null);
   const [section, setSection] = useState<Section>('titles');
+  const [kind, setKindState] = useState<OttKind>('both');
+  useEffect(() => {
+    // read after the first paint (the page is rendered on the server too)
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- once, from the browser's saved choice
+    try { const s = localStorage.getItem(KIND_KEY); if (s === 'movie' || s === 'tv' || s === 'both') setKindState(s); } catch { /* default */ }
+  }, []);
+  const setKind = (k: OttKind) => { setKindState(k); setPostTarget(null); try { localStorage.setItem(KIND_KEY, k); } catch { /* only now */ } };
+  const kindOk = (r: OttRelease) => kind === 'both' || r.contentType === kind;
   /** Cinema desk films — the OTT posts spot films going from cinemas to streaming */
   const [cinema, setCinema] = useState<CinemaRelease[]>([]);
   useEffect(() => { cinemaApi.list().then(setCinema, () => null); }, []);
@@ -81,6 +92,8 @@ export default function OttDeskPage() {
       if (!confirmUnverified(r)) return;
       replace(await ottApi.update(id, { status: 'APPROVED' }));
     }
+    // a series while "Movies" is on (or the other way round): switch so its post editor has it
+    if (kind !== 'both' && r.contentType !== kind) { setKindState(r.contentType); try { localStorage.setItem(KIND_KEY, r.contentType); } catch { /* only now */ } }
     setPostTarget(id);
     // a title still to come goes to Upcoming's posts, one already out to Recently on OTT's
     setTab(isUpcoming(r) ? 'upcoming' : 'recent');
@@ -90,8 +103,9 @@ export default function OttDeskPage() {
   const today = todayIst();
   // one India-OTT label load + filter for the whole desk
   const scope = useOttScope('ott', rows.filter(r => isVisible(r) || showHidden).map(r => r.id));
-  const visibleAll = rows.filter(isVisible);
-  const hidden = rows.filter(r => !isVisible(r));
+  const visibleAny = rows.filter(isVisible);
+  const visibleAll = visibleAny.filter(kindOk);
+  const hidden = rows.filter(r => !isVisible(r) && kindOk(r));
   const isUpcoming = (r: OttRelease) => !isRecentlyOnOtt(r, today) && (!r.releaseDate || r.releaseDate > today || (r.releaseDate === today && r.liveStatus !== 'LIVE'));
   const inTab = (r: OttRelease) => (tab === 'upcoming' ? isUpcoming(r) : tab === 'recent' ? isRecentlyOnOtt(r, today) : true);
   const tabBase = visibleAll.filter(inTab);
@@ -121,6 +135,25 @@ export default function OttDeskPage() {
       detail={id => { const r = rows.find(x => x.id === id); return r ? card(r) : null; }} />
   );
   const renderItems = (items: OttRelease[]) => (view === 'grid' ? grid(items) : <div className="space-y-3">{items.map(card)}</div>);
+  /** the titles of this tab: by week (Upcoming) or one list */
+  const renderTab = (items: OttRelease[]) => (tab === 'upcoming'
+    ? groupByWeek(items).map(([week, xs]) => (
+        <section key={week} className="space-y-3">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-slate-400">{weekLabel(week, today)} <span className="text-slate-600">({xs.length})</span></h2>
+          {renderItems(xs)}
+        </section>
+      ))
+    : items.length > 0 && renderItems(items));
+  /** "Both": movies and series in two clear sections */
+  const KindHead = ({ k, n }: { k: 'movie' | 'tv'; n: number }) => {
+    const I = k === 'movie' ? Film : Tv;
+    return (
+      <h2 className={`flex items-center gap-2 border-b pb-2 text-lg font-bold ${k === 'movie' ? 'border-amber-800/60 text-amber-200' : 'border-sky-800/60 text-sky-200'}`}>
+        <I className="h-5 w-5" /> {k === 'movie' ? 'Movies' : 'Series'} <span className="text-sm font-normal text-slate-500">({n})</span>
+        <button onClick={() => setKind(k)} className="ml-auto text-xs font-normal text-slate-400 underline hover:text-white">{k === 'movie' ? 'Movies' : 'Series'} only</button>
+      </h2>
+    );
+  };
 
   const collect = async () => {
     setCollecting(true);
@@ -173,6 +206,18 @@ export default function OttDeskPage() {
           </button>
         </div>
         {collectMsg && <div className="mb-3 text-xs text-slate-300 bg-slate-900 border border-slate-800 rounded-md px-3 py-2">{collectMsg}</div>}
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <div className="flex rounded-lg border border-slate-700 bg-slate-900 p-1 text-sm">
+            {([['movie', 'Movies', Film], ['tv', 'Series', Tv], ['both', 'Both', Layers]] as const).map(([k, label, I]) => (
+              <button key={k} onClick={() => setKind(k)}
+                className={`flex items-center gap-1.5 rounded-md px-4 py-1.5 font-semibold ${kind === k ? (k === 'movie' ? 'bg-amber-500 text-black' : k === 'tv' ? 'bg-sky-500 text-black' : 'bg-slate-200 text-slate-900') : 'text-slate-400 hover:text-white'}`}>
+                <I className="h-4 w-4" /> {label}
+                <span className="text-[10px] opacity-70">{k === 'both' ? visibleAny.length : visibleAny.filter(r => r.contentType === k).length}</span>
+              </button>
+            ))}
+          </div>
+          <span className="text-xs text-slate-500">{kind === 'both' ? 'Movies and series in separate sections — posts can mix both.' : kind === 'movie' ? 'Only movies — titles, posts and ready-mades.' : 'Only series — titles, posts and ready-mades.'}</span>
+        </div>
         <nav className="flex gap-1 overflow-x-auto">
           {tabs.map(t => {
             const Icon = t.icon;
@@ -225,7 +270,7 @@ export default function OttDeskPage() {
             <button onClick={load} className="rounded-md bg-indigo-600 px-4 py-2 text-sm">Retry</button>
           </div>
         ) : showPosts ? (
-          <PostBuilder key={`${stage}-${postTarget || 'none'}`} stage={stage} approved={stagePool} all={rows} cinema={cinema} initialSingleId={postTarget} onChanged={replace} />
+          <PostBuilder key={`${stage}-${kind}-${postTarget || 'none'}`} stage={stage} kind={kind} approved={stagePool} all={rows} cinema={cinema} initialSingleId={postTarget} onChanged={replace} />
         ) : (
           <div className={`space-y-6 ${view === 'grid' ? '' : 'max-w-5xl'}`}>
             {tab === 'upcoming' && (adding
@@ -237,14 +282,17 @@ export default function OttDeskPage() {
               </p>
             )}
             {list.length === 0 && <div className="rounded-xl border border-dashed border-slate-700 p-12 text-center text-slate-500">Nothing here. Click “Collect & re-verify”, or change the filters.</div>}
-            {tab === 'upcoming'
-              ? groupByWeek(list).map(([week, items]) => (
-                  <section key={week} className="space-y-3">
-                    <h2 className="text-sm font-bold uppercase tracking-wider text-slate-400">{weekLabel(week, today)} <span className="text-slate-600">({items.length})</span></h2>
-                    {renderItems(items)}
-                  </section>
-                ))
-              : list.length > 0 && renderItems(list)}
+            {kind === 'both'
+              ? (['movie', 'tv'] as const).map(k => {
+                  const xs = list.filter(r => r.contentType === k);
+                  return xs.length > 0 && (
+                    <div key={k} className="space-y-4">
+                      <KindHead k={k} n={xs.length} />
+                      {renderTab(xs)}
+                    </div>
+                  );
+                })
+              : renderTab(list)}
             {hidden.length > 0 && (
               <div className="pt-4">
                 <button onClick={() => setShowHidden(!showHidden)} className="text-xs text-slate-500 hover:text-slate-300">{showHidden ? 'Close' : 'Show'} {hidden.length} hidden</button>
