@@ -206,7 +206,7 @@ function baseTags(items: OttRelease[], extra: string[]) {
     if (lang) tags.add(`#${lang.tag}`);
     if (r.platform) tags.add(hashtagify(r.platform));
   }
-  return Array.from(tags).slice(0, 25).join(' ');
+  return Array.from(tags).slice(0, 5).join(' '); // Instagram allows 5 hashtags a post
 }
 
 /** How an OTT post ends (caption closing line + the end slide). 'auto' = the wording that fits the post type. */

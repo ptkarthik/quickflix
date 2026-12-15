@@ -34,7 +34,22 @@ export interface PostUses {
 export type RuleLevel = 'ok' | 'warn' | 'stop';
 export interface RuleItem { level: RuleLevel; text: string; /** what to do (in the app or here) */ fix?: string }
 
-const tagsIn = (s: string) => s.match(/(^|\s)#[\p{L}\p{N}_]+/gu)?.length ?? 0;
+/** hashtags need a letter — "#1" is a rank, not a hashtag */
+const tagsIn = (s: string) => s.match(/(^|\s)#(?=[\p{N}_]*\p{L})[\p{L}\p{N}_]+/gu)?.length ?? 0;
+/** The caption with only its first `n` hashtags (the rest taken out; repeats count once). */
+export function keepTags(caption: string, n = 5): string {
+  const seen = new Set<string>();
+  return caption
+    .replace(/(^|[ \t]+)(#(?=[\p{N}_]*\p{L})[\p{L}\p{N}_]+)/gmu, (m, pre: string, t: string) => {
+      const k = t.toLowerCase();
+      if (seen.has(k) || seen.size >= n) return pre.includes('\n') ? pre : '';
+      seen.add(k);
+      return m;
+    })
+    .split('\n').map(l => l.replace(/[ \t]+$/, '')).join('\n')
+    .replace(/\n{3,}/g, '\n\n').trimEnd();
+}
+export const tooManyTags = (caption: string) => tagsIn(caption) > 5;
 const mentionsIn = (s: string) => s.match(/(^|\s)@[\w.]+/g)?.length ?? 0;
 
 async function videoSeconds(b: Blob): Promise<number | null> {

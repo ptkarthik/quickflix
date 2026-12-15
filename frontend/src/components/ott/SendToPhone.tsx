@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { Check, Copy, ExternalLink, Loader2, Music2, Smartphone, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { Overlay } from './Overlay';
-import { PostTarget, PostUses, RuleItem, TARGET_NAME, checkPost, phoneNotes } from '@/lib/platformRules';
+import { PostTarget, PostUses, RuleItem, TARGET_NAME, checkPost, keepTags, phoneNotes, tooManyTags } from '@/lib/platformRules';
 
 interface Sent { urls: string[]; qr: string | null; expiresAt: string; count: number; kind: 'images' | 'video'; target: PostTarget }
 
@@ -35,7 +35,10 @@ export function SendToPhone({ render, caption, title, compact = false, disabledR
   const [sent, setSent] = useState<Sent | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const send = async () => {
+  const [trimmed, setTrimmed] = useState(false);
+  /** `cap` = the caption to send (the hashtag fix sends a trimmed copy; your caption in the editor stays as it is) */
+  const send = async (cap: string = caption) => {
+    setTrimmed(cap !== caption);
     setBusy(true);
     setErr(null);
     try {
@@ -44,13 +47,13 @@ export function SendToPhone({ render, caption, title, compact = false, disabledR
       if (!blobs.length) throw new Error('Nothing to send yet.');
       // the platform's rules first — a ⛔ means the app would refuse or cut it, so it isn't sent
       const target: PostTarget = targetIn ?? (blobs.some(b => b.type.startsWith('video/')) ? 'instagram-reel' : 'instagram-post');
-      const items = await checkPost({ target, files: blobs, caption, ytTitle, ytDescription, uses });
+      const items = await checkPost({ target, files: blobs, caption: cap, ytTitle, ytDescription, uses });
       setChecks(items);
       if (items.some(i => i.level === 'stop')) { setBlocked(true); return; }
       setBlocked(false);
       const fd = new FormData();
       blobs.forEach((b, i) => fd.append('files', b, b.type.startsWith('video/') ? 'reel.mp4' : `${String(i + 1).padStart(2, '0')}.jpg`));
-      fd.append('caption', caption);
+      fd.append('caption', cap);
       fd.append('title', title);
       fd.append('target', target);
       fd.append('notes', JSON.stringify(phoneNotes(items)));
@@ -71,7 +74,7 @@ export function SendToPhone({ render, caption, title, compact = false, disabledR
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
-        <button onClick={send} disabled={busy || !!disabledReason} title="Post from the Instagram app on your phone — add a song from Instagram's music library there"
+        <button onClick={() => send()} disabled={busy || !!disabledReason} title="Post from the Instagram app on your phone — add a song from Instagram's music library there"
           className="flex items-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-fuchsia-800/60 disabled:opacity-50 px-4 py-2 text-sm font-semibold text-slate-100">
           {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Smartphone className="w-4 h-4 text-fuchsia-300" />}
           {busy ? 'Checking & preparing…' : 'Send to phone'} {!targetIn?.startsWith('youtube') && <span className="flex items-center gap-0.5 text-xs font-normal text-fuchsia-300"><Music2 className="w-3 h-3" /> add Instagram music</span>}
@@ -83,8 +86,15 @@ export function SendToPhone({ render, caption, title, compact = false, disabledR
         <div className="space-y-1 rounded-md border border-red-800/60 bg-red-950/30 p-2 text-xs">
           <div className="flex items-center gap-2 font-semibold text-red-200">Not sent — fix these first <button onClick={() => { setBlocked(false); setChecks(null); }} className="ml-auto text-slate-400 hover:text-white"><X className="h-3.5 w-3.5" /></button></div>
           <RulesList items={checks} />
+          {!targetIn?.startsWith('youtube') && tooManyTags(caption) && checks.filter(i => i.level === 'stop').length === 1 && (
+            <button onClick={() => send(keepTags(caption, 5))} disabled={busy}
+              className="mt-1 rounded-md bg-fuchsia-700 px-3 py-1.5 font-semibold text-white hover:bg-fuchsia-600 disabled:opacity-50">
+              Keep the first 5 hashtags &amp; send
+            </button>
+          )}
         </div>
       )}
+      {trimmed && sent && <p className="text-xs text-slate-400">Sent with the first 5 hashtags — your caption here is unchanged.</p>}
 
       {sent && (
         <Overlay onEscape={() => setSent(null)}>

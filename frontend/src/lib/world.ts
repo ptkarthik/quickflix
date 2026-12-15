@@ -221,7 +221,7 @@ function worldTags(items: WorldTitle[], extra: string[]) {
     if (t.language && LANG_TAG[t.language]) tags.add(`#${LANG_TAG[t.language][t.kind === 'tv' ? 1 : 0]}`);
     for (const g of genreList(t, 1)) tags.add(tag(`${g}${t.kind === 'tv' ? 'Series' : 'Movies'}`));
   }
-  return Array.from(tags).slice(0, 25).join(' ');
+  return Array.from(tags).slice(0, 5).join(' '); // Instagram allows 5 hashtags a post
 }
 
 const tidy = (lines: Array<string | null>) =>

@@ -927,6 +927,9 @@ export const OUTRO_DESIGNS: OutroDesign[] = [
   },
 ];
 
+/** the end designs that show a second line (the others show only the main line + handle) */
+export const OUTRO_SHOWS_SUB = new Set(['big-handle', 'bookmark', 'stub', 'side', 'vhs', 'stamp', 'marquee', 'polaroid', 'quote', 'tape']);
+
 /** Second lines for endings — varied so no two posts end the same way. */
 export const OUTRO_SUBS = [
   'Save it for movie night 🍿', 'Send this to your movie buddy', 'Which one are you starting with?', 'Seen any of these? Tell me 👇',

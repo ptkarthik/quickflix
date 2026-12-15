@@ -23,7 +23,17 @@ import { hookIdeas, reelFilmOf } from '@/lib/reelHooks';
 import { InstagramPreview, PicturePicker, SlideStrip, SlideView } from './CarouselTools';
 import { carouselKindsFor, isEmptyInfo, kindLabel, slideStage, InfoKind, InfoSlide, InfoSlideEditor, KIND_LABEL, SlideStyle, TitleSlideNode, newInfoSlide, newPhotoSlide } from './TitleSlides';
 import { PhotoPicker } from './PhotoPicker';
-import { DEFAULT_DESIGN, SlideDesignChoice, outroSubFor, resolveBackdrop, resolveCover, resolveOutro } from './SlideDesigns';
+import { DEFAULT_DESIGN, OUTRO_SHOWS_SUB, OUTRO_SUBS, SlideDesignChoice, outroSubFor, resolveBackdrop, resolveCover, resolveOutro } from './SlideDesigns';
+
+/** your own end-slide words for one post ('' = the app's wording) */
+interface EndWords { line: string; sub: string }
+const NO_END: EndWords = { line: '', sub: '' };
+/** ideas for the end slide's main line (you can type anything) */
+const END_LINE_IDEAS = [
+  'Tag your movie buddy 👇', 'Which one are you watching first?', 'Save this for movie night 🍿', 'Agree with my list?',
+  'Comment your #1 👇', 'Follow for more lists like this', 'Which one did I miss?', 'Rate my picks out of 10',
+  'Share this with your group chat', 'Watched any of these?',
+];
 import { DesignControls, DesignGallery } from './DesignGallery';
 import { AiCaptionBar } from './AiCaptionBar';
 import { WhereResult, captionWithWhereList, whereApi, whereShort, whereSlideText } from '@/lib/where';
@@ -294,7 +304,26 @@ export function CarouselComposer({
   const coverBg = resolveBackdrop(design.coverBg, dSeed, 'cover');
   const outroId = resolveOutro(design.outro, dSeed);
   const outroBg = resolveBackdrop(design.outroBg, dSeed, 'outro');
-  const outroSub = design.outroSub === 'auto' ? outroSubFor(dSeed) : design.outroSub === 'none' ? '' : design.outroSub;
+  // ── your own words on the end slide, kept per post (blank = the app's wording) ──
+  const endKey = `carousel.end.v1:${domain.kind}|${slug}`;
+  const readEnd = (k: string): EndWords => {
+    if (typeof window === 'undefined') return NO_END;
+    try { return { ...NO_END, ...(JSON.parse(localStorage.getItem(k) || 'null') as Partial<EndWords> | null) }; } catch { return NO_END; }
+  };
+  const [endWords, setEndWords] = useState<EndWords>(() => readEnd(endKey));
+  const [endSeen, setEndSeen] = useState(endKey);
+  if (endSeen !== endKey) { setEndSeen(endKey); setEndWords(readEnd(endKey)); }
+  const editEnd = (patch: Partial<EndWords>) => {
+    const next = { ...endWords, ...patch };
+    setEndWords(next);
+    try {
+      if (!next.line && !next.sub) localStorage.removeItem(endKey);
+      else localStorage.setItem(endKey, JSON.stringify(next));
+    } catch { /* storage full or off — the words still apply now */ }
+  };
+  const autoSub = design.outroSub === 'auto' ? outroSubFor(dSeed) : design.outroSub === 'none' ? '' : design.outroSub;
+  const outroSub = endWords.sub.trim() || autoSub;
+  const endLine = endWords.line.trim() || outroLine;
   const noSwipe = (s: string) => s.replace(/^\s*swipe (for|through)\s*(all\s*)?/i, '').replace(/\s*→\s*$/, '').replace(/\bin \d+ slides\b/i, '').trim();
   // ── the cover library of this desk (OTT / Cinema / World — movies and series apart): ~100 covers made for it ──
   const coverDom = deskDomain(domain.kind, slideItems.map(r => r.contentType));
@@ -324,7 +353,7 @@ export function CarouselComposer({
   const coverNode = (id: string) => libSpec ? <CoverArt spec={libSpec} domain={DOMAINS[coverDom]} c={coverContent} /> : (
     <CoverSlide design={id} backdrop={coverBg} kicker={reelMode ? noSwipe(cover.kicker) : cover.kicker} heading={reelMode ? noSwipe(cover.heading) || cover.heading : cover.heading} subheading={reelMode && /^swipe/i.test(coverSub) ? '' : coverSub} items={slideItems.map(withPicture)} brand={brand} total={slideItems.length} theme={themeOf('cover')} swipe={!reelMode && slideItems.length > 0} />
   );
-  const outroNode = (id: string) => <OutroSlide design={id} backdrop={outroBg} sub={outroSub} brand={brand} line={outroLine} theme={themeOf('outro')} />;
+  const outroNode = (id: string) => <OutroSlide design={id} backdrop={outroBg} sub={outroSub} brand={brand} line={endLine} theme={themeOf('outro')} />;
 
   // Reels reuse these slides, but "Swipe for all N →", page numbers (2/5) and "swipe" wording are carousel-only.
   const slideViews: SlideView[] = keys.map((k, i) => {
@@ -559,6 +588,24 @@ export function CarouselComposer({
                   )}
                   <DesignControls part={isCover ? 'cover' : 'outro'} value={design} onChange={setDesign} width={SLIDE_W * PREVIEW_SCALE}
                     resolved={isCover ? { design: coverId, backdrop: coverBg } : { design: outroId, backdrop: outroBg }} onBrowse={() => setGallery(isCover ? 'cover' : 'outro')} />
+                  {!isCover && (
+                    <div className="space-y-1 rounded-md border border-slate-700 bg-slate-900/60 p-1.5 text-[11px]">
+                      <div className="flex items-center justify-between text-slate-400">
+                        <span>End slide words — this post only</span>
+                        {(endWords.line || endWords.sub) && <button onClick={() => editEnd(NO_END)} className="underline hover:text-white">Reset</button>}
+                      </div>
+                      <input value={endWords.line} onChange={e => editEnd({ line: e.target.value })} maxLength={90} list="end-line-ideas"
+                        placeholder={`Main line: ${outroLine}`} className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-100" />
+                      {OUTRO_SHOWS_SUB.has(outroId) ? (
+                        <input value={endWords.sub} onChange={e => editEnd({ sub: e.target.value })} maxLength={90} list="end-sub-ideas"
+                          placeholder={autoSub ? `Second line: ${autoSub}` : 'Second line'} className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-100" />
+                      ) : (
+                        <p className="text-slate-500">This design has no second line — pick one like Big handle, Polaroid or Quote for two lines.</p>
+                      )}
+                      <datalist id="end-line-ideas">{END_LINE_IDEAS.map(x => <option key={x} value={x} />)}</datalist>
+                      <datalist id="end-sub-ideas">{OUTRO_SUBS.map(x => <option key={x} value={x} />)}</datalist>
+                    </div>
+                  )}
                 </div>
               );
             }
