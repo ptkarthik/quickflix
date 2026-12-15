@@ -68,7 +68,8 @@ export class ReadyService {
     const byKey = new Map(existing.map(r => [`${r.templateId}|${r.periodKey}`, r]));
     let added = 0, refreshed = 0, kept = 0, removed = 0;
 
-    for (const p of (body.posts || []).slice(0, 400)) {
+    // language versions ("…@ta") multiply the lists — room for a few languages on every desk
+    for (const p of (body.posts || []).slice(0, 2000)) {
       if (!p.templateId || !p.periodKey || !Array.isArray(p.itemIds)) continue;
       const data = {
         group: p.group, emoji: p.emoji ?? null, kicker: p.kicker, heading: p.heading, subheading: p.subheading, style: p.style,
@@ -95,11 +96,15 @@ export class ReadyService {
       const prev = parse<Dropped[]>(old.dropped, []);
       await this.prisma.readyPost.update({ where: { id: old.id }, data: { itemIds: JSON.stringify(d.itemIds), preview: JSON.stringify(parse<Array<{ id: string }>>(old.preview, []).filter(x => d.itemIds.includes(x.id))), dropped: JSON.stringify([...prev, ...d.dropped].slice(-30)), generatedOn: today } });
     }
+    // a language you no longer want: its untouched lists go (edited / posted ones stay)
+    const made = new Set((body.posts || []).map(p => `${p.templateId}|${p.periodKey}`));
+    const gone = existing.filter(r => r.templateId.includes('@') && !r.edited && (r.status === 'READY' || r.status === 'NEEDS_OK') && !made.has(`${r.templateId}|${r.periodKey}`));
+    if (gone.length) removed += (await this.prisma.readyPost.deleteMany({ where: { id: { in: gone.map(r => r.id) } } })).count;
     // periods that are over: untouched ones go; edited / posted ones stay (you can delete them)
     if (body.keepPeriods?.length) {
       const keep = new Set(body.keepPeriods);
       const r = await this.prisma.readyPost.deleteMany({ where: { desk, periodKey: { notIn: [...keep] }, edited: false, status: { in: ['READY', 'NEEDS_OK', 'DISMISSED'] } } });
-      removed = r.count;
+      removed += r.count;
     }
     return { added, refreshed, kept, removed };
   }

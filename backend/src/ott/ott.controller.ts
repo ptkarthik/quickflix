@@ -1,6 +1,4 @@
-import { assertNoDirectPosting } from '../publish/publish.util';
-import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, UploadedFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
-import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { OttService } from './ott.service';
 import { OttMediaService } from './ott-media.service';
 import { InstagramService } from './instagram.service';
@@ -112,48 +110,10 @@ export class OttController {
     return this.ai.providers();
   }
 
-  /** Is direct Instagram posting set up? Which account? */
+  /** Which Instagram account is connected (read-only — the app never posts; you post with “Send to phone”). */
   @Get('instagram/status')
   instagramStatus() {
     return this.instagram.status();
-  }
-
-  /** Publish JPEG(s) to Instagram now. multipart: images[] (1 = single post, 2-10 = carousel), caption, kind, releaseId, requestId. */
-  @Post('instagram/publish')
-  @UseInterceptors(FilesInterceptor('images', 20, { limits: { fileSize: 8 * 1024 * 1024 } })) // 20 in: the service explains the 10-per-carousel API limit (multer's own error just says "Unexpected field")
-  instagramPublish(
-    @UploadedFiles() files: Array<{ buffer: Buffer }>,
-    @Body() body: { caption?: string; kind?: string; releaseId?: string; requestId?: string },
-  ) {
-    assertNoDirectPosting();
-    if (!files?.length) throw new BadRequestException('No image to post');
-    return this.instagram.publish({
-      images: files.map(f => f.buffer),
-      caption: body.caption || '',
-      kind: body.kind || 'single',
-      releaseId: body.releaseId || null,
-      requestId: body.requestId || '',
-    });
-  }
-
-  /** Publish a Reel (MP4) to Instagram now. multipart: video, caption, kind, releaseId, requestId, shareToFeed. */
-  @Post('instagram/reel')
-  @UseInterceptors(FileInterceptor('video', { limits: { fileSize: 300 * 1024 * 1024 } }))
-  instagramReel(
-    @UploadedFile() file: { buffer: Buffer } | undefined,
-    @Body() body: { caption?: string; kind?: string; releaseId?: string; requestId?: string; shareToFeed?: string; coverMs?: string },
-  ) {
-    assertNoDirectPosting();
-    if (!file?.buffer?.length) throw new BadRequestException('No video to post');
-    return this.instagram.publishReel({
-      coverMs: body.coverMs && /^\d+$/.test(body.coverMs) ? Number(body.coverMs) : undefined,
-      video: file.buffer,
-      caption: body.caption || '',
-      kind: body.kind || 'reel',
-      releaseId: body.releaseId || null,
-      requestId: body.requestId || '',
-      shareToFeed: body.shareToFeed !== 'false',
-    });
   }
 
   @Get('instagram/posts')

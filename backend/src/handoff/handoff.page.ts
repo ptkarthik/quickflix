@@ -7,7 +7,14 @@ export function handoffPage(m: HandoffMeta): string {
   if (m.kind === 'pack') return packPage(m);
   const video = m.kind === 'video';
   const n = m.files.length;
-  const data = JSON.stringify({ token: m.token, files: m.files, caption: m.caption, video }).replace(/</g, '\\u003c');
+  // YouTube: its own steps, title and description copied separately
+  const yt = (m.target || '').startsWith('youtube');
+  const app = yt ? 'YouTube' : 'Instagram';
+  const what = m.target === 'youtube-short' ? 'Short' : m.target === 'youtube-video' ? 'video' : m.target === 'instagram-story' ? 'Story' : video ? 'Reel' : 'post';
+  const ytTitle = m.ytTitle ?? (yt ? m.caption.split('\n')[0] : '');
+  const ytDesc = m.ytDescription ?? (yt ? m.caption.split('\n').slice(2).join('\n') : '');
+  const data = JSON.stringify({ token: m.token, files: m.files, caption: yt ? ytTitle : m.caption, desc: ytDesc, video }).replace(/</g, '\\u003c');
+  const notes = (m.notes || []).length ? `<div class="card"><b>Before you post — rules check</b><ul style="margin:6px 0;padding-left:18px">${(m.notes || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '';
   const items = m.files.map((f, i) => video
     ? `<video src="f/${encodeURIComponent(f.name)}" controls playsinline preload="metadata"></video>`
     : `<figure><span>${i + 1}</span><img src="f/${encodeURIComponent(f.name)}" alt="Slide ${i + 1}" loading="lazy"></figure>`).join('');
@@ -15,7 +22,7 @@ export function handoffPage(m: HandoffMeta): string {
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
-<title>${esc(m.title || 'Your post')} · Send to Instagram</title>
+<title>${esc(m.title || 'Your post')} · Send to ${app}</title>
 <style>
 :root{color-scheme:dark;--bg:#0b0b10;--card:#16161f;--line:#2a2a38;--text:#f2f2f7;--muted:#9a9aae;--pink:#e1306c;--amber:#f5b301;--green:#22c55e}
 [hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:16px 16px 40px}
@@ -33,31 +40,40 @@ textarea{width:100%;min-height:120px;background:#0f0f16;color:var(--text);border
 details summary{cursor:pointer;color:var(--muted);font-size:13px}code{background:#0f0f16;padding:1px 5px;border-radius:5px}
 </style></head><body>
 <h1>${video ? '🎬' : '🖼'} ${esc(m.title || 'Your post')}</h1>
-<p class="muted">${video ? 'Reel' : `${n} slide${n === 1 ? '' : 's'}, in order`} · link works until ${esc(new Date(m.expiresAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</p>
+<p class="muted">${video ? `${app} ${what}` : `${n} slide${n === 1 ? '' : 's'}, in order`} · link works until ${esc(new Date(m.expiresAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</p>
 
-<button id="share" class="btn ig" hidden>📲 Share to Instagram</button>
-<p id="shareNote" class="muted" hidden>Caption is copied first — in Instagram choose <b>${video ? 'Reels' : 'Feed'}</b>, add 🎵 music, then paste the caption.</p>
+<button id="share" class="btn ig" hidden>📲 Share to ${app}</button>
+<p id="shareNote" class="muted" hidden>${yt ? 'The title is copied first — pick YouTube in the share menu, then paste it.' : `Caption is copied first — in Instagram choose <b>${m.target === 'instagram-story' ? 'Story' : video ? 'Reels' : 'Feed'}</b>, add 🎵 music, then paste the caption.`}</p>
 
 <div id="fallback" hidden>
   <a id="saveAll" class="btn save">⬇️ Save ${video ? 'the Reel' : `all ${n} pictures`} to this phone</a>
   <p id="iosTip" class="muted" hidden>On iPhone: <b>tap and hold</b> ${video ? 'the video → Save to Photos' : 'each picture below → <b>Save to Photos</b> (1 → ' + n + ' in order)'}. Saving from the button goes to the Files app.</p>
 </div>
 
-<button id="copy" class="btn copy">📋 Copy caption</button>
-<a class="btn ghost" href="https://www.instagram.com/">Open Instagram</a>
+${notes}
+<button id="copy" class="btn copy">📋 Copy ${yt ? 'title' : 'caption'}</button>
+${yt ? '<button id="copyDesc" class="btn copy">📋 Copy description</button>' : ''}
+<a class="btn ghost" href="${yt ? 'https://www.youtube.com/' : 'https://www.instagram.com/'}">Open ${app}</a>
 
-<div class="card">
+${yt ? `<div class="card">
+  <b>In YouTube</b>
+  <ol>
+    <li>Tap <b>+</b> → ${m.target === 'youtube-short' ? '<b>Create a Short</b> → pick the video from your gallery' : '<b>Upload a video</b> → pick it'}.</li>
+    <li>Paste the <b>title</b>, then the <b>description</b>.</li>
+    <li>Answer <b>Altered content</b> honestly (Yes if it has realistic AI-made faces, voices or scenes) → Upload.</li>
+  </ol>
+</div>` : `<div class="card">
   <b>In Instagram</b>
   <ol>
     <li>Tap <b>+</b> → <b>${video ? 'Reel' : 'Post'}</b>${video ? '' : ` → tap “Select multiple” and pick the ${n} pictures <b>in order 1 → ${n}</b>`}.</li>
     <li>Tap 🎵 <b>Add music</b> and choose your song (film songs are fine here — Instagram licenses them).</li>
     <li>Next → long-press the caption box → <b>Paste</b> → Share.</li>
   </ol>
-</div>
+</div>`}
 
 ${video ? items : `<div class="grid">${items}</div>`}
 
-<div class="card"><b>Caption</b><textarea id="cap" readonly>${esc(m.caption)}</textarea></div>
+${yt ? `<div class="card"><b>Title</b><textarea id="cap" readonly style="min-height:60px">${esc(ytTitle)}</textarea></div><div class="card"><b>Description</b><textarea id="desc" readonly>${esc(ytDesc)}</textarea></div>` : `<div class="card"><b>Caption</b><textarea id="cap" readonly>${esc(m.caption)}</textarea></div>`}
 
 <details id="flagHelp" hidden><summary>Want the one-tap “Share to Instagram” button on Android?</summary>
 <p class="muted">Your phone hides it on a home-network (http) link. One-time fix in Chrome: open <code>chrome://flags</code>, search <b>“Insecure origins treated as secure”</b>, add <code id="origin"></code>, set it to Enabled and restart Chrome. (When the app is hosted online with https this isn't needed.)</p></details>
@@ -76,7 +92,12 @@ async function copyCaption() {
   let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
   t.setAttribute('readonly', ''); t.blur(); return ok;
 }
-$('copy').onclick = async () => { msg((await copyCaption()) ? 'Caption copied ✓' : 'Select the caption below and copy it.', 'ok'); };
+$('copy').onclick = async () => { msg((await copyCaption()) ? 'Copied ✓' : 'Select the text below and copy it.', 'ok'); };
+if ($('copyDesc')) $('copyDesc').onclick = async () => {
+  let ok = false; try { await navigator.clipboard.writeText(D.desc); ok = true; } catch (e) {}
+  if (!ok) { const t = $('desc'); t.removeAttribute('readonly'); t.select(); t.setSelectionRange(0, 1e6); try { ok = document.execCommand('copy'); } catch (e) {} t.setAttribute('readonly', ''); }
+  msg(ok ? 'Description copied ✓' : 'Select the description below and copy it.', 'ok');
+};
 let files = null;
 async function loadFiles() {
   if (files) return files;
@@ -89,7 +110,7 @@ if (canShare) {
   loadFiles().catch(() => null);
   $('share').onclick = async () => {
     await copyCaption();
-    try { await navigator.share({ files: await loadFiles() }); msg('Sent to the share menu ✓ — pick Instagram.', 'ok'); }
+    try { await navigator.share({ files: await loadFiles() }); msg('Sent to the share menu ✓ — pick ' + (${JSON.stringify(app)}) + '.', 'ok'); }
     catch (e) { if (e && e.name !== 'AbortError') msg('Couldn’t share: ' + e.message + ' — use Save instead.', 'warn'); $('fallback').hidden = false; }
   };
 } else {

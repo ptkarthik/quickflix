@@ -4,6 +4,7 @@ import { Camera as Instagram, Check, Copy, PlaySquare, RotateCcw } from 'lucide-
 import { SendToPhone } from '@/components/ott/SendToPhone';
 import { ShortKitPanel } from '@/components/youtube/ShortKitPanel';
 import type { ShortContext } from '@/lib/youtube';
+import type { PostUses } from '@/lib/platformRules';
 
 export type VideoShape = '9:16' | '4:5' | '1:1' | '16:9';
 
@@ -13,7 +14,7 @@ export type VideoShape = '9:16' | '4:5' | '1:1' | '16:9';
  * Each with its own text (Instagram caption; YouTube title + description, accuracy-checked), Copy and Send to phone,
  * and a one-click switch to make the other shape.
  */
-export function VideoShareKit({ video, shape, caption, title, handle, youtube, onShape, slug, only }: {
+export function VideoShareKit({ video, shape, caption, title, handle, youtube, onShape, slug, only, uses }: {
   /** made for one place only (the Instagram / YouTube buttons) — then just that block */
   only?: 'instagram' | 'youtube-short' | 'youtube-video';
   video: Blob;
@@ -27,6 +28,8 @@ export function VideoShareKit({ video, shape, caption, title, handle, youtube, o
   /** make the video again in another shape */
   onShape?: (s: VideoShape) => void;
   slug?: string;
+  /** what's in the video (trailer clips, your own voice, music credit) — for the rules check before sending */
+  uses?: PostUses;
 }) {
   const [yt, setYt] = useState<{ title: string; description: string }>({ title: shape === '16:9' ? title : `${title} #Shorts`.slice(0, 100), description: caption });
   const [copied, setCopied] = useState<string | null>(null);
@@ -49,7 +52,7 @@ export function VideoShareKit({ video, shape, caption, title, handle, youtube, o
         <section className="space-y-1.5 rounded-md border border-pink-900/60 bg-pink-950/10 p-2.5">
           <div className="flex items-center gap-2 font-semibold text-pink-200"><Instagram className="h-4 w-4" /> Instagram {shape === '9:16' ? 'Reel' : 'feed video'}</div>
           <div className="flex flex-wrap items-start gap-2">
-            <SendToPhone render={async () => video} caption={caption} title={`${title} — Instagram`} compact />
+            <SendToPhone render={async () => video} caption={caption} title={`${title} — Instagram`} compact target={shape === '9:16' ? 'instagram-reel' : 'instagram-post'} uses={uses} />
             {copyBtn("cap", caption, "Copy caption")}
           </div>
         </section>
@@ -68,7 +71,7 @@ export function VideoShareKit({ video, shape, caption, title, handle, youtube, o
             )}
           <div className="flex flex-wrap items-start gap-2">
             {/* the phone page gets the video + the title and description to copy into the YouTube app */}
-            <SendToPhone render={async () => video} caption={`${yt.title}\n\n${yt.description}`} title={`${title} — YouTube ${ytFormat === 'short' ? 'Short' : 'video'}`} compact />
+            <SendToPhone render={async () => video} caption={`${yt.title}\n\n${yt.description}`} title={`${title} — YouTube ${ytFormat === 'short' ? 'Short' : 'video'}`} compact target={ytFormat === 'short' ? 'youtube-short' : 'youtube-video'} ytTitle={yt.title} ytDescription={yt.description} uses={uses} />
             {copyBtn("title", yt.title, "Copy title")}
             {copyBtn("desc", yt.description, "Copy description")}
           </div>

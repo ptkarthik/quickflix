@@ -1,9 +1,10 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- local blob previews */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Download, Loader2, Smartphone, X } from 'lucide-react';
 import { storyFrames } from '@/lib/storyFrame';
 import { SendToPhone } from './SendToPhone';
+import { OPEN_STORY } from '@/components/share/PlatformBar';
 
 const TOPS = ['New post 👇 Tap to see', 'Swipe through on my feed 👉', 'Must watch 🔥', 'Full list on my page 📌', 'Out now 🍿'];
 
@@ -27,6 +28,16 @@ export function StoryShare({ renderImages, title }: { renderImages: () => Promis
   const [err, setErr] = useState<string | null>(null);
   const [frames, setFrames] = useState<Array<{ blob: Blob; url: string }>>([]);
   useEffect(() => () => frames.forEach(f => URL.revokeObjectURL(f.url)), [frames]);
+  // "Story (9:16)" in the Instagram menu: open here when it's for the post this sits in
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      if (id && box.current?.closest(`#${id}`)) setOpen(true);
+    };
+    window.addEventListener(OPEN_STORY, on);
+    return () => window.removeEventListener(OPEN_STORY, on);
+  }, []);
 
   const make = async (): Promise<Blob[]> => {
     setBusy(true);
@@ -59,14 +70,14 @@ export function StoryShare({ renderImages, title }: { renderImages: () => Promis
 
   if (!open) {
     return (
-      <button onClick={() => setOpen(true)} className="flex items-center gap-1.5 rounded-md bg-gradient-to-r from-fuchsia-700/70 to-orange-600/70 hover:from-fuchsia-600 hover:to-orange-500 px-3 py-1.5 text-xs font-semibold text-white">
+      <div ref={box}><button onClick={() => setOpen(true)} className="flex items-center gap-1.5 rounded-md bg-gradient-to-r from-fuchsia-700/70 to-orange-600/70 hover:from-fuchsia-600 hover:to-orange-500 px-3 py-1.5 text-xs font-semibold text-white">
         <Smartphone className="w-3.5 h-3.5" /> Also as a Story (9:16)
-      </button>
+      </button></div>
     );
   }
   const sel = 'rounded-md bg-slate-950 border border-slate-700 px-2 py-1 text-xs';
   return (
-    <div className="space-y-2 rounded-lg border border-fuchsia-900/60 bg-fuchsia-950/20 p-2.5 text-xs text-slate-300">
+    <div ref={box} className="space-y-2 rounded-lg border border-fuchsia-900/60 bg-fuchsia-950/20 p-2.5 text-xs text-slate-300">
       <div className="flex items-center gap-2">
         <span className="font-semibold text-slate-100">Story version (1080×1920)</span>
         <button onClick={() => { setOpen(false); setFrames([]); }} className="ml-auto p-0.5 text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
@@ -87,7 +98,7 @@ export function StoryShare({ renderImages, title }: { renderImages: () => Promis
           {busy ? <Loader2 className="inline w-3.5 h-3.5 animate-spin" /> : 'Preview'}
         </button>
         <button onClick={() => void download()} disabled={busy} className="flex items-center gap-1 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-50 px-2.5 py-1 text-slate-100"><Download className="w-3.5 h-3.5" /> Download</button>
-        <SendToPhone render={async () => (frames.length ? frames.map(f => f.blob) : await make())} caption="" title={`${title} — Story`} compact />
+        <SendToPhone render={async () => (frames.length ? frames.map(f => f.blob) : await make())} caption="" title={`${title} — Story`} compact target="instagram-story" />
       </div>
       {frames.length > 0 && (
         <div className="flex gap-2 overflow-x-auto pb-1">

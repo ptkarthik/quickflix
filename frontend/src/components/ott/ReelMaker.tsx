@@ -20,6 +20,7 @@ import { BookendControl, EndCard, HookCover, IntroCard, ReelBookends, type Booke
 import { StorySlide, StorySlides, type StoryControl, type StoryInfo } from './StorySlides';
 import { FitNode, FitPicture, ReelPreview, type PreviewFrame } from './ReelPreview';
 import { MOOD_LOOK, genreMood, whereLine, type ReelFilm } from '@/lib/reelHooks';
+import { ReelCtxExtra, reelCtxOf } from '@/lib/reelContext';
 import { FINALE_OFF, FREEZE_SECS, NO_EDITS, buildPlan, editPlan, finaleFx, withFinaleTitle, withIntro, type Finale, isPic, picId, planPieces, planSeconds, shotId, type PicRef, type PlanEdits, type PlanInput, type PlanItem } from '@/lib/reelPlan';
 
 interface Track { id: string; title: string; mood: string; credit: string }
@@ -138,7 +139,7 @@ const pickTrack = (tracks: Track[], mood: string | undefined, seed: string) => {
  * hook cover & "Don't miss it" ending, transitions, movement, effect, sound & music, your signature card.
  * "My video (smart edit)" starts from a video of you talking instead. Then add your voice-over, post or send to phone.
  */
-export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, title, kind, releaseId, handle, accent, trailerTitles, autoMake = false, mood, slideLabels, pictureSources, films, youtube, target }: {
+export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, title, kind, releaseId, handle, accent, trailerTitles, autoMake = false, mood, slideLabels, pictureSources, films, youtube, target, reelCtx }: {
   /** what this video is for (Instagram Reel / YouTube Short / YouTube video) — fixes its shape and the share panel */
   target?: ReelTarget;
   /** the post's facts & pictures — the YouTube Short's accuracy check, title and description */
@@ -166,6 +167,8 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
   mood?: string;
   /** per slide: the film's title on title slides ('' otherwise) — shots / story slides go after that film's slide */
   slideLabels?: string[];
+  /** facts only the post knows — the character's name, whose birthday it is … — so the cover and lines fit */
+  reelCtx?: ReelCtxExtra;
 }) {
   const single = slideCount <= 1;
   /** "My video (smart edit)": a video of you talking drives the Reel instead */
@@ -279,7 +282,11 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
   const bookends = useRef<BookendControl | null>(null);
   /** films={[]} (e.g. a news story): no film → no film cover / ending / story slides */
   const showBookends = films === undefined || films.length > 0;
+  /** a news Reel has no film of its own but still gets a cover and an ending — in news words */
+  const news = kind.startsWith('news');
+  const bookendsOn = showBookends || news;
   const reelFilms = useMemo<ReelFilm[]>(() => (films?.length ? films : filmList.length ? filmList.map(f => ({ title: f.label })) : [{ title }]), [films, filmList, title]);
+  const ctx = useMemo(() => reelCtxOf(kind, films?.length ? reelFilms : news ? [] : reelFilms, title, reelCtx), [kind, films, reelFilms, news, title, reelCtx]);
   const setParts = (p: Partial<Parts>) => {
     setPartsState(s => ({ ...s, ...p }));
     // trailer shots look best with a style made for them (soft cuts within a film, bigger ones between films)
@@ -406,7 +413,7 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
   const preview = planInput(storyInfo.films, storyInfo.secs);
   const fin = parts.shots ? finale : FINALE_OFF;
   /** slides before / after the cover: they (and the cover) open the Reel */
-  const introPlan = look?.intro && showBookends && !talk ? { pre: !!look.intro.pre, cover: !!look.cover, post: !!look.intro.post, secs: look.intro.secs, coverSecs: look.coverSecs } : null;
+  const introPlan = look?.intro && bookendsOn && !talk ? { pre: !!look.intro.pre, cover: !!look.cover, post: !!look.intro.post, secs: look.intro.secs, coverSecs: look.coverSecs } : null;
   const plan = withIntro(withFinaleTitle(edited(buildPlan(preview)), fin), introPlan);
   /** a shot's length (seconds) */
   const lenOf = (film: number, k: number) => { const c = filmTrailers[loaded[film]?.label]?.clips[k]; return c ? c.end - c.start : 0; };
@@ -453,7 +460,7 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
   }, []);
   const frames: PreviewFrame[] = [];
   if (!talk) {
-    if (look?.cover && showBookends && !introPlan) frames.push({ key: 'cover', secs: look.coverSecs, label: look.coverMode === 'over' ? 'Hook cover (over the start)' : 'Hook cover', node: <HookCover {...look.cover} /> });
+    if (look?.cover && bookendsOn && !introPlan) frames.push({ key: 'cover', secs: look.coverSecs, label: look.coverMode === 'over' ? 'Hook cover (over the start)' : 'Hook cover', node: <HookCover {...look.cover} /> });
     plan.forEach((x, n) => {
       if (isPic(x)) {
         const r = x.pic;
@@ -486,7 +493,7 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
         });
       }
     });
-    if (look?.end && showBookends) frames.push({ key: 'end', secs: look.endSecs, label: look.endMode === 'over' ? 'Ending (over the last seconds)' : 'Ending', node: <EndCard {...look.end} /> });
+    if (look?.end && bookendsOn) frames.push({ key: 'end', secs: look.endSecs, label: look.endMode === 'over' ? 'Ending (over the last seconds)' : 'Ending', node: <EndCard {...look.end} /> });
   }
 
   // editing the timeline from the preview
@@ -700,9 +707,9 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
               {!talk && <p className="text-[11px] text-slate-500">All in one timeline: each film’s story slides come after its post slide and its trailer shots play in between; the end slide stays last. One set of options below for everything.</p>}
             </div>
 
-            {showBookends && <ReelBookends films={reelFilms} handle={handle || ''} accent={accent} controlRef={bookends} onLook={setLook} storyOn={storyOn} firstSlide={async () => (await renderImages())[0] || null} />}
+            {bookendsOn && <ReelBookends ctx={ctx} films={reelFilms} handle={handle || ''} accent={accent} controlRef={bookends} onLook={setLook} storyOn={storyOn} firstSlide={async () => (await renderImages())[0] || null} />}
             {busy === 'Adding the cover & ending…' && talk && <p className="flex items-center gap-1.5 text-amber-300"><Loader2 className="h-3.5 w-3.5 animate-spin" /> {busy}</p>}
-            {raw && showBookends && (
+            {raw && bookendsOn && (
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                 Changed the cover or ending?
                 <button disabled={!!busy} onClick={() => { if (voiced && !window.confirm('Your voice-over is on this Reel — put the new cover on and record the voice again?')) return; finish(raw); }}
@@ -1000,7 +1007,7 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
             )}
             {busy && !result && <p className="flex items-center gap-1.5 text-[11px] text-amber-300"><Loader2 className="h-3 w-3 animate-spin" /> {busy}</p>}
             {/* a cover and an ending are mandatory before posting / downloading */}
-            {result && showBookends && !(bookended?.cover && bookended?.end) && (
+            {result && bookendsOn && !(bookended?.cover && bookended?.end) && (
               <div className="space-y-1 rounded-lg border border-amber-600/70 bg-amber-950/30 p-3 text-xs text-amber-100">
                 <p className="font-semibold">Add a cover and an ending before posting.</p>
                 <p className="text-amber-200/90">
@@ -1009,12 +1016,12 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
                 </p>
               </div>
             )}
-            {result && (!showBookends || (bookended?.cover && bookended?.end)) && (
+            {result && (!bookendsOn || (bookended?.cover && bookended?.end)) && (
               <a href={result.url} download={`${slug}-reel${coverVersions.length > 1 ? `-${(coverVersions.find(v => v.r.url === result.url)?.label || 'version').toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : ''}.mp4`} className="flex items-center justify-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 px-4 py-2 text-sm font-semibold text-white">
                 <Download className="w-4 h-4" /> Download MP4 ({result.mb.toFixed(1)} MB · {result.seconds} s)
               </a>
             )}
-            {result && (!showBookends || (bookended?.cover && bookended?.end)) && <VideoShareKit key={result.url} video={result.blob} shape={shape} caption={finalCaption} title={title} handle={handle || '@yourhandle'} youtube={youtube} slug={slug} only={target} onShape={target && target !== 'instagram' ? undefined : (s => allowed.includes(s) && setShape(s))} />}
+            {result && (!bookendsOn || (bookended?.cover && bookended?.end)) && <VideoShareKit key={result.url} uses={{ trailer: (!talk && parts.shots) || (talk && Object.keys(filmTrailers).length > 0), ownVoice: talk || !!voiced, musicCredit: credit && !/Animated emoji/.test(credit) ? credit : undefined }} video={result.blob} shape={shape} caption={finalCaption} title={title} handle={handle || '@yourhandle'} youtube={youtube} slug={slug} only={target} onShape={target && target !== 'instagram' ? undefined : (s => allowed.includes(s) && setShape(s))} />}
             {result && <p className="text-[11px] text-slate-500">Want a film song? Pick <b>No music</b> (or keep this one quiet), Make Reel, then <b>Send to phone</b> and add the song in Instagram — songs added there are licensed, songs baked into the video can get muted.</p>}
           </div>
         </div>

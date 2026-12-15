@@ -14,7 +14,7 @@ import { parseBingImages } from '../ott/ott-media.service';
 import { CHECK_PROMPT, FilmInfo, MATCH_PROMPT, aboutFilm, dedupeHashes, dhash, pictureNeeds, publicImageUrl, readChecks, readPicks, webQueries } from './stills.util';
 import { EFFECTS, Effect, clamp, effectFilter } from './reels.util';
 import { probeFromStderr } from './trailer-reel.util';
-import { HOOK_PROMPT, STORY_PROMPT, readHookFilms, readHooks, readStory } from './hooks.util';
+import { HOOK_PROMPT, STORY_PROMPT, readHookCtx, readHookFilms, readHooks, readStory } from './hooks.util';
 import { CAPTION_LANGUAGES, CAPTION_PROMPT, mergeCaption, readLines, splitCaption } from './caption.util';
 import { Upload, placeUpload } from './upload.util';
 
@@ -489,7 +489,7 @@ export class FilmTrailersService {
     const films = await this.filmFacts(body);
     if (body?.ai === false) return { films, hooks: [], endings: [], ai: false };
     try {
-      const { text, model } = await this.ai.generateParts([{ text: HOOK_PROMPT(films) }], {
+      const { text, model } = await this.ai.generateParts([{ text: HOOK_PROMPT(films, readHookCtx(body?.context)) }], {
         json: true, maxTokens: 1500, temperature: 0.9, timeoutMs: 40000,
         accept: t => { try { return readHooks(JSON.parse(t.replace(/^```(?:json)?\s*|\s*```$/g, ''))).hooks.length > 0; } catch { return false; } },
       });

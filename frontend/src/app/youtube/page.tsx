@@ -297,7 +297,7 @@ function Workspace({ film, who, stills, tab, brand }: { film: FilmInfo; who: Cas
             <div className="flex gap-1 overflow-x-auto pb-1">{photos.slice(0, 24).map(p => <button key={p} onClick={() => setThumbPic(p)} className={`shrink-0 overflow-hidden rounded border-2 ${thumbPic === p ? 'border-red-500' : 'border-transparent'}`}><img src={p.startsWith('/') ? `https://image.tmdb.org/t/p/w185${p}` : p} alt="" referrerPolicy="no-referrer" className="h-12 w-auto" /></button>)}</div>
             <div className="flex flex-wrap items-start gap-2">
               <button onClick={downloadThumb} className="flex items-center gap-1 rounded-md bg-slate-800 px-3 py-1.5 hover:bg-slate-700"><Download className="h-4 w-4" /> Download thumbnail</button>
-              <SendToPhone render={async () => [await (await fetch(await thumbJpeg())).blob()]} caption={title} title={`${name} thumbnail`} compact />
+              <SendToPhone render={async () => [await (await fetch(await thumbJpeg())).blob()]} caption={title} title={`${name} thumbnail`} compact target="image" />
             </div>
             <p className="text-[11px] text-slate-500">Custom thumbnails need a verified YouTube channel (YouTube Studio → Settings → Channel → Feature eligibility).</p>
           </div>
@@ -377,7 +377,7 @@ function Workspace({ film, who, stills, tab, brand }: { film: FilmInfo; who: Cas
                 <div className="space-y-2">
                   <video src={shortVid.url} controls className="mx-auto h-72 rounded" />
                   <a href={shortVid.url} download={`${slug}-short.mp4`} className="flex items-center justify-center gap-1 rounded-md bg-slate-800 px-3 py-1.5 text-xs hover:bg-slate-700"><Download className="h-4 w-4" /> Download the Short ({(shortVid.blob.size / 1e6).toFixed(1)} MB)</a>
-                  <SendToPhone render={async () => shortVid.blob} caption={`${shortTitle}\n\n${shortDesc}`} title={`${name} — Short`} compact />
+                  <SendToPhone render={async () => shortVid.blob} caption={`${shortTitle}\n\n${shortDesc}`} title={`${name} — Short`} compact target="youtube-short" ytTitle={shortTitle} ytDescription={shortDesc} />
                   <div className="flex flex-wrap gap-1.5">
                     <button onClick={() => copy('st', shortTitle)} className="flex items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[11px] hover:bg-slate-700">{copied === 'st' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />} Copy Short title</button>
                     <button onClick={() => copy('sd', shortDesc)} className="flex items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[11px] hover:bg-slate-700">{copied === 'sd' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />} Copy Short description</button>
@@ -391,7 +391,7 @@ function Workspace({ film, who, stills, tab, brand }: { film: FilmInfo; who: Cas
                 <video src={video.url} controls className="w-full rounded" />
                 <a href={video.url} download={`${slug}-youtube.mp4`} className="flex items-center justify-center gap-1 rounded-md bg-slate-800 px-3 py-1.5 text-xs hover:bg-slate-700"><Download className="h-4 w-4" /> Download the MP4 ({(video.blob.size / 1e6).toFixed(1)} MB)</a>
                 {/* the video (with the title + description to copy) straight to your phone over Wi-Fi — full quality */}
-                <SendToPhone render={async () => video.blob} caption={[title || essay.title, '', desc || essay.hook].join('\n')} title={title || essay.title} compact />
+                <SendToPhone render={async () => video.blob} caption={[title || essay.title, '', desc || essay.hook].join('\n')} title={title || essay.title} compact target="youtube-video" ytTitle={title || essay.title} ytDescription={desc || essay.hook} />
                 <div className="flex flex-wrap gap-1.5">
                   <button onClick={() => copy('vt', title || essay.title)} className="flex items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[11px] hover:bg-slate-700">{copied === 'vt' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />} Copy title</button>
                   <button onClick={() => copy('vd', desc || essay.hook)} className="flex items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[11px] hover:bg-slate-700">{copied === 'vd' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />} Copy description</button>

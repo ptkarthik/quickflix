@@ -722,7 +722,7 @@ export function CharacterStudio({ kind, id, personId, character }: { kind: 'movi
 
       {libOpen && coverContent && <CoverPicker domain="character" content={{ ...coverContent, headline: lib?.headline || coverSlide?.heading || profile?.character || '' }} current={lib?.spec || null} onPick={pickLib} onClose={() => setLibOpen(false)} />}
       {reel && (
-        <ReelMaker target={reel ? reel.target : undefined} autoMake={!!reel && reel.auto} youtube={shortCtx()} renderImages={() => renderAll(true)} caption={caption} slideCount={onSlides.length} slug={slug} title={`${profile.character} — ${profile.film.title}`} handle={handle} accent={theme.accent}
+        <ReelMaker target={reel ? reel.target : undefined} autoMake={!!reel && reel.auto} youtube={shortCtx()} renderImages={() => renderAll(true)} caption={caption} slideCount={onSlides.length} slug={slug} title={`${profile.character} — ${profile.film.title}`} handle={handle} reelCtx={{ character: profile.character }} accent={theme.accent}
           kind="character-reel" releaseId={profile.key} mood={musicMoodFor(profile.film.genres.join(','))}
           trailerTitles={[{ tmdbId: profile.film.id, kind: profile.film.kind, title: profile.film.title, year: profile.film.year, language: profile.film.language }]}
           slideLabels={onSlides.map(s => (s.id === 'cover' ? profile.film.title : ''))}

@@ -13,7 +13,7 @@ export class HandoffController {
   /** POST /handoff (multipart): files = the slides (JPEGs, in order) or one MP4; caption; title. */
   @Post()
   @UseInterceptors(FilesInterceptor('files', 20, { limits: { fileSize: 300 * 1024 * 1024 } }))
-  create(@UploadedFiles() files: Express.Multer.File[], @Body() body: { caption?: string; title?: string }) {
+  create(@UploadedFiles() files: Express.Multer.File[], @Body() body: { caption?: string; title?: string; target?: string; notes?: string; ytTitle?: string; ytDescription?: string }) {
     return this.handoff.create(files, body);
   }
 

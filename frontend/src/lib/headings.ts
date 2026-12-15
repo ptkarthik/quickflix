@@ -7,7 +7,7 @@ export type HeadingCat = 'Must-watch' | 'Hidden gems' | 'Weekend & binge' | 'Moo
 export const HEADING_CATS: HeadingCat[] = ['Must-watch', 'Hidden gems', 'Weekend & binge', 'Mood', 'Ratings & awards', 'Language', 'Genre', 'Era', 'Hooks', 'In cinemas', 'On OTT', 'Mine'];
 
 export interface HeadingTpl { id: string; cat: HeadingCat; heading: string; kicker: string; sub: string; only?: 'cinema' | 'ott' }
-export interface HeadingCtx { n: number; kind: 'movie' | 'tv' | 'mixed'; lang?: string | null; genre?: string | null; desk: 'ott' | 'cinema' | 'world' }
+export interface HeadingCtx { n: number; kind: 'movie' | 'tv' | 'mixed'; lang?: string | null; genre?: string | null; desk: 'ott' | 'cinema' | 'world'; /** titles still to come: no "streaming now", "you missed", "rated" */ stage?: 'upcoming' | 'released' }
 export interface CoverText { heading: string; kicker: string; sub: string }
 
 type Row = [heading: string, kicker: string, sub: string];
@@ -204,6 +204,9 @@ export const HEADINGS: HeadingTpl[] = [
     ['This Week’s OTT Watchlist', 'This week', '{n} {kinds} to stream'],
     ['{n} Fresh Drops on OTT', 'Fresh drops', SUB],
     ['{n} OTT Releases You Can’t Miss', 'Don’t miss', SUB],
+    ['{n} {Kinds} Coming to OTT', 'Coming soon', 'Save the dates 📅'],
+    ['Coming Soon on OTT: {n} {Kinds}', 'Mark your calendar', 'The dates are inside'],
+    ['{n} Upcoming {Kinds} Worth the Wait', 'Worth the wait', 'Add them to your watchlist'],
   ], 'ott'),
   // With your language (only shown when the post has one language)
   ...rows('Language', [
@@ -253,8 +256,19 @@ const titleCase = (s: string) => s.replace(/\b\w/g, c => c.toUpperCase());
 /** Fill a template for this post; null when it needs a language/genre the post doesn't have or the desk doesn't fit. */
 export function fillHeading(t: HeadingTpl, c: HeadingCtx): CoverText | null {
   if (t.only === 'cinema' && c.desk !== 'cinema') return null;
-  if (t.only === 'ott' && c.desk === 'cinema') return null;
+  // "New on OTT this week" is OTT news — World is recommendations, cinema is theatres
+  if (t.only === 'ott' && c.desk !== 'ott') return null;
   const all = t.heading + t.kicker + t.sub;
+  // shared lines must not speak of the other desk: a theatre post never says "binge" or "your OTT"; World never "your OTT"
+  if (c.desk === 'cinema' && /\bOTT\b|stream|binge|subscription|series|season/i.test(all)) return null;
+  if (c.desk === 'world' && /\bOTT\b|subscription/i.test(all)) return null;
+  if (c.kind === 'movie' && /series|season/i.test(all)) return null;
+  // titles still to come: only forward-looking lines (no "loved", "rated", "you missed", "of all time")
+  if (c.stage === 'upcoming' && t.cat !== 'Mine' && (!/coming|wait|upcoming|this week|this weekend|this month|\bnew\b|fresh|release|\bdrops\b|watchlist|calendar|hype|soon|start/i.test(t.heading)
+    || /streaming now|already|missed|loved|gems?\b|classic|all time|rated|ranked|reviews|old |underrated|hidden|binge|finish|last year|marathon|scrolled|tonight|twist|climax|slow burn|trend|secret/i.test(all))) return null;
+  if (c.stage === 'released' && /coming soon|coming to|upcoming|worth the wait/i.test(t.heading)) return null;
+  // cinema posts are about films in theatres now — not "of all time", "classics", "flopped", "remakes"
+  if (c.desk === 'cinema' && t.cat !== 'Mine' && t.cat !== 'In cinemas' && /all time|changed cinema|flopp|classic|\d0s\b|old |remake|last year|nobody talks|underrated|hidden|missed|cosy night|lights off|comfort|night in|scrolled past|friends haven/i.test(all)) return null;
   if (/\{lang\}/i.test(all) && !c.lang) return null;
   if (/\{genre\}/i.test(all) && !c.genre) return null;
   const one = c.n === 1;

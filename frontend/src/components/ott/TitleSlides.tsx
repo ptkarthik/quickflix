@@ -443,8 +443,10 @@ export function TitleSlides({ domainKind, release, extra, rating, review, image,
 }
 
 const FEEL_IDEAS = ['🔥 Goosebumps', '😱 Fear', '😂 Laughter', '❤️ Love', '🥹 Warmth', '💔 Heartbreak', '🤯 Shock', '😰 Tension', '⚡ Adrenaline', '👏 Whistles', '💭 Nostalgia', '🍿 Fun'];
-const POLL_IDEAS = [...POLL_ONE, '1️⃣ First half', '2️⃣ Second half', '👍 Theatre', '📺 OTT', '🔁 Rewatch', '⭐ 5/5'];
-const VERDICTS = ['Must watch 🔥', 'Worth a watch 👍', 'One-time watch', 'Watch it in theatres 🎬', 'Wait for OTT 📺', 'Only if you love the genre', 'Skip it 😴'];
+const POLL_IDEAS = [...POLL_ONE, '1️⃣ First half', '2️⃣ Second half', '🔁 Rewatch', '⭐ 5/5'];
+/** theatre-vs-OTT answers only make sense for a film in cinemas */
+const CINEMA_POLL_IDEAS = ['👍 Theatre', '📺 OTT'];
+const VERDICTS = ['Must watch 🔥', 'Worth a watch 👍', 'One-time watch', 'Binge it this weekend 🍿', 'Only if you love the genre', 'Skip it 😴'];
 
 function SignatureEditor() {
   const [sig, set] = useSignature();
@@ -500,7 +502,7 @@ export function InfoSlideEditor({ slide: s, release, list, rating, domainKind, o
   const stage = slideStage(release);
   const ratingIdeas = Object.values(knownRatings(release, extra)).map(x => x?.chip).filter(Boolean) as string[];
   const film = reelFilmOf({ ...release, originalYear: release.originalYear ?? release.world?.year ?? null, overview: release.world?.overview || release.overview, genres: release.world?.genres || release.genres }, displayTitle(release));
-  const pool = s.kind === 'feel' ? FEEL_IDEAS : s.kind === 'poll' ? [...(release.cinema ? CINEMA_POLL[stage] : STAGE_COPY[stage].pollAnswers), ...POLL_IDEAS] : s.kind === 'ratings' ? ratingIdeas
+  const pool = s.kind === 'feel' ? FEEL_IDEAS : s.kind === 'poll' ? [...(release.cinema ? [...CINEMA_POLL[stage], ...CINEMA_POLL_IDEAS] : STAGE_COPY[stage].pollAnswers), ...POLL_IDEAS] : s.kind === 'ratings' ? ratingIdeas
     : s.kind === 'similar' || s.kind === 'date' || s.kind === 'details' ? [] : [...(reviewLines || []), ...genreIdeas, ...facts];
   const ideas = pool.filter((f, k, a) => a.indexOf(f) === k && !s.bullets.includes(f));
   /** one-tap lines for the heading / main text of the new kinds */

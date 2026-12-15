@@ -7,7 +7,8 @@
  */
 import React from 'react';
 import { posterUrl, proxied } from '@/lib/ott';
-import type { ReelFilm } from '@/lib/reelHooks';
+import { swapNoun, type ReelFilm } from '@/lib/reelHooks';
+import { ReelCtx, ctxFromFilms, mysteryFits } from '@/lib/reelContext';
 
 const W = 1080;
 const H = 1920;
@@ -138,10 +139,12 @@ const emojisFor = (genres?: string | null) => {
 };
 
 /** fill {title} {genre} {year} {where}; a mystery cover never gets the name */
-function fill(s: string, f: ReelFilm | undefined, mystery: boolean) {
+function fill(s: string, f: ReelFilm | undefined, mystery: boolean, n = 1, place = 'OTT') {
   const genre = (f?.genres || '').split(',')[0]?.trim() || 'Must-watch';
-  const where = f?.kind === 'cinema' ? 'in cinemas' : f?.platform ? `on ${f.platform}` : 'now streaming';
+  const where = f?.kind === 'cinema' ? 'in cinemas' : f?.platform ? `on ${f.platform}` : f?.kind === 'world' ? 'worth your time' : 'now streaming';
   return s
+    .replace(/\{n\}/g, String(n))
+    .replace(/\{place\}/g, place)
     .replace(/\{title\}/g, mystery ? 'this film' : f?.title || 'this film')
     .replace(/\{genre\}/g, genre)
     .replace(/\{year\}/g, f?.year || '')
@@ -181,12 +184,88 @@ export const TPL_PARTS: Record<TplLayout, TplPart[]> = {
 };
 export const PART_LABEL: Record<TplPart, string> = { kicker: 'Top line', head: 'Headline', foot: 'Bottom line', center: 'Centre piece', clues: 'Clues', poster: 'Poster', handle: 'Your handle' };
 
+/**
+ * The words a template uses for THIS Reel: a list gets list words ("Guess these 5 films"), a film still to come gets
+ * "coming soon" words, a film in cinemas gets ticket words — never "Can you name this film?" over five films.
+ */
+const LIST_WORDS: Partial<Record<TplLayout, Array<[string, string, string]>>> = {
+  quiz: [
+    ['Movie quiz', 'Guess these {n} films 👀', 'Names revealed at the end'],
+    ['Only 1% get all', 'Can you name all {n}?', 'Comment your score 👇'],
+    ['Tamil cinema quiz', 'Evlo padam guess panna mudiyum? 👀', 'Answer kadaisila irukku'],
+    ['Movie buff test', '{n} films. How many can you name?', 'Real fans get them from the clues'],
+    ['Watch till the end', 'இந்த படங்கள் என்ன?', 'பதில் கடைசியில் 👀'],
+    ['Hidden gems', 'Guess these hidden gems 💎', 'Most people know only one'],
+    ['Weekend picks', 'Your next {n} watches — guess them', 'The names are at the end'],
+  ],
+  fantest: [
+    ['Fan test', 'How many can you name?', 'Score yourself in the comments'],
+    ['Cinema IQ', '{n} films. {n} clues.', 'No Googling 🙅'],
+    ['Pop quiz', 'Evlo padam theriyum? Sollunga', 'Score-a comment pannunga 😄'],
+    ['Movie trivia', 'Name all {n}?', 'Answers at the end ⏳'],
+    ['வினாடி வினா', 'இந்த {n} படங்கள் எவை?', 'பதில் கடைசியில்'],
+    ['Expert level', 'Only true fans get all {n}', 'Prove it in the comments 👇'],
+    ['Daily quiz', 'Today’s {n} mystery films', 'New quiz every day — follow along'],
+  ],
+};
+const NEWS_LIST: Record<'ott' | 'cinema', Array<[string, string, string]>> = {
+  ott: [['THIS WEEK', '{n} new on OTT', 'The full list in this reel'], ['JUST IN', 'New on OTT: {n} titles', 'Where to watch each one inside'], ['OTT ALERT', 'Your OTT list for the week', 'Save this so you don’t miss them 📌'], ['FLASH NEWS', 'Indha vaaram OTT-la {n} padam', 'Full list inside'], ['செய்தி', 'இந்த வாரம் OTT-யில் {n} படங்கள்', 'முழு பட்டியல் இந்த ரீலில்'], ['TRENDING', '{n} titles everyone is streaming', 'Which one first? 👇'], ['THIS WEEKEND', 'Your weekend streaming plan', 'Tag your movie buddy 👇']],
+  cinema: [['THIS WEEK', '{n} films in cinemas', 'The full list in this reel'], ['NOW SHOWING', '{n} films to book this week', 'Which one first? 👇'], ['BOX OFFICE', 'What’s playing in cinemas', 'Save this before you book 📌'], ['FLASH NEWS', 'Indha vaaram theatre-la {n} padam', 'Full list inside'], ['செய்தி', 'இந்த வாரம் திரையரங்கில் {n} படங்கள்', 'முழு பட்டியல் இந்த ரீலில்'], ['TRENDING', '{n} films everyone is booking', 'Tag your movie buddy 👇'], ['THIS WEEKEND', 'Your theatre plan this weekend', 'Save this 📌']],
+};
+const NEWS_UPCOMING: Array<[string, string, string]> = [
+  ['COMING SOON', '{title} — {where}', 'Save the date 📅'], ['FIRST LOOK', '{title} is coming', 'Everything you need to know'], ['MARK THE DATE', '{title} — {where}', 'Set a reminder 🔔'],
+  ['FLASH NEWS', '{title} varudhu!', 'Date inside 📅'], ['செய்தி', '{title} — விரைவில்', 'தேதி இந்த ரீலில்'], ['HYPE', 'Why everyone is waiting for {title}', 'The reason will surprise you'], ['THIS MONTH', 'Coming soon: {title}', 'Tag your movie buddy 👇'],
+];
+const NEWS_UPCOMING_LIST: Array<[string, string, string]> = [
+  ['COMING SOON', '{n} titles coming to {place}', 'The dates are inside 📅'], ['MARK THE DATES', 'Coming to {place}: {n} titles', 'Save this 🔔'], ['FLASH NEWS', 'Adutha {n} release-ga', 'Dates inside 📅'],
+  ['செய்தி', 'விரைவில் {n} படங்கள்', 'தேதிகள் இந்த ரீலில்'], ['HYPE', 'The {n} releases everyone is waiting for', 'Which one are you waiting for? 👇'], ['THIS MONTH', 'Your release calendar', 'Save this 📅'], ['UPCOMING', '{n} titles to watch out for', 'Tag your movie buddy 👇'],
+];
+const REASONS_UPCOMING: Array<[string, string, string]> = [
+  ['{where}', '3 reasons to wait for {title}', 'Number 3 is the best'], ['Why the hype', 'Why everyone is waiting for {title}', 'Save this 📌'], ['Coming soon', 'Indha padam-ku wait panna 3 reasons', 'Last reason dhaan highlight 🔥'],
+  ['{genre}', 'A {genre} film worth waiting for', 'Here’s why 👇'], ['காரணங்கள்', 'காத்திருக்க 3 காரணங்கள்', 'கடைசி காரணம் தான் ஹைலைட்'], ['Mark the date', 'Before {title} comes out…', 'Know these 3 things'], ['First look', '3 things we know about {title}', 'Number 3 will surprise you'],
+];
+const WATCHSKIP_CINEMA: Array<[string, string, string]> = [
+  ['In cinemas', 'Worth the ticket?', 'My honest verdict at the end'], ['Honest review', '{title}: book or skip?', 'Watch the full reel before you book'], ['Weekend pick', 'Theatre-la paakalama?', 'Verdict kadaisila 👀'],
+  ['{genre} · {year}', 'Should you book {title}?', 'Save this before you book 📌'], ['விமர்சனம்', 'தியேட்டரில் பார்க்கலாமா?', 'முடிவு கடைசியில்'], ['No spoilers', 'Theatre now or wait for OTT?', 'Decide in 60 seconds'], ['Quick verdict', 'Hit or miss?', 'Comment your verdict 👇'],
+];
+
+/** Does this template fit the Reel? (the Reel maker shows only the ones that do) */
+export function tplFits(t: CoverTemplate, ctx: ReelCtx, films: ReelFilm[]): boolean {
+  // character / birthday / news Reels, and cinema news (leaving for OTT, new dates, clashes): the templates' words don't fit
+  if (ctx.desk === 'character' || ctx.desk === 'onthisday' || ctx.desk === 'trend' || ctx.angle) return false;
+  const one = films.length === 1;
+  switch (t.layout) {
+    case 'quiz': case 'fantest': return mysteryFits(ctx);
+    case 'emoji': case 'blurframe': return mysteryFits(ctx) && one;
+    case 'watchskip': return one && ctx.stage === 'released';
+    case 'rating': return one && ctx.stage === 'released' && films[0]?.rating != null;
+    case 'reasons': return one;
+    case 'news': return ctx.desk === 'ott' || ctx.desk === 'cinema';
+    default: return true;
+  }
+}
+
+function wordsFor(tpl: CoverTemplate, films: ReelFilm[], ctx: ReelCtx): [string, string, string] {
+  const i = Math.max(0, Number(tpl.id.split('-').pop()) - 1);
+  const pick = (a?: Array<[string, string, string]>) => (a?.length ? a[i % a.length] : null);
+  const many = films.length > 1;
+  const alt = many
+    ? tpl.layout === 'news' ? (ctx.stage === 'upcoming' ? NEWS_UPCOMING_LIST : NEWS_LIST[ctx.desk === 'cinema' ? 'cinema' : 'ott']) : LIST_WORDS[tpl.layout]
+    : ctx.stage === 'upcoming' && tpl.layout === 'news' ? NEWS_UPCOMING
+    : ctx.stage === 'upcoming' && tpl.layout === 'reasons' ? REASONS_UPCOMING
+    : ctx.desk === 'cinema' && tpl.layout === 'watchskip' ? WATCHSKIP_CINEMA : undefined;
+  return pick(alt) || [tpl.kicker, tpl.head, tpl.foot];
+}
+
 /** the template's own words / clues / centre piece for this film (before your edits) */
-export function tplDefaults(tpl: CoverTemplate, films: ReelFilm[]) {
+export function tplDefaults(tpl: CoverTemplate, films: ReelFilm[], ctx: ReelCtx = ctxFromFilms(films)) {
   const f = films.length === 1 ? films[0] : undefined;
-  const clues = f ? [f.genres?.split(',')[0]?.trim(), f.year, f.kind === 'cinema' ? 'In cinemas' : f.platform ? 'Streaming now' : ''].filter(Boolean) as string[] : [`${films.length} films`];
+  const [k, h, ft] = wordsFor(tpl, films, ctx);
+  const place = ctx.desk === 'cinema' ? 'cinemas' : 'OTT';
+  const F2 = (x: string) => swapNoun(fill(x, f, tpl.mystery, films.length, place), films);
+  const clues = f ? [f.genres?.split(',')[0]?.trim(), f.year, ctx.stage === 'upcoming' ? 'Coming soon' : f.kind === 'cinema' ? 'In cinemas' : f.platform ? 'Streaming now' : ''].filter(Boolean) as string[] : [swapNoun(`${films.length} films`, films)];
   const center = tpl.layout === 'emoji' ? emojisFor(f?.genres).join(' ') : tpl.layout === 'reasons' ? '3' : tpl.layout === 'rating' ? '?/5' : tpl.layout === 'watchskip' ? 'WATCH ✅|SKIP ❌' : '?';
-  return { kicker: fill(tpl.kicker, f, tpl.mystery), head: fill(tpl.head, f, tpl.mystery), foot: fill(tpl.foot, f, tpl.mystery), clues, center };
+  return { kicker: F2(k), head: F2(h), foot: F2(ft), clues, center };
 }
 
 /** A template cover, 1080×1920 — the text stays in the middle 1080×1440 (Instagram's profile grid). */
@@ -196,10 +275,10 @@ export function TemplateCover({ tpl, films, bg, handle, edit }: { tpl: CoverTemp
   const t = COVER_THEMES.find(x => x.id === e.theme) || tpl.theme;
   const d = tplDefaults(tpl, films);
   // your words (placeholders work there too); an empty edit = the template's own words
-  const kicker = e.kicker !== undefined ? fill(e.kicker, f, tpl.mystery) : d.kicker;
-  const head = e.head !== undefined ? fill(e.head, f, tpl.mystery) : d.head;
-  const foot = e.foot !== undefined ? fill(e.foot, f, tpl.mystery) : d.foot;
-  const clues = (e.clues ?? d.clues).map(c => fill(c, f, tpl.mystery)).filter(Boolean);
+  const kicker = e.kicker !== undefined ? fill(e.kicker, f, tpl.mystery, films.length) : d.kicker;
+  const head = e.head !== undefined ? fill(e.head, f, tpl.mystery, films.length) : d.head;
+  const foot = e.foot !== undefined ? fill(e.foot, f, tpl.mystery, films.length) : d.foot;
+  const clues = (e.clues ?? d.clues).map(c => fill(c, f, tpl.mystery, films.length)).filter(Boolean);
   const center = e.center !== undefined ? e.center : d.center;
   const on = (p: TplPart) => !e.hide?.[p];
   const sc = Math.min(1.5, Math.max(0.6, e.scale || 1));

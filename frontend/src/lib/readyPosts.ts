@@ -74,11 +74,56 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** cover + 8 titles + end slide = 10, the most Instagram's posting API takes in one carousel */
 export const MAX_TITLES = 8;
 /** "Tamil", "Spanish"… (falls back to the browser's language names for codes the desk list doesn't have) */
-function langName(code: string) {
+export function langName(code: string) {
   const l = languageLabel(code);
   if (l && l.length > 3) return l;
   try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) || l || code; } catch { return l || code; }
 }
+
+// ───────────────────────── language versions ─────────────────────────
+/**
+ * Every ready-made list can also be made in one language: "week-all@ta" is the Tamil version of "week-all"
+ * (only Tamil titles), "list-crime@zh" the Chinese version of "Top Crime Movies". Pick the languages on the desk.
+ */
+export const baseTemplate = (id: string) => id.split('@')[0];
+export const templateLang = (id: string): string | null => id.split('@')[1] || null;
+/** World: languages you can ask for (TMDB codes; Chinese = Mandarin + Cantonese) */
+export const WORLD_LANGS: Array<{ code: string; label: string }> = [
+  { code: 'ta', label: 'Tamil' }, { code: 'ml', label: 'Malayalam' }, { code: 'te', label: 'Telugu' }, { code: 'hi', label: 'Hindi' }, { code: 'kn', label: 'Kannada' },
+  { code: 'bn', label: 'Bengali' }, { code: 'mr', label: 'Marathi' }, { code: 'ko', label: 'Korean' }, { code: 'ja', label: 'Japanese' }, { code: 'zh,cn', label: 'Chinese' },
+  { code: 'es', label: 'Spanish' }, { code: 'fr', label: 'French' }, { code: 'it', label: 'Italian' }, { code: 'de', label: 'German' }, { code: 'tr', label: 'Turkish' },
+  { code: 'th', label: 'Thai' }, { code: 'pt', label: 'Portuguese' }, { code: 'ru', label: 'Russian' }, { code: 'fa', label: 'Persian' }, { code: 'id', label: 'Indonesian' },
+  { code: 'da,sv,no,fi,is', label: 'Nordic' }, { code: 'en', label: 'English' },
+];
+/** the label of a language version's code ("zh,cn" → Chinese) */
+export const langLabel = (code: string) => WORLD_LANGS.find(l => l.code === code)?.label || langName(code.split(',')[0]);
+/** "OTT Releases" → "Tamil OTT Releases", "New Movies on OTT" → "New Tamil Movies on OTT", else "Watch or Skip? (Tamil)" */
+function withLang(h: string, name: string): string {
+  if (h.toLowerCase().includes(name.toLowerCase())) return h;
+  if (/\{n\}/.test(h)) {
+    // World: "Top {n} Crime Movies" → "Top {n} Tamil Crime Movies"; "{n} Underrated Thrillers" → "{n} Underrated Tamil Thrillers"
+    return h.replace(/\{n\} ((?:Underrated|Highest-Rated|Award-Winning|Great|Epic|Mind-Bending|Feel-Good|Timeless|Best|More) )?/, (_m, adj = '') => `{n} ${adj}${name} `);
+  }
+  const m = h.match(/\b(OTT Releases|OTT Picks|Movies|Series|Titles|Films|Releases|Picks)\b/);
+  return m ? h.replace(m[0], `${name} ${m[0]}`) : `${h} (${name})`;
+}
+/** the language version of the desk's posts: only titles in that language, a heading that says so, its own group */
+export function inLanguage(posts: ReadyInput[], code: string): ReadyInput[] {
+  const name = langLabel(code);
+  // the desk's own per-language lists ("week-lang-ta") already are "this week" in that language
+  return posts.filter(p => !/-lang-/.test(p.templateId) && p.templateId !== 'week-all').map(p => ({ ...p, templateId: `${p.templateId}@${code}`, group: `🗣 ${name}`, heading: withLang(p.heading, name) }));
+}
+/** OTT / Cinema: the language versions — each list built again from that language's titles only */
+export function buildInLanguages<T extends { language: string | null; alsoIn?: string | null }>(all: T[], langs: string[], build: (items: T[]) => ReadyInput[]): ReadyInput[] {
+  return langs.flatMap(l => inLanguage(build(all.filter(r => r.language === l || (r.alsoIn || '').split(',').includes(l))), l));
+}
+/** OTT / Cinema: the languages the desk has titles in, most first */
+export function deskLanguages(all: Array<{ language: string | null; alsoIn?: string | null }>): Array<{ code: string; label: string; n: number }> {
+  const n = new Map<string, number>();
+  for (const r of all) for (const l of new Set([r.language, ...(r.alsoIn || '').split(',')].filter(Boolean) as string[])) n.set(l, (n.get(l) || 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1]).map(([code, c]) => ({ code, label: langName(code), n: c }));
+}
+
 /** A different look per post (stable for the same post), from the theme library. */
 export function themeFor(key: string, prefer?: string[]): string {
   let h = 0;
@@ -130,11 +175,11 @@ export const usable = isVerified;
  *  released → "is it worth it?" lists (just landed, watch or skip, genre & language picks, my top-rated)
  */
 export function ottTemplateStage(templateId: string): 'upcoming' | 'released' {
-  return /^(week-|weekend$|next-week$|coming-soon$|from-cinemas$)/.test(templateId) ? 'upcoming' : 'released';
+  return /^(week-|weekend$|next-week$|coming-soon$|from-cinemas$)/.test(baseTemplate(templateId)) ? 'upcoming' : 'released';
 }
 /** Cinema: "book it?" (upcoming) vs "worth the ticket?" (now showing). */
 export function cinemaTemplateStage(templateId: string): 'upcoming' | 'released' {
-  return /^(week-|weekend$|month-|next-week$|postponed$|coming-soon$|clash-)/.test(templateId) ? 'upcoming' : 'released';
+  return /^(week-|weekend$|month-|next-week$|postponed$|coming-soon$|clash-)/.test(baseTemplate(templateId)) ? 'upcoming' : 'released';
 }
 /**
  * Which tab a ready-made post belongs to. "This week" / "this weekend" posts move to the released tab once
@@ -142,7 +187,7 @@ export function cinemaTemplateStage(templateId: string): 'upcoming' | 'released'
  */
 export function readyStage(desk: 'ott' | 'cinema', p: { templateId: string; windowTo?: string | null }, today = todayIst()): 'upcoming' | 'released' {
   const s = desk === 'ott' ? ottTemplateStage(p.templateId) : cinemaTemplateStage(p.templateId);
-  if (s === 'upcoming' && /^(week-|weekend$)/.test(p.templateId) && p.windowTo && p.windowTo <= today) return 'released';
+  if (s === 'upcoming' && /^(week-|weekend$)/.test(baseTemplate(p.templateId)) && p.windowTo && p.windowTo <= today) return 'released';
   return s;
 }
 const normTitle = (t: string) => t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '');
@@ -317,7 +362,7 @@ const FRESH_GENRES: Array<[string, string, string]> = [['Thriller|Crime', 'Thril
  * "more like this" second pages). Titles you posted in the last 30 days are skipped, and a title appears in at most
  * 3 of today's fresh posts so they don't all repeat.
  */
-export async function buildWorld(today = todayIst(), recentlyPosted: string[] = [], fresh = 10): Promise<ReadyInput[]> {
+export async function buildWorld(today = todayIst(), recentlyPosted: string[] = [], fresh = 10, langs: string[] = []): Promise<ReadyInput[]> {
   const week = weekStart(today);
   const avoid = new Set(recentlyPosted);
   const presets = listPresets(Number(today.slice(0, 4)));
@@ -326,6 +371,21 @@ export async function buildWorld(today = todayIst(), recentlyPosted: string[] = 
     templateId: `list-${p.id}`, periodKey: week, group: p.group, emoji: p.emoji,
     kicker: p.kicker || (p.kind === 'tv' ? 'Series picks' : 'Movie picks'), heading: p.heading, sub: p.sub, n: p.n, filter: presetFilter(p),
   }));
+  // language versions: every list without a language of its own, again for each language you picked
+  // (fewer votes needed — regional films have far fewer TMDB / IMDb votes than Hollywood)
+  const cap = (v: string | undefined, max: number) => (v ? String(Math.min(Number(v) || 0, max)) : v);
+  for (const l of langs) {
+    const name = langLabel(l);
+    for (const p of presets) {
+      if (p.filter.language || p.filter.notLanguage || p.group === 'Animation worldwide') continue;
+      const f = presetFilter(p);
+      jobs.push({
+        templateId: `list-${p.id}@${l}`, periodKey: week, group: `🗣 ${name}`, emoji: p.emoji,
+        kicker: `${name} ${p.kind === 'tv' ? 'series' : 'cinema'}`, heading: withLang(p.heading, name), sub: p.sub, n: p.n,
+        filter: { ...f, language: l, minVotes: cap(f.minVotes, 30), minImdbVotes: cap(f.minImdbVotes, 500) },
+      });
+    }
+  }
   // fresh daily mixes, rotating by day
   const day = Math.floor(Date.parse(`${today}T00:00:00Z`) / 86400000);
   const combos = FRESH_LANGS.flatMap(([l, ln]) => FRESH_GENRES.map(([g, gl, e]) => ({ l, ln, g, gl, e })));
@@ -380,13 +440,18 @@ export const keepPeriods = (desk: Desk, today = todayIst()) =>
 
 /** The list preset behind a World ready-made post (for its rating source / awards), if any. */
 export function worldPresetOf(templateId: string, today = todayIst()) {
-  const m = templateId.match(/^(?:list|more)-(.+)$/);
+  const m = baseTemplate(templateId).match(/^(?:list|more)-(.+)$/);
   return m ? listPresets(Number(today.slice(0, 4))).find(x => x.id === m[1]) || null : null;
 }
 
 export interface WorldScope { label: string; filter: Parameters<typeof worldApi.list>[0] }
 /** World: the list's own filter (genre, language, years, provider…) so the finder shows only fitting titles. */
 export function worldScope(templateId: string, today = todayIst()): WorldScope | null {
+  const l = templateLang(templateId);
+  const sc = worldScope0(baseTemplate(templateId), today);
+  return sc && l ? { label: `${sc.label} · ${langLabel(l)}`, filter: { ...sc.filter, language: l } } : sc;
+}
+function worldScope0(templateId: string, today: string): WorldScope | null {
   const presets = listPresets(Number(today.slice(0, 4)));
   const m = templateId.match(/^(?:list|more)-(.+)$/);
   if (m) {
@@ -407,6 +472,15 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 /** OTT / Cinema: language, platform, type, genre or "in cinemas now" — whatever the post is built around. */
 export function deskScope<T extends { language: string | null; genres: string | null; contentType?: string; platform?: string | null; dubLanguage?: string | null; releaseDate: string | null }>(
   desk: 'ott' | 'cinema', templateId: string, today = todayIst(),
+): DeskScope<T> | null {
+  const l = templateLang(templateId);
+  const sc = deskScope0<T>(desk, baseTemplate(templateId), today);
+  if (!l) return sc;
+  const inL = (r: T) => r.language === l || ((r as unknown as CinemaRelease).alsoIn || '').split(',').includes(l);
+  return { label: sc ? `${sc.label} · ${langLabel(l)}` : `🗣 ${langLabel(l)}`, test: r => inL(r) && (!sc || sc.test(r)) };
+}
+function deskScope0<T extends { language: string | null; genres: string | null; contentType?: string; platform?: string | null; dubLanguage?: string | null; releaseDate: string | null }>(
+  desk: 'ott' | 'cinema', templateId: string, today: string,
 ): DeskScope<T> | null {
   let m = templateId.match(/^(?:week|now)-lang-(.+)$/);
   if (m) return { label: `🗣 ${langName(m[1])}`, test: r => r.language === m![1] || (desk === 'cinema' && ((r as unknown as CinemaRelease).alsoIn || '').split(',').includes(m![1])) };

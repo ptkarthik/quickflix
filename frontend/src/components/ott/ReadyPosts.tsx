@@ -9,6 +9,7 @@ import { CINEMA_CTAS, CinemaPostKind, cinemaDateLine, cinemaListCaption, ctaOf, 
 import { WORLD_CTAS, WorldTitle, awardLabel, ratingLabel, worldApi, worldCtaOf, worldListCaption } from '@/lib/world';
 import { CINEMA_DOMAIN, OTT_DOMAIN, PostItem, WORLD_DOMAIN, cinemaPostItem, worldPostItem } from '@/lib/postDomain';
 import { DEFAULT_CHOICE, ThemeChoice } from '@/lib/themes';
+import { WORLD_LANGS, baseTemplate, buildInLanguages, deskLanguages, langLabel } from '@/lib/readyPosts';
 import { Desk, Dropped, ReadyInput, ReadyPost, ReadyStatus, buildCinema, buildOtt, buildWorld, cinemaMisfit, keepPeriods, ottMisfit, ottNext, readyApi, readyStage, worldScope, usable, worldMisfit, worldPresetOf } from '@/lib/readyPosts';
 import { SlideBrand } from './OttSlides';
 import { CarouselComposer, CustomSlide, TitleSlideExtras } from './CarouselComposer';
@@ -51,6 +52,12 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
   const [view, setView] = useState<'todo' | 'posted'>('todo');
   const [group, setGroup] = useState<string>('All');
   const autoRan = useRef(false);
+  /** languages you want every ready-made list in too (Tamil, Malayalam, Chinese…) — remembered per desk */
+  const langKey = `ready.langs.${desk}`;
+  const [langs, setLangsState] = useState<string[]>(() => {
+    try { return typeof window === 'undefined' ? [] : (JSON.parse(localStorage.getItem(langKey) || '[]') as string[]); } catch { return []; }
+  });
+  const [langOpen, setLangOpen] = useState(false);
 
   const ottById = useMemo(() => new Map(ott.map(r => [r.id, r])), [ott]);
   const cinemaById = useMemo(() => new Map(cinema.map(r => [r.id, r])), [cinema]);
@@ -63,7 +70,7 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
   }, [desk]);
 
   /** Today's refresh: build every post, keep your edits (dropping titles that stopped qualifying), clear old periods. */
-  const refresh = useCallback(async (existing?: Row[]) => {
+  const refresh = useCallback(async (existing?: Row[], langsNow: string[] = langs) => {
     setBusy(desk === 'world' ? 'Filling the ready-made lists… (about a minute)' : 'Making today’s ready-made posts…');
     setMsg(null);
     try {
@@ -73,20 +80,20 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
       const at = new Date().toISOString();
       const edited = current.filter(p => p.edited && p.status !== 'POSTED' && p.status !== 'DISMISSED');
       if (desk === 'ott') {
-        posts = buildOtt(ott, today, cinema);
+        posts = [...buildOtt(ott, today, cinema), ...buildInLanguages(ott, langsNow, items => buildOtt(items, today, cinema))];
         for (const p of edited) {
           const bad = p.itemIds.map(id => ({ id, why: ottMisfit(ottById.get(id), p) })).filter(x => x.why);
           if (bad.length) drops.push({ id: p.id, itemIds: p.itemIds.filter(id => !bad.some(b => b.id === id)), dropped: bad.map(b => ({ id: b.id, title: ottById.get(b.id)?.title || p.preview?.find(x => x.id === b.id)?.title || 'A title', why: b.why!, at })) });
         }
       } else if (desk === 'cinema') {
-        posts = buildCinema(cinema, today, ott);
+        posts = [...buildCinema(cinema, today, ott), ...buildInLanguages(cinema, langsNow, items => buildCinema(items, today, ott))];
         for (const p of edited) {
           const bad = p.itemIds.map(id => ({ id, why: cinemaMisfit(cinemaById.get(id), p, today) })).filter(x => x.why);
           if (bad.length) drops.push({ id: p.id, itemIds: p.itemIds.filter(id => !bad.some(b => b.id === id)), dropped: bad.map(b => ({ id: b.id, title: cinemaById.get(b.id)?.title || p.preview?.find(x => x.id === b.id)?.title || 'A film', why: b.why!, at })) });
         }
       } else {
         const recent = await readyApi.recentlyPosted('world').catch(() => []);
-        posts = await buildWorld(today, recent);
+        posts = await buildWorld(today, recent, 10, langsNow);
         for (const p of edited) {
           const titles = await Promise.all(p.itemIds.map(id => worldApi.get(id).catch(() => undefined)));
           const bad = p.itemIds.map((id, i) => ({ id, why: worldMisfit(titles[i]) })).filter(x => x.why);
@@ -102,7 +109,7 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
     } finally {
       setBusy(null);
     }
-  }, [desk, ott, cinema, ottById, cinemaById, today, load]);
+  }, [desk, ott, cinema, ottById, cinemaById, today, load, langs]);
 
   // first visit of the day → refresh automatically (once)
   useEffect(() => {
@@ -119,6 +126,18 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [desk]);
 
+  /** the languages this desk can make lists in: World any; OTT / Cinema the ones it has titles in */
+  const langChoices = desk === 'world'
+    ? WORLD_LANGS.map(l => ({ code: l.code, label: l.label, n: null as number | null }))
+    : deskLanguages((desk === 'ott' ? ott : cinema).filter(r => usable(r as never)));
+  const toggleLang = (code: string) => {
+    const next = langs.includes(code) ? langs.filter(x => x !== code) : [...langs, code];
+    setLangsState(next);
+    try { localStorage.setItem(langKey, JSON.stringify(next)); } catch { /* this visit only */ }
+    // build the new language's lists now (a removed language's untouched lists are cleared by the refresh)
+    refresh(undefined, next);
+    if (!langs.includes(code)) setGroup(`🗣 ${langLabel(code)}`);
+  };
   const patchRow = (r: Row) => setRows(rs => rs?.map(x => (x.id === r.id ? r : x)) || null);
   const dismiss = async (r: Row) => {
     if (!confirm(`Delete “${r.heading}”?\n\nIt won't be made again for this ${r.periodKey === today ? 'day' : 'week'}.`)) return;
@@ -179,6 +198,34 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
             <span className="text-slate-500">{busy || (lastRefresh ? `Last refreshed ${lastRefresh === today ? 'today' : lastRefresh}` : 'Not made yet')}</span>
           </div>
           {msg && <p className={`text-xs ${msg.err ? 'text-red-400' : 'text-emerald-300'}`}>{msg.text}</p>}
+          <div className="space-y-1.5 border-t border-amber-900/40 pt-2">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="font-semibold text-amber-200">🗣 By language</span>
+              <span className="text-slate-500">— every list again with only {desk === 'world' ? 'that language’s movies & series' : 'that language’s titles'}</span>
+              <button onClick={() => setLangOpen(o => !o)} className="ml-auto rounded-md bg-slate-800 px-2 py-0.5 text-slate-300 hover:text-white">{langOpen ? 'Done' : langs.length ? 'Change' : 'Pick languages'}</button>
+            </div>
+            {langs.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {langs.map(l => (
+                  <button key={l} onClick={() => setGroup(`🗣 ${langLabel(l)}`)} className={`rounded-full px-2.5 py-1 text-xs ${group === `🗣 ${langLabel(l)}` ? 'bg-amber-500 font-semibold text-black' : 'bg-amber-900/40 text-amber-100 hover:bg-amber-800/60'}`}>
+                    {langLabel(l)} · {todo.filter(r => r.group === `🗣 ${langLabel(l)}`).length}
+                  </button>
+                ))}
+              </div>
+            )}
+            {langOpen && (
+              <div className="flex flex-wrap gap-1.5 rounded-md bg-slate-950/60 p-2">
+                {langChoices.length === 0 && <span className="text-xs text-slate-500">No titles with a language yet.</span>}
+                {langChoices.map(l => (
+                  <button key={l.code} onClick={() => toggleLang(l.code)} disabled={!!busy}
+                    className={`rounded-full px-2.5 py-1 text-xs disabled:opacity-50 ${langs.includes(l.code) ? 'bg-amber-500 font-semibold text-black' : 'bg-slate-800 text-slate-300 hover:text-white'}`}>
+                    {langs.includes(l.code) ? '✓ ' : ''}{l.label}{l.n != null ? ` (${l.n})` : ''}
+                  </button>
+                ))}
+                {desk === 'world' && <p className="w-full text-[11px] text-slate-500">Lists with too few titles in a language are skipped — fill more from TMDB on the Movies tab (“Fill from TMDB”) to get more.</p>}
+              </div>
+            )}
+          </div>
         </section>
       </div>
 
@@ -371,7 +418,7 @@ function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand, extraT
   const to = post.windowTo || addDays(weekStart(today), 6);
   const ctas: ReadonlyArray<{ id: string; label: string }> = desk === 'world' ? WORLD_CTAS : desk === 'cinema' ? CINEMA_CTAS : OTT_CTAS;
   const outroLine = desk === 'world' ? worldCtaOf(cta).outro : desk === 'cinema' ? ctaOf(cta).outro : cta !== 'auto' ? ottCtaOf(cta).outro : readyStage('ott', post, today) === 'upcoming' ? 'Which one are you waiting for?' : 'Watched any? Rate them below!';
-  const headLine = (c: string) => post.templateId === 'week-all' && style !== 'cinema-weekly' ? c : c.replace(CAPTION_HEAD, `${post.emoji || '🎬'} ${heading}${sub && style !== 'picks' && style !== 'cinema-picks' ? ` (${sub})` : ''}`);
+  const headLine = (c: string) => baseTemplate(post.templateId) === 'week-all' && style !== 'cinema-weekly' ? c : c.replace(CAPTION_HEAD, `${post.emoji || '🎬'} ${heading}${sub && style !== 'picks' && style !== 'cinema-picks' ? ` (${sub})` : ''}`);
   const ottStage: Stage = desk === 'world' ? 'released' : readyStage(desk, post, today);
   const ottOf = (r: PostItem) => (r.cinema ? ottNext(r.cinema, allOtt) : null);
   const caption = (ordered: PostItem[], ai: AiCaptionCopy | null) => {

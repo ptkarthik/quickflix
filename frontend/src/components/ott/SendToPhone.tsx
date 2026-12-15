@@ -3,15 +3,16 @@ import React, { useState } from 'react';
 import { Check, Copy, ExternalLink, Loader2, Music2, Smartphone, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { Overlay } from './Overlay';
+import { PostTarget, PostUses, RuleItem, TARGET_NAME, checkPost, phoneNotes } from '@/lib/platformRules';
 
-interface Sent { urls: string[]; qr: string | null; expiresAt: string; count: number; kind: 'images' | 'video' }
+interface Sent { urls: string[]; qr: string | null; expiresAt: string; count: number; kind: 'images' | 'video'; target: PostTarget }
 
 /**
  * "Send to phone": the finished slides (or Reel) go to your phone over your Wi-Fi, so you post from the
  * Instagram app and add a song from Instagram's own music library there — no "post, then edit" afterwards.
  * (Instagram's posting API can't attach library music — only the app can.)
  */
-export function SendToPhone({ render, caption, title, compact = false, disabledReason = null }: {
+export function SendToPhone({ render, caption, title, compact = false, disabledReason = null, target: targetIn, uses, ytTitle, ytDescription }: {
   /** the slides in order, or the Reel video */
   render: () => Promise<Blob[] | Blob>;
   caption: string;
@@ -19,7 +20,16 @@ export function SendToPhone({ render, caption, title, compact = false, disabledR
   compact?: boolean;
   /** why it can't be sent yet (shown, button off) */
   disabledReason?: string | null;
+  /** where it will be posted (default: a video = Instagram Reel, pictures = Instagram post) — picks the rules checked */
+  target?: PostTarget;
+  /** what's in it (trailer clips, your own voice, realistic AI, a music credit) */
+  uses?: PostUses;
+  /** YouTube: the title and description, copied separately on the phone */
+  ytTitle?: string;
+  ytDescription?: string;
 }) {
+  const [checks, setChecks] = useState<RuleItem[] | null>(null);
+  const [blocked, setBlocked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [sent, setSent] = useState<Sent | null>(null);
@@ -32,14 +42,24 @@ export function SendToPhone({ render, caption, title, compact = false, disabledR
       const out = await render();
       const blobs = Array.isArray(out) ? out : [out];
       if (!blobs.length) throw new Error('Nothing to send yet.');
+      // the platform's rules first — a ⛔ means the app would refuse or cut it, so it isn't sent
+      const target: PostTarget = targetIn ?? (blobs.some(b => b.type.startsWith('video/')) ? 'instagram-reel' : 'instagram-post');
+      const items = await checkPost({ target, files: blobs, caption, ytTitle, ytDescription, uses });
+      setChecks(items);
+      if (items.some(i => i.level === 'stop')) { setBlocked(true); return; }
+      setBlocked(false);
       const fd = new FormData();
       blobs.forEach((b, i) => fd.append('files', b, b.type.startsWith('video/') ? 'reel.mp4' : `${String(i + 1).padStart(2, '0')}.jpg`));
       fd.append('caption', caption);
       fd.append('title', title);
+      fd.append('target', target);
+      fd.append('notes', JSON.stringify(phoneNotes(items)));
+      if (ytTitle !== undefined) fd.append('ytTitle', ytTitle);
+      if (ytDescription !== undefined) fd.append('ytDescription', ytDescription);
       const res = await apiFetch('/handoff', { method: 'POST', body: fd }, 0);
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error((body as { message?: string }).message || `Failed (${res.status})`);
-      setSent(body as Sent);
+      setSent({ ...(body as Omit<Sent, 'target'>), target });
     } catch (e) {
       setErr(e instanceof Event || !(e as Error)?.message ? 'A picture couldn’t be loaded — pick another picture and try again.' : (e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message);
     } finally {
@@ -54,11 +74,17 @@ export function SendToPhone({ render, caption, title, compact = false, disabledR
         <button onClick={send} disabled={busy || !!disabledReason} title="Post from the Instagram app on your phone — add a song from Instagram's music library there"
           className="flex items-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-fuchsia-800/60 disabled:opacity-50 px-4 py-2 text-sm font-semibold text-slate-100">
           {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Smartphone className="w-4 h-4 text-fuchsia-300" />}
-          {busy ? 'Preparing…' : 'Send to phone'} <span className="flex items-center gap-0.5 text-xs font-normal text-fuchsia-300"><Music2 className="w-3 h-3" /> add Instagram music</span>
+          {busy ? 'Checking & preparing…' : 'Send to phone'} {!targetIn?.startsWith('youtube') && <span className="flex items-center gap-0.5 text-xs font-normal text-fuchsia-300"><Music2 className="w-3 h-3" /> add Instagram music</span>}
         </button>
         {!compact && <span className="text-xs text-slate-500">Scan a QR code → post from the Instagram app with any song.</span>}
       </div>
       {err && <p className="text-xs text-amber-400">{err}</p>}
+      {blocked && checks && (
+        <div className="space-y-1 rounded-md border border-red-800/60 bg-red-950/30 p-2 text-xs">
+          <div className="flex items-center gap-2 font-semibold text-red-200">Not sent — fix these first <button onClick={() => { setBlocked(false); setChecks(null); }} className="ml-auto text-slate-400 hover:text-white"><X className="h-3.5 w-3.5" /></button></div>
+          <RulesList items={checks} />
+        </div>
+      )}
 
       {sent && (
         <Overlay onEscape={() => setSent(null)}>
@@ -73,12 +99,20 @@ export function SendToPhone({ render, caption, title, compact = false, disabledR
                   ? <div className="shrink-0 rounded-lg bg-white p-2" style={{ width: 196, height: 196 }} dangerouslySetInnerHTML={{ __html: sent.qr.replace(/width="\d+"/, 'width="180"').replace(/height="\d+"/, 'height="180"') }} />
                   : <div className="text-sm text-amber-300">No Wi-Fi address found — connect this computer to Wi-Fi.</div>}
                 <div className="min-w-0 space-y-1.5 text-xs text-slate-300">
-                  <p className="text-emerald-300 font-semibold">{sent.kind === 'video' ? 'Your Reel is ready' : `${sent.count} slide${sent.count === 1 ? '' : 's'} ready`} — open the phone camera and scan.</p>
+                  <p className="text-emerald-300 font-semibold">{sent.kind === 'video' ? `Your ${TARGET_NAME[sent.target]} is ready` : `${sent.count} slide${sent.count === 1 ? '' : 's'} ready`} — open the phone camera and scan.</p>
+                  {sent.target.startsWith('youtube') ? (
+                    <ol className="list-decimal space-y-1 pl-4">
+                      <li>On the page that opens: <b>Save</b> the video, then <b>Copy title</b> / <b>Copy description</b>.</li>
+                      <li>In the YouTube app: <b>+</b> → {sent.target === 'youtube-short' ? <b>Create a Short</b> : <b>Upload a video</b>} → pick it.</li>
+                      <li>Paste the title and description; answer the <b>Altered content</b> question honestly → Upload.</li>
+                    </ol>
+                  ) : (
                   <ol className="list-decimal space-y-1 pl-4">
                     <li>On the page that opens: <b>Share to Instagram</b> (or <b>Save</b> {sent.kind === 'video' ? 'the Reel' : 'the pictures'}) and <b>Copy caption</b>.</li>
                     <li>In Instagram: <b>+</b> → {sent.kind === 'video' ? <b>Reel</b> : <>Post → pick the slides <b>in order</b></>} → 🎵 <b>Add music</b> (any song, film songs too).</li>
                     <li>Paste the caption → Share.</li>
                   </ol>
+                  )}
                   <p className="text-slate-500">Phone and computer must be on the <b>same Wi-Fi</b>. Link works for 24 hours.</p>
                 </div>
               </div>
@@ -89,6 +123,12 @@ export function SendToPhone({ render, caption, title, compact = false, disabledR
                 </button>
                 <a href={link} target="_blank" rel="noreferrer" className="flex items-center gap-1 rounded bg-slate-800 px-2 py-0.5 hover:bg-slate-700"><ExternalLink className="w-3 h-3" /> Open</a>
               </div>
+              {checks && (
+                <details open={checks.some(i => i.level !== 'ok')} className="rounded-md border border-slate-700 bg-slate-950/60 p-2 text-xs">
+                  <summary className="cursor-pointer font-semibold text-slate-200">Rules check — {checks.some(i => i.level === 'warn') ? `${checks.filter(i => i.level === 'warn').length} to keep in mind` : 'all clear ✓'} (also on the phone page)</summary>
+                  <div className="mt-1.5"><RulesList items={checks} /></div>
+                </details>
+              )}
               {sent.urls.length > 1 && <p className="text-[11px] text-slate-500">Other addresses for this computer: {sent.urls.slice(1).join(' · ')}</p>}
               <details className="text-[11px] text-slate-400">
                 <summary className="cursor-pointer">Phone can’t open the link?</summary>
@@ -105,3 +145,17 @@ export function SendToPhone({ render, caption, title, compact = false, disabledR
     </div>
   );
 }
+
+/** the rules check, one line each: ✓ fine · ⚠️ keep in mind (with what to do) · ⛔ fix first */
+function RulesList({ items }: { items: RuleItem[] }) {
+  return (
+    <ul className="space-y-1">
+      {items.map((i, k) => (
+        <li key={k} className={i.level === 'stop' ? 'text-red-300' : i.level === 'warn' ? 'text-amber-200' : 'text-slate-400'}>
+          {i.level === 'stop' ? '⛔' : i.level === 'warn' ? '⚠️' : '✓'} {i.text}{i.fix && <span className="text-slate-300"> → {i.fix}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+export { TARGET_NAME };

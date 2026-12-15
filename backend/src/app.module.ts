@@ -6,7 +6,6 @@ import { Module } from '@nestjs/common';
 import { WorldModule } from './world/world.module';
 import { ExtrasModule } from './extras/extras.module';
 import { ReelsModule } from './reels/reels.module';
-import { PublishModule } from './publish/publish.module';
 import { WatchModule } from './watch/watch.module';
 import { OnThisDayModule } from './onthisday/onthisday.module';
 import { GrowthModule } from './growth/growth.module';
@@ -49,7 +48,6 @@ import { MediaModule } from './media/media.module';
     WorldModule,
     ExtrasModule,
     ReelsModule,
-    PublishModule,
     WatchModule,
     OnThisDayModule,
     GrowthModule,

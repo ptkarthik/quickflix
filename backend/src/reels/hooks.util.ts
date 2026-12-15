@@ -21,7 +21,31 @@ export function readHookFilms(raw: unknown): HookFilm[] {
   }).filter(f => f.title);
 }
 
-export function HOOK_PROMPT(films: HookFilm[]) {
+/** Where the Reel comes from — each section has its own kind of hook. */
+export interface HookCtx { desk?: string; stage?: string; heading?: string; character?: string; person?: string; event?: string; years?: number | null; angle?: string }
+export function readHookCtx(raw: unknown): HookCtx {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const s = (k: string) => (typeof o[k] === 'string' ? (o[k] as string).slice(0, 120) : undefined);
+  return { desk: s('desk'), stage: s('stage'), heading: s('heading'), character: s('character'), person: s('person'), event: s('event'), angle: s('angle'), years: typeof o.years === 'number' ? o.years : null };
+}
+/** The section's brief for the AI: what the hooks must be about (and must never say). */
+export function hookCtxNote(c: HookCtx, n: number): string {
+  const lines: string[] = [];
+  if (c.heading && n > 1) lines.push(`The post is titled "${c.heading}" — the hooks are about this list, not about one film.`);
+  if (c.angle === 'leaving') lines.push('These films are leaving cinemas for OTT: hooks about "missed it in theatres? it’s coming to streaming" and the OTT dates.');
+  else if (c.angle === 'postponed') lines.push('These films’ release dates changed: hooks about the new dates. Do not review the films.');
+  else if (c.angle === 'clash') lines.push('These films release on the same day (a box-office clash): hooks about the clash and which one to book.');
+  else if (c.desk === 'character') lines.push(`The Reel is about the CHARACTER ${c.character || ''} from this film — hooks about the character (who they are, why they are memorable), not a film review or "watch or skip".`);
+  else if (c.desk === 'onthisday') lines.push(c.event === 'birthday' ? `The Reel celebrates ${c.person || 'an artist'}’s birthday${c.years ? ` (turns ${c.years})` : ''} — warm birthday hooks about their career; the films listed are their known work.` : c.event === 'remembrance' ? `The Reel remembers ${c.person || 'an artist'} on their death anniversary${c.years ? ` (${c.years} years)` : ''} — respectful, no jokes, no "watch or skip".` : `The Reel marks this film’s release anniversary${c.years ? ` (${c.years} years)` : ''} — nostalgic hooks ("remember this?").`);
+  else if (c.desk === 'trend') lines.push('The Reel is a NEWS story (the "film" title above is the headline) — hooks about the news only; no reviews, no "watch it".');
+  else if (c.stage === 'upcoming') lines.push(`These titles are NOT out yet — hooks about the wait, the release date${c.desk === 'cinema' ? ' in cinemas' : ' on OTT'}; never "watched it?", reviews or verdicts.`);
+  else if (c.desk === 'cinema') lines.push('These films are in CINEMAS now — talk about theatres and tickets; never "streaming", "OTT" or "binge".');
+  else if (c.desk === 'ott') lines.push('These titles are on OTT (streaming) — never mention theatres, tickets or the box office.');
+  else if (c.desk === 'world') lines.push('This is a RECOMMENDATION from world cinema (any year): hooks like "have you watched?", "add it to your watchlist"; never "new this week", "in cinemas" or release news.');
+  return lines.length ? `\nIMPORTANT — ${lines.join(' ')}\n` : '';
+}
+
+export function HOOK_PROMPT(films: HookFilm[], ctx: HookCtx = {}) {
   const one = films.length === 1;
   return `You write the opening hook and closing line of an Instagram Reel by a Tamil film reviewer (audience: Tamil Nadu, young, uses Tanglish).
 ${one ? 'The Reel is about this film:' : `The Reel covers ${films.length} films:`}
@@ -31,7 +55,7 @@ Write:
 - "hooks": 6 cover lines that stop the scroll in 1 second — a question or a bold promise, 3-8 words, built on the genre, the film's highlight and how its makers sell it (the tagline). Mix English and Tanglish (Tamil words in English letters, e.g. "Indha padam paathingala?"). No hashtags, no spoilers, at most one emoji each.
 - "sub": for each hook, a 4-10 word second line (the highlight / why watch).
 - "endings": 4 closing lines like "Don't miss it!" — short, punchy, ${one ? 'about this film' : 'about these films'}, 2-6 words, English or Tanglish.
-
+${hookCtxNote(ctx, films.length)}
 Answer JSON only: {"hooks":[{"text":"...","sub":"..."}],"endings":["..."]}`;
 }
 

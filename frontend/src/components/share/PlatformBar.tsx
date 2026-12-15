@@ -1,6 +1,9 @@
 'use client';
 import React, { useState } from 'react';
-import { Camera, ChevronDown, Clapperboard, Images, Music2, PlaySquare, Smartphone, Tv } from 'lucide-react';
+import { Camera, ChevronDown, Clapperboard, Images, Music2, PlaySquare, RectangleVertical, Smartphone, Tv } from 'lucide-react';
+
+/** "Story (9:16)" in the Instagram menu opens the Story maker inside this anchor (see StoryShare) */
+export const OPEN_STORY = 'cineai:open-story';
 
 /** what a video is made for — fixes its shape and what the share panel offers */
 export type ReelTarget = 'instagram' | 'youtube-short' | 'youtube-video';
@@ -37,6 +40,10 @@ export function PlatformBar({ onVideo, carouselAnchor, carouselLabel = 'Carousel
     el.classList.add('ring-2', 'ring-pink-500', 'rounded-lg');
     setTimeout(() => el.classList.remove('ring-2', 'ring-pink-500', 'rounded-lg'), 2200);
   };
+  const showStory = () => {
+    showCarousel();
+    if (carouselAnchor) window.dispatchEvent(new CustomEvent(OPEN_STORY, { detail: carouselAnchor }));
+  };
   const item = (icon: React.ReactNode, title: string, hint: string, on: () => void) => (
     <button onClick={() => { setOpen(null); on(); }} disabled={off} className="flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left hover:bg-slate-800 disabled:opacity-40">
       <span className="mt-0.5">{icon}</span>
@@ -61,6 +68,7 @@ export function PlatformBar({ onVideo, carouselAnchor, carouselLabel = 'Carousel
           {open === 'instagram' ? (
             <>
               {item(<Images className="h-4 w-4 text-pink-300" />, carouselLabel, 'The slides you see — then “Send to phone” (QR) and post from the Instagram app', showCarousel)}
+              {carouselAnchor && item(<RectangleVertical className="h-4 w-4 text-pink-300" />, 'Story (9:16)', 'These slides as Instagram Story frames — the first one as a teaser, or every slide', showStory)}
               {item(<Clapperboard className="h-4 w-4 text-pink-300" />, 'Reel', '9:16 video (or 4:5 / 1:1 feed video) — all the Reel editing options', () => onVideo('instagram'))}
               {item(<Music2 className="h-4 w-4 text-pink-300" />, 'Reel — one click with music', 'Made straight away with music that suits the film', () => onVideo('instagram', true))}
             </>

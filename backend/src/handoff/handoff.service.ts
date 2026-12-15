@@ -9,6 +9,15 @@ import { writeZip } from '../reels/zip.util';
 const DIR = path.join(process.cwd(), 'data', 'handoff');
 const TTL_MS = 24 * 3600 * 1000;
 const TOKEN = /^[A-Za-z0-9_-]{20,40}$/;
+/** the app's rules-check lines (JSON array of strings) */
+function readNotes(raw?: string): string[] {
+  try {
+    const a: unknown = JSON.parse(raw || '[]');
+    return Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string').map(x => x.slice(0, 400)).slice(0, 20) : [];
+  } catch {
+    return [];
+  }
+}
 
 export interface HandoffMeta {
   token: string;
@@ -18,6 +27,13 @@ export interface HandoffMeta {
   title: string;
   caption: string;
   files: Array<{ name: string; type: string; size: number; label?: string; /** pack: the folder it belongs to (its source video / pack) */ folder?: string }>;
+  /** where it will be posted (instagram-post / -reel / -story, youtube-short / -video) — the page's steps follow it */
+  target?: string;
+  /** the rules check's reminders (⚠️ / ⛔ lines from the app) */
+  notes?: string[];
+  /** YouTube: title and description, copied separately */
+  ytTitle?: string;
+  ytDescription?: string;
 }
 
 /**
@@ -56,7 +72,7 @@ export class HandoffService {
     return [...(host ? [host] : []), ...ips.sort((a, b) => rank(a) - rank(b)).map(ip => `http://${ip}:${port}`)];
   }
 
-  async create(files: Express.Multer.File[], body: { caption?: string; title?: string }) {
+  async create(files: Express.Multer.File[], body: { caption?: string; title?: string; target?: string; notes?: string; ytTitle?: string; ytDescription?: string }) {
     if (!files?.length) throw new BadRequestException('Nothing to send');
     this.cleanup();
     const video = files.find(f => f.mimetype.startsWith('video/'));
@@ -74,7 +90,12 @@ export class HandoffService {
     const now = Date.now();
     const meta: HandoffMeta = {
       token, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MS).toISOString(),
-      kind: video ? 'video' : 'images', title: String(body.title || '').slice(0, 120), caption: String(body.caption || '').slice(0, 2200), files: saved,
+      // 5,000: a YouTube description is longer than an Instagram caption (the app checks each platform's own limit)
+      kind: video ? 'video' : 'images', title: String(body.title || '').slice(0, 120), caption: String(body.caption || '').slice(0, 5000), files: saved,
+      target: /^(instagram|youtube)-[a-z]+$/.test(String(body.target || '')) ? String(body.target) : undefined,
+      notes: readNotes(body.notes),
+      ytTitle: body.ytTitle !== undefined ? String(body.ytTitle).slice(0, 100) : undefined,
+      ytDescription: body.ytDescription !== undefined ? String(body.ytDescription).slice(0, 5000) : undefined,
     };
     fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(meta, null, 2));
     const urls = this.lanHosts().map(h => `${h}/handoff/${token}`);

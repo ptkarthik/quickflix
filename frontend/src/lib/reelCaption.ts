@@ -4,7 +4,9 @@
  * No imports: checked on its own.
  */
 
-export interface TagFilm { title: string; year?: string; genres?: string | null; platform?: string | null; kind?: 'ott' | 'cinema' | 'world' }
+export interface TagFilm { title: string; year?: string; genres?: string | null; platform?: string | null; kind?: 'ott' | 'cinema' | 'world'; date?: string | null }
+/** not out yet (an OTT / cinema date still to come) */
+const ahead = (f: TagFilm) => f.kind !== 'world' && !!f.date && f.date.slice(0, 10) > new Date().toISOString().slice(0, 10);
 export interface TagGroup { label: string; tags: string[] }
 
 /** Instagram now reportedly allows 5 hashtags a post (it was 30) — more may be cut or refused. */
@@ -68,9 +70,13 @@ export function suggestTags(films: TagFilm[], caption: string, handle?: string):
   const langText = caption + ' ' + films.map(f => f.title).join(' ');
   add('Language', LANG_TAGS.filter(([re]) => re.test(langText)).flatMap(([, t]) => t));
   const dir = /director[s]?:\s*([^\n•|]+)/i.exec(caption)?.[1]?.split(/,| & | and /).map(s => hashtag(s.trim())) || [];
-  const where = films.flatMap(f => (f.kind === 'cinema' ? ['#InCinemas', '#NowShowing'] : f.platform ? [hashtag(f.platform), '#NowStreaming'] : []));
+  const where = films.flatMap(f => (f.kind === 'cinema' ? (ahead(f) ? ['#ComingSoon', '#InCinemas'] : ['#InCinemas', '#NowShowing']) : f.platform ? [hashtag(f.platform), ahead(f) ? '#ComingSoon' : '#NowStreaming'] : []));
   add('Where & who', [...where, ...dir]);
-  add('Discovery', DISCOVERY);
+  // each desk its own discovery tags: theatres, OTT news, or recommendations
+  const cinema = films.length > 0 && films.every(f => f.kind === 'cinema');
+  const upcoming = films.length > 0 && films.every(ahead);
+  const desk = upcoming ? ['#ComingSoon', '#UpcomingMovies', '#MovieUpdates'] : cinema ? ['#NowShowing', '#BoxOffice', '#MovieReview', '#FDFS'] : films.some(f => f.kind === 'ott') ? ['#OTTReleases', '#NewOnOTT', '#WhatToWatch'] : ['#MovieRecommendations', '#HiddenGem'];
+  add('Discovery', [...desk, ...DISCOVERY.filter(t => !(cinema || upcoming) || !['#HiddenGem', '#WeekendWatch'].includes(t))]);
   add('Your audience', [...AUDIENCE, ...(handle ? [hashtag(handle.replace(/^@/, ''))] : [])]);
   return groups;
 }
@@ -78,7 +84,8 @@ export function suggestTags(films: TagFilm[], caption: string, handle?: string):
 /** The best few to start with: the film, its genre, its language, two discovery tags. */
 export function defaultTags(groups: TagGroup[]): string[] {
   const first = (label: string) => groups.find(g => g.label === label)?.tags[0];
-  return [first('The film'), first('Genre'), first('Language'), '#MovieRecommendations', '#HiddenGem'].filter((t): t is string => !!t).slice(0, TAG_LIMIT);
+  const disc = groups.find(g => g.label === 'Discovery')?.tags || ['#MovieRecommendations'];
+  return [first('The film'), first('Genre'), first('Language'), disc[0], disc[1]].filter((t): t is string => !!t).slice(0, TAG_LIMIT);
 }
 
 const isTagLine = (l: string) => {

@@ -227,7 +227,7 @@ export function PostBuilder({ approved, all, cinema = [], stage, initialSingleId
         <HeadingPicker
           value={{ kicker: coverKicker, heading, sub: coverSub ?? cover0.sub(picks.length) }}
           onChange={v => { setHeading(v.heading); setCoverKicker(v.kicker); setCoverSub(v.sub); }}
-          ctx={{ n: picks.length || 3, kind: picks.length && picks.every(p => p.contentType === 'tv') ? 'tv' : picks.length && picks.every(p => p.contentType === 'movie') ? 'movie' : 'mixed', desk: 'ott' }}
+          ctx={{ n: picks.length || 3, kind: picks.length && picks.every(p => p.contentType === 'tv') ? 'tv' : picks.length && picks.every(p => p.contentType === 'movie') ? 'movie' : 'mixed', desk: 'ott', stage }}
           edited={heading !== cover0.heading || coverKicker !== cover0.kicker || coverSub !== null}
           onReset={() => { setHeading(cover0.heading); setCoverKicker(cover0.kicker); setCoverSub(null); }}
         />

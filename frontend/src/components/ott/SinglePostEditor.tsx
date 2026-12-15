@@ -456,7 +456,7 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
     }
   };
 
-  /** The finished 1080×1350 JPEG — shared by Download and Post to Instagram. */
+  /** The finished 1080×1350 JPEG — shared by Download and Send to phone. */
   const renderBlob = async (): Promise<Blob> => {
     if (!postRef.current) throw new Error('Preview not ready');
     const opts = { width: SLIDE_W, height: SLIDE_H, pixelRatio: 1, includeQueryParams: true, quality: 0.95 };

@@ -154,20 +154,19 @@ npm run dev
 | `OMDB_API_KEY` | Free (~1,000/day) | Rotten Tomatoes & Metacritic scores, plot, awards | omdbapi.com/apikey.aspx |
 | `MDBLIST_API_KEY` | Free | Letterboxd, Trakt, RT audience ratings | mdblist.com/preferences |
 | `GEMINI_API_KEY` | Free for text; **paid** for AI posters | "Write with AI" captions / one-liners, AI posters (click-only) | aistudio.google.com/apikey |
-| `IMGBB_API_KEY` | Free | Instagram **photo / carousel** posting (10-min temporary hosting) | api.imgbb.com |
-| `IG_ACCESS_TOKEN`, `IG_USER_ID` | Free | Instagram posting (photos, carousels, Reels) + Growth analytics | see 6.1 |
-| `FB_PAGE_ID`, `FB_PAGE_TOKEN` | Free | Facebook Page photos / Reels | Meta Graph API Explorer (page token) |
-| `YT_CLIENT_ID`, `YT_CLIENT_SECRET` | Free (~6 uploads/day) | YouTube Shorts upload ("Connect YouTube" in the app) | Google Cloud Console → OAuth client (Web), redirect `http://localhost:3000/publish/youtube/callback` |
+| `IG_ACCESS_TOKEN`, `IG_USER_ID` | Free | Optional, read-only: your handle + Growth analytics (the app never posts) | see 6.1 |
 | `YT_API_KEY` | Free | Watch Free site — scanning official YouTube channels | Google Cloud Console → API key (YouTube Data API v3) |
 
 After changing `.env`, restart the backend.
 
-### 6.1 Instagram (posting + analytics)
+### 6.1 Instagram (analytics only — optional)
+
+The app never posts for you: every post, Reel, Short and Story goes to your phone with **Send to phone** (after a rules check), and you post it from the Instagram / YouTube app. Connecting Instagram only lets the app read your handle and your posts' insights.
 
 1. Make your Instagram account a **Professional (Creator or Business)** account and link it to a **Facebook Page**.
 2. Create an app at **developers.facebook.com** (type: Business).
 3. Open **Graph API Explorer**, select your app, and add these permissions:
-   `instagram_basic`, `instagram_content_publish`, `instagram_manage_insights`, `pages_show_list`, `pages_read_engagement`, `business_management`.
+   `instagram_basic`, `instagram_manage_insights`, `pages_show_list`, `pages_read_engagement`, `business_management` (no publishing permission is needed).
    (`instagram_manage_insights` is what the **Growth & analytics** page needs for reach, views, sends, saves and watch time.)
 4. **Generate Access Token**, then in the Access Token Debugger click **Extend Access Token** (long-lived, ~60 days).
 5. Find your Instagram account id: in the Explorer run `me/accounts?fields=instagram_business_account` and copy the `instagram_business_account.id`.
@@ -176,11 +175,10 @@ After changing `.env`, restart the backend.
    IG_ACCESS_TOKEN=the_long_lived_token
    IG_USER_ID=the_instagram_business_account_id
    IG_GRAPH_HOST=graph.facebook.com
-   IMGBB_API_KEY=your_imgbb_key
    ```
-7. Restart the backend. The post editors show "as @yourname" next to **Post to Instagram**.
+7. Restart the backend. Your handle fills in by itself, and **Growth & analytics** shows your numbers.
 
-Facebook-login tokens last about 60 days — when posting says the token expired, repeat steps 3–4 and replace it.
+Facebook-login tokens last about 60 days — when analytics says the token expired, repeat steps 3–4 and replace it.
 
 ---
 

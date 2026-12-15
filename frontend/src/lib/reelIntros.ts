@@ -591,12 +591,66 @@ const PAYOFF_POST: Record<string, string[]> = {
 const fill = (t: string, m: IntroMood) => t.replace(/\{(\w+)\}/g, (_, k: string) => (WORDS[m] as Record<string, string>)[k] ?? '');
 const uniq = (a: string[]) => [...new Set(a)];
 
-/** Lines before the cover, for this genre (its own first, then the shared ones in its words). */
-export function preLines(m: IntroMood): string[] {
-  return uniq([...PRE[m], ...SHARED_PRE.map(t => fill(t, m))]);
+/** Where the Reel comes from (see lib/reelContext) — the lines must fit it. */
+export interface IntroCtx { desk?: string; stage?: string; n?: number; character?: string; person?: string; event?: string; angle?: string }
+const OTT_WORDS = /\bott\b|netflix|prime|stream|scroll/i;
+const CINEMA_WORDS = /theatre|theater|ticket/i;
+/** lines that speak of ONE hidden film — wrong on a list */
+const ONE_FILM = /\b(the film|this film|this one|the name|the movie|a gem|padam peru|indha padam)\b/i;
+
+const CINEMA_PRE = ['Planning a movie this weekend? 🎟', 'Not sure which film to book?', 'Don’t want to waste money on a bad ticket?', 'Theatre-ku poga plan-ah? Wait pannunga', 'Which film deserves your ticket this week?'];
+const UPCOMING_PRE: Record<string, string[]> = {
+  ott: ['Waiting for something good to stream?', 'Your watchlist needs new titles?', 'Indha vaaram OTT-la enna varudhu theriyuma?'],
+  cinema: ['Waiting for the next big release? 🎬', 'Planning your next theatre trip?', 'Adutha FDFS enna nu theriyuma? 🎟'],
+};
+const LIST_POST = ['The best one is saved for the end 🏆', 'How many have you seen? Count as you watch 👀', 'Stay — #1 will surprise you', 'Save this list for your weekend 📌', 'Evlo padam paathirukeenga? Count pannunga 👀'];
+const UPCOMING_POST = ['The dates are coming up 📅', 'Save this so you don’t miss them 🔔', 'Keep watching — mark your calendar 📅', 'Date-a note pannikonga 📅'];
+
+function ownLines(kind: 'pre' | 'post', c: IntroCtx): string[] | null {
+  if (c.desk === 'character') {
+    const n = c.character || 'this character';
+    return kind === 'pre'
+      ? [`Ever noticed this about ${n}?`, `Think you know ${n}?`, 'The character everyone talks about…', `${n}-a pathi ungalukku theriyaadha vishayam`, 'One character. So many layers.']
+      : [`Everything about ${n} — keep watching`, 'The best detail is at the end 👀', 'Stay till the end — you’ll see them differently', 'Kadaisi varaikkum paarunga 👀'];
+  }
+  if (c.desk === 'onthisday') {
+    if (c.event === 'birthday') return kind === 'pre'
+      ? ['Do you know whose birthday it is today? 🎂', 'A legend was born on this day…', 'Indha naal oru legend porandha naal 🎂']
+      : ['Their journey — keep watching', 'Their best work is coming up 👇', 'Wish them in the comments 🎉'];
+    if (c.event === 'remembrance') return kind === 'pre'
+      ? ['On this day we lost a legend…', 'Some artists never leave us 🙏']
+      : ['Their legacy — keep watching 🙏', 'Share your favourite memory 💬'];
+    return kind === 'pre'
+      ? ['Remember this day in cinema?', 'Feel old yet? 👀', 'Indha naal nyabagam irukka?']
+      : ['How it all happened — keep watching', 'Still a favourite? Tell me 💬'];
+  }
+  if (c.angle === 'leaving') return kind === 'pre' ? ['Missed these in theatres?', 'Didn’t get tickets? Good news 📺'] : ['The OTT dates are coming up 📅', 'Save this so you don’t miss them'];
+  if (c.angle === 'postponed') return kind === 'pre' ? ['Waiting for these films?', 'Planned your FDFS? Read this first ⚠️'] : ['The new dates are coming up 📅', 'Save the new dates 📅'];
+  if (c.angle === 'clash') return kind === 'pre' ? ['Two big films. One day. 🥊', 'Which one will you book first?'] : ['Pick your side — comment 👇', 'Who wins the box office? 💬'];
+  if (c.desk === 'trend') return kind === 'pre'
+    ? ['Did you hear about this? 👀', 'Here’s what everyone is talking about']
+    : ['All the details — keep watching', 'What do you think? Comment 💬'];
+  return null;
+}
+/** OTT / World never talk about theatres; cinema never about streaming; a list never about "the film" */
+function forDesk(lines: string[], c: IntroCtx, kind: 'pre' | 'post'): string[] {
+  let out = lines.filter(l => (c.desk === 'cinema' ? !OTT_WORDS.test(l) : !CINEMA_WORDS.test(l)));
+  if ((c.n ?? 1) > 1) out = out.filter(l => !ONE_FILM.test(l));
+  if (c.stage === 'upcoming') out = kind === 'pre' ? [...(UPCOMING_PRE[c.desk || 'ott'] || []), ...out] : [...UPCOMING_POST, ...out.filter(l => !ONE_FILM.test(l) && !/reveal/i.test(l))];
+  return out;
+}
+
+/** Lines before the cover, for this genre (its own first, then the shared ones in its words) — fitted to where the Reel comes from. */
+export function preLines(m: IntroMood, c: IntroCtx = {}): string[] {
+  const own = ownLines('pre', c);
+  if (own) return own;
+  return uniq(forDesk([...(c.desk === 'cinema' ? CINEMA_PRE : []), ...PRE[m], ...SHARED_PRE.map(t => fill(t, m))], c, 'pre'));
 }
 /** Lines after the cover, for this genre — the ones pointing to what the cover promised first. */
-export function postLines(m: IntroMood, payoff?: string): string[] {
-  return uniq([...(payoff ? PAYOFF_POST[payoff] || [] : []), ...POST[m], ...SHARED_POST.map(t => fill(t, m))]);
+export function postLines(m: IntroMood, payoff?: string, c: IntroCtx = {}): string[] {
+  const own = ownLines('post', c);
+  if (own) return own;
+  const list = (c.n ?? 1) > 1 ? LIST_POST : [];
+  return uniq(forDesk([...(payoff ? PAYOFF_POST[payoff] || [] : []), ...list, ...POST[m], ...SHARED_POST.map(t => fill(t, m))], c, 'post'));
 }
 export const INTRO_MOODS = Object.keys(WORDS) as IntroMood[];

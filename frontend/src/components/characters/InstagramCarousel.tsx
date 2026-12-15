@@ -114,7 +114,6 @@ export function InstagramCarousel({ slides, current, onSelect, design, theme, ex
           <span className={on.length > 20 ? 'text-rose-300' : on.length >= 10 ? 'text-emerald-300' : 'text-amber-300'}>{on.length}/20</span>
           <span className="ml-auto text-[10px] text-slate-500">drag to reorder · click to edit</span>
         </div>
-        {on.length > 10 && <p className="mb-2 rounded bg-amber-950/50 px-2 py-1 text-[10px] text-amber-300">Over 10: “Post to Instagram” can post only 10 (Instagram’s API limit). Use “Send to phone” to post all {on.length} from the Instagram app, or remove {on.length - 10}.</p>}
         <div ref={strip} className="flex gap-2 overflow-x-auto pb-2">
           {on.map((s, i) => {
             const x = extras(s);

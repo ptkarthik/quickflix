@@ -409,24 +409,12 @@ export interface CollectSummary {
   trust?: Partial<Record<Trust, number>>;
 }
 
+/** the connected Instagram account (read-only: your handle and analytics — the app never posts) */
 export interface InstagramStatus {
   configured: boolean;
-  /** Reels need only the token + account id (no image host). */
-  reelReady?: boolean;
   missing: string[];
   username?: string | null;
   error?: string;
-  postedLast24h?: number;
-  dailyLimit?: number;
-}
-
-export interface InstagramPost {
-  id: string;
-  releaseId: string | null;
-  kind: string;
-  mediaId: string;
-  permalink: string | null;
-  createdAt: string;
 }
 
 // ───────────────────────── API ─────────────────────────
@@ -463,29 +451,5 @@ export const ottApi = {
     apiFetch('/ott/ai/caption', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 0).then(r => json<AiCaptionCopy>(r)),
   instagramStatus: () =>
     apiFetch('/ott/instagram/status').then(r => json<InstagramStatus>(r)),
-  /** Exactly one request (no automatic retries) — a retried publish could post twice. */
-  instagramPublish: (images: Blob[], meta: { caption: string; kind: string; releaseId?: string; requestId: string }) => {
-    const form = new FormData();
-    images.forEach((b, i) => form.append('images', b, `slide-${i + 1}.jpg`));
-    form.append('caption', meta.caption);
-    form.append('kind', meta.kind);
-    form.append('requestId', meta.requestId);
-    if (meta.releaseId) form.append('releaseId', meta.releaseId);
-    return apiFetch('/ott/instagram/publish', { method: 'POST', body: form }, 0).then(r => json<{ mediaId: string; permalink: string | null }>(r));
-  },
-  /** One request only — a retried publish could post twice. */
-  instagramReel: (video: Blob, meta: { caption: string; kind: string; releaseId?: string; requestId: string; shareToFeed: boolean; coverMs?: number }) => {
-    const form = new FormData();
-    form.append('video', video, 'reel.mp4');
-    form.append('caption', meta.caption);
-    form.append('kind', meta.kind);
-    form.append('requestId', meta.requestId);
-    form.append('shareToFeed', String(meta.shareToFeed));
-    if (meta.coverMs != null) form.append('coverMs', String(Math.round(meta.coverMs)));
-    if (meta.releaseId) form.append('releaseId', meta.releaseId);
-    return apiFetch('/ott/instagram/reel', { method: 'POST', body: form }, 0).then(r => json<{ mediaId: string; permalink: string | null }>(r));
-  },
-  instagramPosts: (releaseId?: string) =>
-    apiFetch(`/ott/instagram/posts${releaseId ? `?releaseId=${releaseId}` : ''}`).then(r => json<InstagramPost[]>(r)),
   tmdbSearch: (q: string) => apiFetch(`/ott/tmdb-search?q=${encodeURIComponent(q)}`).then(r => json<TmdbSearchResult[]>(r)),
 };
