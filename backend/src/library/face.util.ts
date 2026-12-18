@@ -262,7 +262,7 @@ const both = (a: Piece[], b: Piece[]): Piece[] => a.flatMap(x => b.map(y => ({ s
 const without = (a: Piece[], b: Piece[]): Piece[] => b.reduce((l, y) => l.flatMap(x => [{ start: x.start, end: Math.min(x.end, y.start) }, { start: Math.max(x.start, y.end), end: x.end }].filter(p => p.end - p.start > 0.01)), a);
 
 /** group = whose moments these are (pieces of one group can be joined into one video) */
-export type PersonPiece = Piece & { group: string };
+export type PersonPiece = Piece & { group: string; /** their ids */ who: string[] };
 
 export function peoplePieces(tracks: Track[], people: Person[], picked: string[], o: PeopleOptions, cuts: number[], duration: number): PersonPiece[] {
   const chosen = people.filter(p => picked.includes(p.id));
@@ -285,11 +285,11 @@ export function peoplePieces(tracks: Track[], people: Person[], picked: string[]
   };
   if (o.who === 'together' && chosen.length > 1) {
     const spans = chosen.map(p => joinSpans(spansOf(tracks, p.tracks), o.gap)).reduce(both);
-    return finish(spans).map(p => ({ ...p, group: chosen.map(c => c.name).join(' + ') }));
+    return finish(spans).map(p => ({ ...p, group: chosen.map(c => c.name).join(' + '), who: chosen.map(c => c.id) }));
   }
   return chosen.flatMap(p => {
     const own = spansOf(tracks, p.tracks);
     const others = o.who === 'alone' ? joinSpans(people.filter(x => x !== p).flatMap(x => spansOf(tracks, x.tracks))) : [];
-    return finish(own, l => without(l, others)).map(x => ({ ...x, group: p.name }));
+    return finish(own, l => without(l, others)).map(x => ({ ...x, group: p.name, who: [p.id] }));
   });
 }

@@ -8,6 +8,7 @@ import { SignatureCard, SignatureSettings, useSignature } from './ReelSignature'
 import type { TrailerTitle } from './YouTubeMarker';
 import { API_BASE, apiFetch } from '@/lib/api';
 import { proxied } from '@/lib/ott';
+import type { PersonalCtx } from '@/lib/personalCover';
 import { VideoShareKit } from '@/components/share/VideoShareKit';
 import { TARGET_LABEL, type ReelTarget } from '@/components/share/PlatformBar';
 import type { ShortContext } from '@/lib/youtube';
@@ -139,13 +140,15 @@ const pickTrack = (tracks: Track[], mood: string | undefined, seed: string) => {
  * hook cover & "Don't miss it" ending, transitions, movement, effect, sound & music, your signature card.
  * "My video (smart edit)" starts from a video of you talking instead. Then add your voice-over, post or send to phone.
  */
-export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, title, kind, releaseId, handle, accent, trailerTitles, autoMake = false, mood, slideLabels, pictureSources, films, youtube, target, reelCtx }: {
+export function ReelMaker({ ownCover, renderImages, caption, slug, slideCount, onClose, title, kind, releaseId, handle, accent, trailerTitles, autoMake = false, mood, slideLabels, pictureSources, films, youtube, target, reelCtx }: {
   /** what this video is for (Instagram Reel / YouTube Short / YouTube video) — fixes its shape and the share panel */
   target?: ReelTarget;
   /** the post's facts & pictures — the YouTube Short's accuracy check, title and description */
   youtube?: ShortContext;
   /** the film(s) of the post — for the hook cover ("Have you watched this one?"), the story slides and the "Don't miss it" ending */
   films?: ReelFilm[];
+  /** the post, for your own separate cover picture */
+  ownCover?: PersonalCtx;
   /** "Find pictures": the post's photo search, per title */
   pictureSources?: PictureSource[];
   renderImages: () => Promise<Blob[]>;
@@ -1006,22 +1009,22 @@ export function ReelMaker({ renderImages, caption, slug, slideCount, onClose, ti
               </div>
             )}
             {busy && !result && <p className="flex items-center gap-1.5 text-[11px] text-amber-300"><Loader2 className="h-3 w-3 animate-spin" /> {busy}</p>}
-            {/* a cover and an ending are mandatory before posting / downloading */}
+            {result && <VideoShareKit cover={ownCover} key={result.url} uses={{ trailer: (!talk && parts.shots) || (talk && Object.keys(filmTrailers).length > 0), ownVoice: talk || !!voiced, musicCredit: credit && !/Animated emoji/.test(credit) ? credit : undefined }} video={result.blob} shape={shape} caption={finalCaption} title={title} handle={handle || '@yourhandle'} youtube={youtube} slug={slug} only={target} onShape={target && target !== 'instagram' ? undefined : (s => allowed.includes(s) && setShape(s))} />}
+            {result && (
+              <a href={result.url} download={`${slug}-reel${coverVersions.length > 1 ? `-${(coverVersions.find(v => v.r.url === result.url)?.label || 'version').toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : ''}.mp4`} className="flex items-center justify-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 px-4 py-2 text-xs font-semibold text-slate-200">
+                <Download className="w-4 h-4" /> Only this video, as made ({result.mb.toFixed(1)} MB · {result.seconds} s)
+              </a>
+            )}
+            {/* a reminder only — the Reel can be scanned and downloaded without them */}
             {result && bookendsOn && !(bookended?.cover && bookended?.end) && (
               <div className="space-y-1 rounded-lg border border-amber-600/70 bg-amber-950/30 p-3 text-xs text-amber-100">
-                <p className="font-semibold">Add a cover and an ending before posting.</p>
+                <p className="font-semibold">Tip: a cover and an ending help a Reel do better.</p>
                 <p className="text-amber-200/90">
-                  This Reel is missing {[!bookended?.cover && 'the hook cover', !bookended?.end && 'the “Don’t miss it” ending'].filter(Boolean).join(' and ')}.
-                  {' '}In <b>🎬 Cover &amp; ending</b> tick {[!bookended?.cover && '“Hook cover”', !bookended?.end && '“Don’t miss it ending”'].filter(Boolean).join(' and ')}, then click <b>Make Reel</b> again.
+                  This Reel has no {[!bookended?.cover && 'hook cover', !bookended?.end && '“Don’t miss it” ending'].filter(Boolean).join(' or ')}.
+                  {' '}To add it: in <b>🎬 Cover &amp; ending</b> tick {[!bookended?.cover && '“Hook cover”', !bookended?.end && '“Don’t miss it ending”'].filter(Boolean).join(' and ')}, then click <b>Make Reel</b> again.
                 </p>
               </div>
             )}
-            {result && (!bookendsOn || (bookended?.cover && bookended?.end)) && (
-              <a href={result.url} download={`${slug}-reel${coverVersions.length > 1 ? `-${(coverVersions.find(v => v.r.url === result.url)?.label || 'version').toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : ''}.mp4`} className="flex items-center justify-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 px-4 py-2 text-sm font-semibold text-white">
-                <Download className="w-4 h-4" /> Download MP4 ({result.mb.toFixed(1)} MB · {result.seconds} s)
-              </a>
-            )}
-            {result && (!bookendsOn || (bookended?.cover && bookended?.end)) && <VideoShareKit key={result.url} uses={{ trailer: (!talk && parts.shots) || (talk && Object.keys(filmTrailers).length > 0), ownVoice: talk || !!voiced, musicCredit: credit && !/Animated emoji/.test(credit) ? credit : undefined }} video={result.blob} shape={shape} caption={finalCaption} title={title} handle={handle || '@yourhandle'} youtube={youtube} slug={slug} only={target} onShape={target && target !== 'instagram' ? undefined : (s => allowed.includes(s) && setShape(s))} />}
             {result && <p className="text-[11px] text-slate-500">Want a film song? Pick <b>No music</b> (or keep this one quiet), Make Reel, then <b>Send to phone</b> and add the song in Instagram — songs added there are licensed, songs baked into the video can get muted.</p>}
           </div>
         </div>

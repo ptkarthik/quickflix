@@ -1,5 +1,7 @@
 'use client';
-import { SendToPhone } from '@/components/ott/SendToPhone';
+import { PersonalCover } from '@/components/covers/PersonalCover';
+import { type PersonalCtx, videoFrames } from '@/lib/personalCover';
+import { ReelFormats } from '@/components/share/ReelFormats';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { toPng } from '@/lib/snapshot';
 import { Clapperboard, Download, Film, Loader2, Mic, Sparkles, Trash2, Upload, User, Volume2, Wand2, X } from 'lucide-react';
@@ -224,6 +226,11 @@ export function TemplateReelMaker({ t, film }: { t: ReelTemplate; film?: { title
     </span>
   );
 
+  /** your own separate cover picture, with moments of the finished Reel */
+  const ownCover: PersonalCtx | null = video ? {
+    key: `template:${t.id}:${title}`, section: 'world', title: plan?.film.title || title, titles: [plan?.film.title || title], images: [], grab: () => videoFrames(video.url),
+  } : null;
+
   return (
     <div className="space-y-3 rounded-lg border border-pink-800/60 bg-pink-950/20 p-3">
       <div className="flex items-center gap-2 text-sm font-semibold text-pink-200"><Clapperboard className="h-4 w-4" /> Create my Reel with this template</div>
@@ -317,19 +324,16 @@ export function TemplateReelMaker({ t, film }: { t: ReelTemplate; film?: { title
         </div>
       )}
 
-      {video && (
+      {video && ownCover && (
         <div className="flex flex-wrap items-start gap-3">
           <video src={video.url} controls playsInline className="h-[480px] rounded-lg bg-black" />
           <div className="space-y-2 text-xs">
             <p className="text-emerald-300">Your Reel is ready — {video.secs} s, 1080×1920.</p>
-            {video.cover && video.end ? (
-              <div className="space-y-2">
-                <a href={video.url} download={name} className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"><Download className="h-3.5 w-3.5" /> Download MP4</a>
-                <SendToPhone render={async () => (await fetch(video.url)).blob()} caption="" title={name.replace(/\.mp4$/i, '')} compact />
-              </div>
-            ) : (
-              <p className="max-w-64 rounded-md border border-amber-700 bg-amber-950/40 p-2 text-[11px] text-amber-200">
-                Add a cover and an ending before posting — this Reel is missing {!video.cover && !video.end ? 'both the hook cover and the ending' : !video.cover ? 'the hook cover' : 'the “Don’t miss it” ending'}. Tick it in 🎬 Cover &amp; ending above, then Make the video again.
+            <div className="w-72 space-y-2"><PersonalCover ctx={ownCover} mode="reel" /><ReelFormats cover={ownCover} key={video.url} video={async () => (await fetch(video.url)).blob()} title={plan?.film.title || title} caption={plan?.film.title || title} ytTitle={`${plan?.film.title || title} #Shorts`} /></div>
+            <a href={video.url} download={name} className="inline-flex items-center gap-1.5 rounded-md bg-slate-800 px-3 py-1.5 font-semibold text-slate-200 hover:bg-slate-700"><Download className="h-3.5 w-3.5" /> Only this video, as made</a>
+            {!(video.cover && video.end) && (
+              <p className="max-w-72 rounded-md border border-amber-800/60 bg-amber-950/30 p-2 text-[11px] text-amber-200">
+                Tip: this Reel has no {!video.cover && !video.end ? 'hook cover or ending' : !video.cover ? 'hook cover' : '“Don’t miss it” ending'}, and they help a Reel do better. Tick it in 🎬 Cover &amp; ending above, then make the video again.
               </p>
             )}
             <p className="max-w-64 text-[11px] text-slate-400">Post it from your phone (add a song from Instagram’s music library there if you like), or change captions / face position above and make it again.</p>

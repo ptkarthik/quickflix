@@ -1,6 +1,8 @@
 'use client';
 import React, { useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
+import { PersonalCover } from '@/components/covers/PersonalCover';
+import type { PersonalCtx } from '@/lib/personalCover';
 import { SendToPhone } from './SendToPhone';
 import { StoryShare } from './StoryShare';
 
@@ -15,6 +17,7 @@ export function InstagramPublish({
   disabledReason,
   onPosted,
   title,
+  cover,
 }: {
   /** Renders the post's JPEG(s) at click time. */
   renderImages: () => Promise<Blob[]>;
@@ -27,6 +30,8 @@ export function InstagramPublish({
   onPosted?: (permalink: string | null) => void;
   /** the name of the post on your phone's page */
   title?: string;
+  /** the post, for your own separate cover picture */
+  cover?: PersonalCtx;
 }) {
   const [asking, setAsking] = useState(false);
   const [link, setLink] = useState('');
@@ -34,9 +39,10 @@ export function InstagramPublish({
   const okLink = !link.trim() || /^https:\/\/(www\.)?instagram\.com\//.test(link.trim());
 
   return (
-    <div className="space-y-1">
+    <div className="space-y-2">
+      {cover && <PersonalCover ctx={cover} />}
       <div className="flex flex-wrap items-start gap-2">
-        <SendToPhone render={renderImages} caption={caption} title={title || kind} disabledReason={disabledReason} target="instagram-post" />
+        <SendToPhone cover={cover} render={renderImages} caption={caption} title={title || kind} disabledReason={disabledReason} target="instagram-post" />
         {onPosted && !done && !asking && (
           <button onClick={() => setAsking(true)} className="flex items-center gap-1.5 rounded-lg border border-emerald-800/60 bg-slate-800 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-slate-700"
             title="After you've posted it from the Instagram app">

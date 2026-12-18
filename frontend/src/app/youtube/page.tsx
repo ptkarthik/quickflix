@@ -10,6 +10,9 @@ import { Essay, Money, YoutubeKit, essayFrames, fmtTime, frameChapters, scriptTe
 import { usePersistentState } from '@/components/ott/PostBuilder';
 import type { SlideBrand } from '@/components/ott/OttSlides';
 import { SendToPhone } from '@/components/ott/SendToPhone';
+import { PersonalCover } from '@/components/covers/PersonalCover';
+import type { PersonalCtx } from '@/lib/personalCover';
+import { ReelFormats } from '@/components/share/ReelFormats';
 import { EssayFrame, FH, FW, Thumbnail } from '@/components/youtube/EssayFrame';
 
 const sel = 'rounded-md bg-slate-950 border border-slate-700 px-2 py-1 text-xs';
@@ -141,6 +144,8 @@ function Workspace({ film, who, stills, tab, brand }: { film: FilmInfo; who: Cas
   }, [film.id, who?.personId]);
 
   const frames = useMemo(() => (essay ? essayFrames(essay, { name, film: film.title, year: film.year, actor: who?.actor || '', handle }, photos) : []), [essay, photos, name, film, who, handle]);
+  /** your own separate cover picture */
+  const ownCover: PersonalCtx = { key: `yt:${film.kind}:${film.id}:${who?.personId || ''}`, section: 'youtube', title: thumbText || title || name, kicker: film.title, titles: [name], images: photos.slice(0, 24) };
   const total = frames.reduce((n, f) => n + f.seconds, 0);
   const chapters = useMemo(() => frameChapters(frames), [frames]);
 
@@ -376,8 +381,10 @@ function Workspace({ film, who, stills, tab, brand }: { film: FilmInfo; who: Cas
               {shortVid && (
                 <div className="space-y-2">
                   <video src={shortVid.url} controls className="mx-auto h-72 rounded" />
+                  <PersonalCover ctx={ownCover} mode="reel" />
+                  <ReelFormats cover={ownCover} key={shortVid.url} video={shortVid.blob} title={name} caption={`${shortTitle}\n\n${shortDesc}`} ytTitle={shortTitle} ytDescription={shortDesc} />
                   <a href={shortVid.url} download={`${slug}-short.mp4`} className="flex items-center justify-center gap-1 rounded-md bg-slate-800 px-3 py-1.5 text-xs hover:bg-slate-700"><Download className="h-4 w-4" /> Download the Short ({(shortVid.blob.size / 1e6).toFixed(1)} MB)</a>
-                  <SendToPhone render={async () => shortVid.blob} caption={`${shortTitle}\n\n${shortDesc}`} title={`${name} — Short`} compact target="youtube-short" ytTitle={shortTitle} ytDescription={shortDesc} />
+                  <SendToPhone cover={ownCover} render={async () => shortVid.blob} caption={`${shortTitle}\n\n${shortDesc}`} title={`${name} — Short`} compact target="youtube-short" ytTitle={shortTitle} ytDescription={shortDesc} />
                   <div className="flex flex-wrap gap-1.5">
                     <button onClick={() => copy('st', shortTitle)} className="flex items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[11px] hover:bg-slate-700">{copied === 'st' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />} Copy Short title</button>
                     <button onClick={() => copy('sd', shortDesc)} className="flex items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[11px] hover:bg-slate-700">{copied === 'sd' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />} Copy Short description</button>
@@ -391,7 +398,8 @@ function Workspace({ film, who, stills, tab, brand }: { film: FilmInfo; who: Cas
                 <video src={video.url} controls className="w-full rounded" />
                 <a href={video.url} download={`${slug}-youtube.mp4`} className="flex items-center justify-center gap-1 rounded-md bg-slate-800 px-3 py-1.5 text-xs hover:bg-slate-700"><Download className="h-4 w-4" /> Download the MP4 ({(video.blob.size / 1e6).toFixed(1)} MB)</a>
                 {/* the video (with the title + description to copy) straight to your phone over Wi-Fi — full quality */}
-                <SendToPhone render={async () => video.blob} caption={[title || essay.title, '', desc || essay.hook].join('\n')} title={title || essay.title} compact target="youtube-video" ytTitle={title || essay.title} ytDescription={desc || essay.hook} />
+                {!shortVid && <PersonalCover ctx={ownCover} mode="reel" />}
+                <SendToPhone cover={ownCover} render={async () => video.blob} caption={[title || essay.title, '', desc || essay.hook].join('\n')} title={title || essay.title} compact target="youtube-video" ytTitle={title || essay.title} ytDescription={desc || essay.hook} />
                 <div className="flex flex-wrap gap-1.5">
                   <button onClick={() => copy('vt', title || essay.title)} className="flex items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[11px] hover:bg-slate-700">{copied === 'vt' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />} Copy title</button>
                   <button onClick={() => copy('vd', desc || essay.hook)} className="flex items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[11px] hover:bg-slate-700">{copied === 'vd' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />} Copy description</button>

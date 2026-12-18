@@ -2,7 +2,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Combine, Download, FolderPlus, Loader2, Pause, Play, Scissors, Smartphone, Trash2, Upload, UserSearch, X } from 'lucide-react';
 import { uploadLabel, uploadWithProgress } from '@/lib/upload';
-import { CutMethod, CutPerson, CutView, OutKind, OutShape, PhonePack, call, clock, cutUrl, downloadPost, downloadUrl, errorText, fileSize } from '@/lib/library';
+import { CutMethod, CutPerson, CutResult, CutView, OutKind, OutShape, PhonePack, call, clock, cutUrl, downloadPost, downloadUrl, errorText, fileSize } from '@/lib/library';
+import { PersonalCover } from '@/components/covers/PersonalCover';
+import { type PersonalCtx, videoFrames } from '@/lib/personalCover';
 import { ScanDialog } from './ScanDialog';
 
 const METHODS: Array<{ id: CutMethod; label: string; hint: string; needs?: 'video' | 'audio' }> = [
@@ -17,10 +19,15 @@ const METHODS: Array<{ id: CutMethod; label: string; hint: string; needs?: 'vide
 const SENSE = ['Fewest cuts', 'Fewer', 'Normal', 'More', 'Most cuts'];
 const SHAPES: Array<[OutShape, string]> = [['original', 'Keep shape'], ['vertical-fit', 'Vertical, whole picture'], ['vertical-fill', 'Vertical, fill screen'], ['square', 'Square']];
 
-interface P { id: number; start: number; end: number; name: string; on: boolean; /** whose moment (cut by person) */ group?: string }
+interface P { id: number; start: number; end: number; name: string; on: boolean; /** whose moment (cut by person) */ group?: string; who?: string[] }
 interface Options { method: CutMethod; sensitivity: number; min: number; max: number; every: number; parts: number; count: number; length: number; people: string[]; who: 'each' | 'together' | 'alone'; gap: number; shot: boolean }
 const START: Options = { method: 'smart', sensitivity: 3, min: 1, max: 0, every: 15, parts: 5, count: 5, length: 8, people: [], who: 'each', gap: 1, shot: false };
 let nextPiece = 1;
+
+/** what you chose for a file, so a reload doesn't undo it */
+interface Saved { id: string; o: Options; kind: OutKind; shape: OutShape; level: boolean; join: boolean; joinPeople: boolean }
+const SAVED = 'library.cut.options';
+const readSaved = (id: string): Saved | null => { try { const s = JSON.parse(localStorage.getItem(SAVED) || 'null') as Saved | null; return s?.id === id ? s : null; } catch { return null; } };
 
 const field = 'rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100';
 const soft = 'flex items-center gap-1 rounded-md bg-slate-800 px-2.5 py-1.5 hover:bg-slate-700 disabled:opacity-40';
@@ -103,14 +110,20 @@ function Working({ text, progress, note }: { text: string; progress: number; not
 }
 
 function Editor({ view, setView, refresh, onClose, onKept }: { view: CutView; setView: (v: CutView) => void; refresh: () => Promise<CutView>; onClose: () => void; onKept: () => void }) {
-  const [o, setO] = useState<Options>(() => ({ ...START, method: view.hasAudio || !view.hasVideo ? 'smart' : 'scenes', min: view.hasVideo ? 1 : 0.2 }));
+  const [saved] = useState(() => readSaved(view.id));
+  const [o, setO] = useState<Options>(() => saved?.o || ({ ...START, method: view.hasAudio || !view.hasVideo ? 'smart' : 'scenes', min: view.hasVideo ? 1 : 0.2 }));
   const [pieces, setPieces] = useState<P[]>([]);
   const [edited, setEdited] = useState(false);
   const [planning, setPlanning] = useState(false);
-  const [kind, setKind] = useState<OutKind>(view.hasVideo ? 'video' : 'sound');
-  const [shape, setShape] = useState<OutShape>('original');
-  const [level, setLevel] = useState(true);
-  const [join, setJoin] = useState(false);
+  const [kind, setKind] = useState<OutKind>(saved?.kind || (view.hasVideo ? 'video' : 'sound'));
+  const [shape, setShape] = useState<OutShape>(saved?.shape || 'original');
+  const [level, setLevel] = useState(saved?.level ?? true);
+  const [joinPieces, setJoinPieces] = useState(saved?.join ?? false);
+  // by person: one video each is the normal way
+  const [joinPeople, setJoinPeople] = useState(saved?.joinPeople ?? true);
+  const byPerson = o.method === 'people';
+  const join = (byPerson ? joinPeople : joinPieces) && kind !== 'gif';
+  useEffect(() => { try { localStorage.setItem(SAVED, JSON.stringify({ id: view.id, o, kind, shape, level, join: joinPieces, joinPeople } satisfies Saved)); } catch { /* private window */ } }, [view.id, o, kind, shape, level, joinPieces, joinPeople]);
   const [err, setErr] = useState<string | null>(null);
   const [now, setNow] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -131,7 +144,7 @@ function Editor({ view, setView, refresh, onClose, onKept }: { view: CutView; se
     const t = setTimeout(async () => {
       setPlanning(true);
       try {
-        const r = await call<{ pieces: Array<{ start: number; end: number; group?: string }> }>(`/library/cut/${view.id}/plan`, { body: o });
+        const r = await call<{ pieces: Array<{ start: number; end: number; group?: string; who?: string[] }> }>(`/library/cut/${view.id}/plan`, { body: o });
         if (!stop) { setPieces(r.pieces.map(p => ({ ...p, id: nextPiece++, name: '', on: true }))); setEdited(false); setErr(null); }
       } catch (e) { if (!stop) setErr(errorText(e)); } finally { if (!stop) setPlanning(false); }
     }, 200);
@@ -166,12 +179,26 @@ function Editor({ view, setView, refresh, onClose, onKept }: { view: CutView; se
   const addHere = () => edit(l => [...l, { id: nextPiece++, start: Math.round(now * 10) / 10, end: Math.min(d, Math.round(now * 10) / 10 + 5), name: '', on: true }].sort((a, b) => a.start - b.start));
 
   const on = pieces.filter(p => p.on);
-  const groups = new Set(on.map(p => p.group || '')).size;
+  const order = JSON.stringify({ pieces: on.map(p => ({ start: p.start, end: p.end, name: p.name || undefined, group: p.group, who: p.who })), options: { kind, shape, level, join } });
+  /** the last order sent — the same one isn't sent twice */
+  const sent = useRef('');
+  // by person, joined: ticking someone makes their video, no button needed (pieces changed by hand wait for the button)
+  const auto = byPerson && join && !edited;
+  useEffect(() => {
+    if (!auto || planning || noPeople || !on.length || sent.current === order) return;
+    const t = setTimeout(async () => {
+      sent.current = order;
+      setErr(null);
+      try { setView(await call<CutView>(`/library/cut/${view.id}/render`, { body: JSON.parse(order) })); } catch (e) { setErr(errorText(e)); }
+    }, 500);
+    return () => clearTimeout(t);
+  }, [auto, planning, noPeople, on.length, order, view.id, setView]);
   const cut = async () => {
     setErr(null);
     media.current?.pause();
     try {
-      await call(`/library/cut/${view.id}/render`, { body: { pieces: on.map(p => ({ start: p.start, end: p.end, name: p.name || undefined, group: p.group })), options: { kind, shape, level, join: join && kind !== 'gif' } } });
+      sent.current = order;
+      await call(`/library/cut/${view.id}/render`, { body: JSON.parse(order) });
       await refresh();
       document.getElementById('cut-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (e) { setErr(errorText(e)); }
@@ -184,7 +211,68 @@ function Editor({ view, setView, refresh, onClose, onKept }: { view: CutView; se
     </label>
   );
   const secs = (n: number) => `${n} s`;
-  const auto = o.method === 'smart' || o.method === 'scenes' || o.method === 'silence';
+  const bySignal = o.method === 'smart' || o.method === 'scenes' || o.method === 'silence';
+
+  const piecesBox = (
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <h3 className="text-sm font-semibold text-white">{pieces.length} piece{pieces.length === 1 ? '' : 's'}</h3>
+          {planning && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />}
+          {on.length !== pieces.length && <span className="text-slate-400">{on.length} ticked</span>}
+          <button onClick={() => setPieces(l => l.map(p => ({ ...p, on: true })))} className="text-slate-300 underline-offset-2 hover:underline">Tick all</button>
+          <button onClick={() => setPieces(l => l.map(p => ({ ...p, on: false })))} className="text-slate-300 underline-offset-2 hover:underline">Untick all</button>
+        </div>
+        {!planning && pieces.length === 1 && bySignal && <p className="text-xs text-amber-300">No place to cut was found with these settings. Try “More” cuts, or another way to cut.</p>}
+        {!planning && !noPeople && !pieces.length && <p className="text-xs text-amber-300">No pieces. Lower the shortest length, or choose another way to cut.</p>}
+        <div className="grid max-h-[46vh] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3">
+          {pieces.map((p, i) => (
+            <div key={p.id} className={`flex gap-2 rounded-lg border p-2 text-xs ${p.on ? 'border-slate-700 bg-slate-900' : 'border-slate-800 bg-slate-950 opacity-60'}`}>
+              {view.hasVideo && (
+                <button onClick={() => playFrom(p.start, p.end)} aria-label={`Play piece ${i + 1}`} className="group relative h-16 w-24 shrink-0 overflow-hidden rounded bg-black">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={cutUrl(view.id, `frame?t=${(p.start + Math.min(1, (p.end - p.start) / 2)).toFixed(1)}`)} alt="" loading="lazy" className="h-full w-full object-contain" />
+                  <Play className="absolute inset-0 m-auto h-5 w-5 text-white opacity-80 drop-shadow" />
+                </button>
+              )}
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={p.on} onChange={() => setPieces(l => l.map(x => (x.id === p.id ? { ...x, on: !x.on } : x)))} aria-label={`Use piece ${i + 1}`} />
+                  <b>{i + 1}</b>
+                  {!view.hasVideo && <button onClick={() => playFrom(p.start, p.end)} aria-label={`Play piece ${i + 1}`} className="text-slate-300 hover:text-white"><Play className="h-3.5 w-3.5" /></button>}
+                  <input value={p.name} onChange={e => change(p.id, { name: e.target.value })} placeholder={p.group || 'Name (optional)'} aria-label={`Name of piece ${i + 1}`} className={`${field} min-w-0 flex-1 py-0.5`} />
+                  <button onClick={() => merge(i)} disabled={i === pieces.length - 1} aria-label="Join with the next piece" title="Join with the next piece" className="text-slate-400 hover:text-white disabled:opacity-30"><Combine className="h-3.5 w-3.5" /></button>
+                  <button onClick={() => edit(l => l.filter(x => x.id !== p.id))} aria-label={`Remove piece ${i + 1}`} className="text-slate-400 hover:text-white"><Trash2 className="h-3.5 w-3.5" /></button>
+                </div>
+                <div className="flex flex-wrap items-center gap-1 text-slate-400">
+                  <Time value={p.start} min={0} max={p.end - 0.1} label={`Start of piece ${i + 1}`} onChange={v => { change(p.id, { start: v }); seek(v); }} />
+                  <span>to</span>
+                  <Time value={p.end} min={p.start + 0.1} max={d} label={`End of piece ${i + 1}`} onChange={v => { change(p.id, { end: v }); seek(v); }} />
+                  <span className="ml-auto tabular-nums">{(p.end - p.start).toFixed(1)} s</span>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+  );
+  const saveBox = (
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-xs">
+        <span className="font-semibold text-white">Save as</span>
+        <div className="flex gap-1">
+          {([['video', 'Video'], ['gif', 'GIF'], ['sound', 'Sound only']] as Array<[OutKind, string]>).map(([k, l]) => (
+            <button key={k} aria-pressed={kind === k} disabled={(k !== 'sound' && !view.hasVideo) || (k === 'sound' && !view.hasAudio)} onClick={() => setKind(k)}
+              className={`rounded-md px-3 py-1.5 font-semibold disabled:opacity-40 ${kind === k ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}>{l}</button>
+          ))}
+        </div>
+        {kind !== 'sound' && <label className="flex items-center gap-1.5">Shape <select value={shape} onChange={e => setShape(e.target.value as OutShape)} className={field}>{SHAPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>}
+        {kind !== 'gif' && (on.length > 1 || byPerson) && <label className="flex items-center gap-1.5">Files <select value={join ? 'join' : 'apart'} onChange={e => (byPerson ? setJoinPeople : setJoinPieces)(e.target.value === 'join')} className={field}><option value="apart">One file per piece</option><option value="join">{byPerson ? 'Join into one file per person' : 'Join into one file'}</option></select></label>}
+        {kind !== 'gif' && <label className="flex items-center gap-1.5"><input type="checkbox" checked={level} onChange={e => setLevel(e.target.checked)} /> Even out the loudness</label>}
+        {kind === 'gif' && on.some(p => p.end - p.start > 10) && <span className="text-amber-300">GIFs stop after 10 seconds.</span>}
+        {auto ? <span className="ml-auto text-slate-400">Tick a person and their video is made by itself.</span> : <button onClick={cut} disabled={!on.length || view.state === 'cutting' || planning} className="ml-auto flex items-center gap-2 rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
+          {view.state === 'cutting' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Scissors className="h-4 w-4" />} {join && on.length > 1 ? `Join ${on.length} pieces` : `Cut ${on.length} piece${on.length === 1 ? '' : 's'}`}
+        </button>}
+      </div>
+  );
 
   return (
     <div className="space-y-4 text-sm text-slate-200">
@@ -231,7 +319,7 @@ function Editor({ view, setView, refresh, onClose, onKept }: { view: CutView; se
             })}
           </div>
           <p className="text-slate-400">{METHODS.find(m => m.id === o.method)?.hint}</p>
-          {auto && <>
+          {bySignal && <>
             {slider('How many cuts', 'sensitivity', 1, 5, 1, n => SENSE[n - 1])}
             {slider('Shortest piece', 'min', 0.2, 20, 0.2, secs)}
             {slider('Longest piece', 'max', 0, 90, 1, n => (n ? `${n} s` : 'no limit'))}
@@ -260,70 +348,23 @@ function Editor({ view, setView, refresh, onClose, onKept }: { view: CutView; se
 
       {o.method === 'people' && <People view={view} setView={setView} picked={o.people} onPick={people => setO(v => ({ ...v, people, who: people.length < 2 && v.who === 'together' ? 'each' : v.who }))} />}
 
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <h3 className="text-sm font-semibold text-white">{pieces.length} piece{pieces.length === 1 ? '' : 's'}</h3>
-          {planning && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />}
-          {on.length !== pieces.length && <span className="text-slate-400">{on.length} ticked</span>}
-          <button onClick={() => setPieces(l => l.map(p => ({ ...p, on: true })))} className="text-slate-300 underline-offset-2 hover:underline">Tick all</button>
-          <button onClick={() => setPieces(l => l.map(p => ({ ...p, on: false })))} className="text-slate-300 underline-offset-2 hover:underline">Untick all</button>
-        </div>
-        {!planning && pieces.length === 1 && auto && <p className="text-xs text-amber-300">No place to cut was found with these settings. Try “More” cuts, or another way to cut.</p>}
-        {!planning && !noPeople && !pieces.length && <p className="text-xs text-amber-300">No pieces. Lower the shortest length, or choose another way to cut.</p>}
-        <div className="grid max-h-[46vh] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3">
-          {pieces.map((p, i) => (
-            <div key={p.id} className={`flex gap-2 rounded-lg border p-2 text-xs ${p.on ? 'border-slate-700 bg-slate-900' : 'border-slate-800 bg-slate-950 opacity-60'}`}>
-              {view.hasVideo && (
-                <button onClick={() => playFrom(p.start, p.end)} aria-label={`Play piece ${i + 1}`} className="group relative h-16 w-24 shrink-0 overflow-hidden rounded bg-black">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={cutUrl(view.id, `frame?t=${(p.start + Math.min(1, (p.end - p.start) / 2)).toFixed(1)}`)} alt="" loading="lazy" className="h-full w-full object-contain" />
-                  <Play className="absolute inset-0 m-auto h-5 w-5 text-white opacity-80 drop-shadow" />
-                </button>
-              )}
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="flex items-center gap-1.5">
-                  <input type="checkbox" checked={p.on} onChange={() => setPieces(l => l.map(x => (x.id === p.id ? { ...x, on: !x.on } : x)))} aria-label={`Use piece ${i + 1}`} />
-                  <b>{i + 1}</b>
-                  {!view.hasVideo && <button onClick={() => playFrom(p.start, p.end)} aria-label={`Play piece ${i + 1}`} className="text-slate-300 hover:text-white"><Play className="h-3.5 w-3.5" /></button>}
-                  <input value={p.name} onChange={e => change(p.id, { name: e.target.value })} placeholder={p.group || 'Name (optional)'} aria-label={`Name of piece ${i + 1}`} className={`${field} min-w-0 flex-1 py-0.5`} />
-                  <button onClick={() => merge(i)} disabled={i === pieces.length - 1} aria-label="Join with the next piece" title="Join with the next piece" className="text-slate-400 hover:text-white disabled:opacity-30"><Combine className="h-3.5 w-3.5" /></button>
-                  <button onClick={() => edit(l => l.filter(x => x.id !== p.id))} aria-label={`Remove piece ${i + 1}`} className="text-slate-400 hover:text-white"><Trash2 className="h-3.5 w-3.5" /></button>
-                </div>
-                <div className="flex flex-wrap items-center gap-1 text-slate-400">
-                  <Time value={p.start} min={0} max={p.end - 0.1} label={`Start of piece ${i + 1}`} onChange={v => { change(p.id, { start: v }); seek(v); }} />
-                  <span>to</span>
-                  <Time value={p.end} min={p.start + 0.1} max={d} label={`End of piece ${i + 1}`} onChange={v => { change(p.id, { end: v }); seek(v); }} />
-                  <span className="ml-auto tabular-nums">{(p.end - p.start).toFixed(1)} s</span>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-xs">
-        <span className="font-semibold text-white">Save as</span>
-        <div className="flex gap-1">
-          {([['video', 'Video'], ['gif', 'GIF'], ['sound', 'Sound only']] as Array<[OutKind, string]>).map(([k, l]) => (
-            <button key={k} aria-pressed={kind === k} disabled={(k !== 'sound' && !view.hasVideo) || (k === 'sound' && !view.hasAudio)} onClick={() => setKind(k)}
-              className={`rounded-md px-3 py-1.5 font-semibold disabled:opacity-40 ${kind === k ? 'bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700'}`}>{l}</button>
-          ))}
-        </div>
-        {kind !== 'sound' && <label className="flex items-center gap-1.5">Shape <select value={shape} onChange={e => setShape(e.target.value as OutShape)} className={field}>{SHAPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>}
-        {kind !== 'gif' && on.length > 1 && <label className="flex items-center gap-1.5">Files <select value={join ? 'join' : 'apart'} onChange={e => setJoin(e.target.value === 'join')} className={field}><option value="apart">One file per piece</option><option value="join">{groups > 1 ? 'Join into one file per person' : 'Join into one file'}</option></select></label>}
-        {kind !== 'gif' && <label className="flex items-center gap-1.5"><input type="checkbox" checked={level} onChange={e => setLevel(e.target.checked)} /> Even out the loudness</label>}
-        {kind === 'gif' && on.some(p => p.end - p.start > 10) && <span className="text-amber-300">GIFs stop after 10 seconds.</span>}
-        <button onClick={cut} disabled={!on.length || view.state === 'cutting' || planning} className="ml-auto flex items-center gap-2 rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
-          {view.state === 'cutting' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Scissors className="h-4 w-4" />} {join && kind !== 'gif' && on.length > 1 ? `Join ${on.length} pieces` : `Cut ${on.length} piece${on.length === 1 ? '' : 's'}`}
-        </button>
-      </div>
+      {!byPerson && piecesBox}
+      {saveBox}
       {err && <p className="text-amber-400">{err}</p>}
 
-      <div id="cut-results" className="scroll-mt-4">
+      <div id="cut-results" className="scroll-mt-4 space-y-3">
         {view.state === 'cutting' && <Working text={view.step} progress={view.progress} />}
         {view.state === 'ready' && view.step && <p className="text-xs text-amber-300">{view.step}</p>}
-        {view.state === 'ready' && view.results.length > 0 && <Results key={view.results.map(r => r.name + r.size).join()} view={view} refresh={refresh} onKept={onKept} />}
+        {auto && facesReady && !planning && !noPeople && !on.length && <p className="text-xs text-amber-300">No moments with these settings. Lower the shortest length, or choose other moments.</p>}
+        {(view.state === 'ready' || join) && view.results.length > 0 && !(auto && facesReady && noPeople) && <Results view={view} refresh={refresh} onKept={onKept} />}
       </div>
+
+      {byPerson && pieces.length > 0 && (
+        <details className="rounded-lg border border-slate-800 p-3">
+          <summary className="cursor-pointer text-xs font-semibold text-slate-300">Adjust the {pieces.length} moment{pieces.length === 1 ? '' : 's'} by hand</summary>
+          <div className="mt-3">{piecesBox}</div>
+        </details>
+      )}
     </div>
   );
 }
@@ -355,7 +396,7 @@ function People({ view, setView, picked, onPick }: { view: CutView; setView: (v:
     <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <h3 className="text-sm font-semibold text-white">{f.people.length ? `${f.people.length} ${f.people.length === 1 ? 'person' : 'people'} found` : 'No clear faces found'}</h3>
-        <span className="text-slate-400">{f.people.length ? 'Pick who to cut. Click a name to change it.' : 'Faces that are tiny, hidden or drawn can’t be recognised.'}</span>
+        <span className="text-slate-400">{f.people.length ? 'Tick a face to get that person’s video. Click a name to change it.' : 'Faces that are tiny, hidden or drawn can’t be recognised.'}</span>
         {picked.length > 1 && <button onClick={merge} className="rounded-md bg-slate-800 px-2.5 py-1 font-semibold hover:bg-slate-700" title="The same person was found twice? Put them together.">These {picked.length} are the same person</button>}
         {picked.length > 0 && <button onClick={() => onPick([])} className="text-slate-300 underline-offset-2 hover:underline">Clear</button>}
         <button onClick={find} className="ml-auto text-slate-400 underline-offset-2 hover:underline">Look again</button>
@@ -410,11 +451,15 @@ const Wave = React.memo(function Wave({ wave }: { wave: number[] }) {
 });
 
 function Results({ view, refresh, onKept }: { view: CutView; refresh: () => Promise<CutView>; onKept: () => void }) {
-  const [picked, setPicked] = useState<Set<string>>(() => new Set(view.results.map(r => r.name)));
+  // new files start ticked
+  const [off, setOff] = useState<Set<string>>(() => new Set());
+  const keyOf = (r: CutResult) => r.faces?.join() || r.name;
+  const picked = (r: CutResult) => !off.has(keyOf(r));
+  const toggle = (r: CutResult) => setOff(s => { const n = new Set(s); if (!n.delete(keyOf(r))) n.add(keyOf(r)); return n; });
   const [pack, setPack] = useState<PhonePack | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const names = view.results.filter(r => picked.has(r.name)).map(r => r.name);
+  const names = view.results.filter(picked).map(r => r.name);
   const act = async (what: string, f: () => Promise<void>) => { setBusy(what); setNote(null); try { await f(); } catch (e) { setNote({ ok: false, text: errorText(e) }); } finally { setBusy(null); } };
   const phone = (list: string[]) => act('phone', async () => setPack(await call<PhonePack>(`/library/cut/${view.id}/phone`, { body: { names: list } })));
   const keep = () => act('keep', async () => {
@@ -426,29 +471,44 @@ function Results({ view, refresh, onKept }: { view: CutView; refresh: () => Prom
   const zip = () => act('zip', () => downloadPost(`/library/cut/${view.id}/zip`, { names }, 'pieces.zip'));
   const icon = (k: string, I: typeof Download) => (busy === k ? <Loader2 className="h-4 w-4 animate-spin" /> : <I className="h-4 w-4" />);
   const total = view.results.reduce((a, r) => a + r.size, 0);
+  /** your own cover picture for these pieces: the faces and a frame of each ticked video */
+  const shots = view.results.filter(r => picked(r) && r.kind === 'video').slice(0, 5);
+  const ownCover: PersonalCtx = {
+    key: `cut:${view.id}`, section: 'library', title: 'Best moments', titles: [...new Set(shots.map(r => r.group || '').filter(Boolean))], images: [],
+    grab: async () => (await Promise.all(shots.map(r => videoFrames(cutUrl(view.id, `out/${encodeURIComponent(r.name)}`), [0.4])))).flat(),
+  };
   return (
     <div className="space-y-3 rounded-xl border border-emerald-800/60 bg-emerald-950/20 p-3">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="font-semibold text-white">{view.results.length} file{view.results.length === 1 ? '' : 's'} ready</h3>
         <span className="text-xs text-slate-400">{fileSize(total)} · {names.length} ticked</span>
-        <button onClick={() => setPicked(names.length === view.results.length ? new Set() : new Set(view.results.map(r => r.name)))} className="text-xs text-slate-300 underline-offset-2 hover:underline">{names.length === view.results.length ? 'Untick all' : 'Tick all'}</button>
+        <button onClick={() => setOff(names.length === view.results.length ? new Set(view.results.map(keyOf)) : new Set())} className="text-xs text-slate-300 underline-offset-2 hover:underline">{names.length === view.results.length ? 'Untick all' : 'Tick all'}</button>
         <div className="ml-auto flex flex-wrap gap-2 text-sm font-semibold">
           <button onClick={() => phone(names)} disabled={!names.length || !!busy} className="flex items-center gap-1.5 rounded-lg bg-pink-600 px-3 py-2 text-white hover:bg-pink-500 disabled:opacity-50">{icon('phone', Smartphone)} Scan to phone</button>
           <button onClick={keep} disabled={!names.length || !!busy} className="flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-white hover:bg-emerald-600 disabled:opacity-50">{icon('keep', FolderPlus)} Add to library</button>
           <button onClick={zip} disabled={!names.length || !!busy} className="flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-2 hover:bg-slate-700 disabled:opacity-50">{icon('zip', Download)} Download</button>
         </div>
       </div>
+      {shots.length > 0 && <PersonalCover ctx={ownCover} compact />}
       {note && <p role="status" className={`text-sm ${note.ok ? 'text-emerald-300' : 'text-amber-300'}`}>{note.text}</p>}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         {view.results.map(r => {
-          const src = cutUrl(view.id, `out/${encodeURIComponent(r.name)}`);
+          const src = cutUrl(view.id, `out/${encodeURIComponent(r.name)}?v=${r.sig || r.size}`);
+          const on = picked(r);
           return (
-            <div key={r.name} className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-950/70 p-2 text-xs">
+            <div key={keyOf(r) + r.name} className={`space-y-1.5 rounded-lg border p-2 text-xs ${on ? 'border-emerald-500/80 bg-slate-950/70' : 'border-slate-800 bg-slate-950/50'}`}>
+              <button onClick={() => toggle(r)} role="checkbox" aria-checked={on} aria-label={`Select ${r.label}`} className="flex w-full items-center gap-2 rounded-md text-left">
+                {r.faces && <span className="flex shrink-0 -space-x-4">{r.faces.slice(0, 3).map(f => (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img key={f} src={cutUrl(view.id, `face/${f}`)} alt="" className={`h-14 w-14 rounded-full border-2 object-cover ${on ? 'border-emerald-400' : 'border-slate-700'}`} />
+                ))}</span>}
+                <span className={`min-w-0 flex-1 truncate ${r.faces ? 'text-sm font-semibold text-white' : ''}`} title={r.label}>{r.sig && r.group ? r.group : r.label}</span>
+                <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${on ? 'border-emerald-400 bg-emerald-500 text-white' : 'border-slate-500'}`}>{on && <Check className="h-4 w-4" />}</span>
+              </button>
               {r.kind === 'video' ? <video src={src} controls playsInline preload="metadata" className="aspect-video w-full rounded bg-black object-contain" />
                 // eslint-disable-next-line @next/next/no-img-element
                 : r.kind === 'gif' ? <img src={src} alt={r.label} loading="lazy" className="aspect-video w-full rounded bg-black object-contain" />
                   : <audio src={src} controls preload="none" className="h-9 w-full" />}
-              <label className="flex items-center gap-1.5"><input type="checkbox" checked={picked.has(r.name)} onChange={() => setPicked(s => { const n = new Set(s); if (!n.delete(r.name)) n.add(r.name); return n; })} /><span className="truncate" title={r.label}>{r.label}</span></label>
               <div className="flex items-center gap-2 text-slate-400">
                 <span>{r.secs.toFixed(1)} s · {fileSize(r.size)}</span>
                 {r.saved && <span className="text-emerald-300">In library ✓</span>}

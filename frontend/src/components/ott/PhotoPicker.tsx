@@ -12,7 +12,7 @@ type Pick = { url: string; label: string };
  * Pick pictures of a title to use as slides — several at once. Same sources as the poster finder
  * (TMDB exact match, official trailer stills, web search), plus a pasted link or your own uploads.
  */
-export function PhotoPicker({ title, load, multi = true, onSlides = [], slotsLeft, onAdd, onClose }: {
+export function PhotoPicker({ title, load, multi = true, onSlides = [], slotsLeft, heading, above = false, onAdd, onClose }: {
   title: string;
   load: (q?: string) => Promise<ImageResults>;
   multi?: boolean;
@@ -20,6 +20,9 @@ export function PhotoPicker({ title, load, multi = true, onSlides = [], slotsLef
   onSlides?: string[];
   /** how many more slides fit Instagram's limit of 10 (warning only) */
   slotsLeft?: number;
+  heading?: string;
+  /** opened from another pop-up: shown on top of it */
+  above?: boolean;
   onAdd: (picks: Pick[]) => void;
   onClose: () => void;
 }) {
@@ -64,11 +67,11 @@ export function PhotoPicker({ title, load, multi = true, onSlides = [], slotsLef
 
   return (
     <Overlay onEscape={onClose}>
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
+    <div className={`fixed inset-0 ${above ? 'z-[105]' : 'z-[80]'} flex items-center justify-center bg-black/70 p-4`} onClick={onClose}>
       <div className="w-full max-w-2xl max-h-[92vh] flex flex-col rounded-xl border border-slate-700 bg-slate-900 p-4 gap-3" onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-2">
           <ImagePlus className="w-5 h-5 text-indigo-400" />
-          <h3 className="font-bold">{multi ? 'Add pictures as slides' : 'Choose a picture'} <span className="font-normal text-slate-400">· {title}</span></h3>
+          <h3 className="font-bold">{heading || (multi ? 'Add pictures as slides' : 'Choose a picture')} <span className="font-normal text-slate-400">· {title}</span></h3>
           <button onClick={onClose} className="ml-auto p-1 text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
         </div>
         <div className="flex gap-1 rounded-lg bg-slate-950 p-1 border border-slate-800 text-xs">

@@ -1,4 +1,5 @@
 'use client';
+import type { PersonalCtx } from '@/lib/personalCover';
 import { PlatformBar, type ReelTarget } from '@/components/share/PlatformBar';
 import { pictureStatus, postFacts } from '@/lib/youtube';
 import { ClickToScroll } from './ClickToScroll';
@@ -484,6 +485,11 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
     </div>
   ) : null;
 
+  /** your own separate cover picture, about this title */
+  const ownCover: PersonalCtx = {
+    key: `single:${domain.kind}:${release.id}`, section: domain.kind, title: displayTitle(release), kicker, titles: [displayTitle(release)],
+    images: [image, release.posterPath], sources: [{ label: displayTitle(release), load: (q?: string) => domain.images(release.id, q) }],
+  };
   const renderAll = async (forReel = false): Promise<Blob[]> => {
     if (!extraSlides || !slidesApi.current) return [await renderBlob()];
     const renderMain = async () => {
@@ -697,9 +703,10 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
           </button>
           </div>
         </div>
-        {reelOpen && <ReelMaker renderImages={() => renderAll(true)} caption={caption} slideCount={1 + extraSlides} title={displayTitle(release)} handle={brand.handle} accent={theme.accent} kind={world ? 'world-single' : cinema ? 'cinema-single' : 'single'} releaseId={release.id} trailerTitles={[trailerTitleOf(release)]} slug={release.title.replace(/[^\w]+/g, '-').toLowerCase()} autoMake={!!reelOpen && reelOpen.auto} target={reelOpen ? reelOpen.target : undefined} mood={musicMoodFor(release.genres)} slideLabels={Array.from({ length: 1 + extraSlides }, () => displayTitle(release))} pictureSources={[{ label: displayTitle(release), load: q => domain.images(release.id, q) }]} films={[reelFilmOf(release, displayTitle(release))]} youtube={{ kind: world ? 'world-single' : cinema ? 'cinema-single' : 'single', slideTexts: [displayTitle(release)], ...postFacts([release], domain.kind), film: { title: release.title, year: release.originalYear ? String(release.originalYear) : null }, pictures: [{ slide: 1, status: pictureStatus(image), note: imageLabel || undefined }] }} onClose={() => setReelOpen(false)} />}
+        {reelOpen && <ReelMaker ownCover={ownCover} renderImages={() => renderAll(true)} caption={caption} slideCount={1 + extraSlides} title={displayTitle(release)} handle={brand.handle} accent={theme.accent} kind={world ? 'world-single' : cinema ? 'cinema-single' : 'single'} releaseId={release.id} trailerTitles={[trailerTitleOf(release)]} slug={release.title.replace(/[^\w]+/g, '-').toLowerCase()} autoMake={!!reelOpen && reelOpen.auto} target={reelOpen ? reelOpen.target : undefined} mood={musicMoodFor(release.genres)} slideLabels={Array.from({ length: 1 + extraSlides }, () => displayTitle(release))} pictureSources={[{ label: displayTitle(release), load: q => domain.images(release.id, q) }]} films={[reelFilmOf(release, displayTitle(release))]} youtube={{ kind: world ? 'world-single' : cinema ? 'cinema-single' : 'single', slideTexts: [displayTitle(release)], ...postFacts([release], domain.kind), film: { title: release.title, year: release.originalYear ? String(release.originalYear) : null }, pictures: [{ slide: 1, status: pictureStatus(image), note: imageLabel || undefined }] }} onClose={() => setReelOpen(false)} />}
         <div id="ig-share-single">
         <InstagramPublish
+          cover={ownCover}
           renderImages={() => renderAll()}
           caption={caption}
           kind={world ? 'world-single' : cinema ? 'cinema-single' : 'single'}

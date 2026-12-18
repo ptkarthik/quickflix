@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import { FunService, ReadyFile } from '../reels/fun.service';
 import { Upload, placeUpload } from '../reels/upload.util';
 import { ExportFile, exportFolder, exportName, fixName } from '../reels/zip.util';
-import { CutAnalysis, LevelMeter, MAX_PIECES, OutKind, joinArgs, parseSceneScores, pieceArgs, planCuts, readCutOptions, readPieces, readRenderOptions } from './cut.util';
+import { CutAnalysis, LevelMeter, MAX_JOINED, MAX_PIECES, OutKind, joinArgs, parseSceneScores, pieceArgs, planCuts, readCutOptions, readPieces, readRenderOptions } from './cut.util';
 import { FaceService } from './face.service';
 import { FRAME, Person, Track, peoplePieces, readPeopleOptions, spansOf } from './face.util';
 
@@ -56,7 +56,10 @@ export async function probeMedia(file: string): Promise<Probe> {
   };
 }
 
-export interface CutResult { name: string; label: string; type: string; kind: OutKind; secs: number; size: number; start: number; end: number; /** whose moments (cut by person) */ group?: string; /** in the library under this id */ saved?: string }
+export interface CutResult { name: string; label: string; type: string; kind: OutKind; secs: number; size: number; start: number; end: number; /** whose moments (cut by person) */ group?: string;
+  /** pictures of the people in it (face(id, file)) */ faces?: string[];
+  /** what a joined file was made from: asked for again, it isn't made again */ sig?: string;
+  /** in the library under this id */ saved?: string }
 interface Session {
   id: string;
   name: string;
@@ -88,6 +91,9 @@ const TYPES: Record<OutKind, [string, string]> = { video: ['mp4', 'video/mp4'], 
 export class CutService {
   private readonly logger = new Logger(CutService.name);
   private readonly live = new Map<string, Session>();
+  /** joined videos being made now; a newer choice stops the older one */
+  private readonly joins = new Map<string, { stopped: boolean; done: Promise<void> }>();
+  private readonly turns = new Map<string, number>();
 
   constructor(private readonly fun: FunService, private readonly face: FaceService) {
     fs.mkdirSync(DIR, { recursive: true });
@@ -254,6 +260,12 @@ export class CutService {
   /** The person's clearest look, cut out of the video. */
   async faceImage(id: string, person: string) {
     const s = this.get(id);
+    // a finished file keeps its faces, also after people were looked for again
+    if (/^face-\d+--?\d+\.jpg$/.test(person)) {
+      const kept = path.join(DIR, id, person);
+      if (!fs.existsSync(kept)) throw new NotFoundException('Not found');
+      return kept;
+    }
     const p = this.people(s).people.find(x => x.id === person);
     if (!p) throw new NotFoundException('That person isn’t in the list.');
     const out = path.join(DIR, id, `face-${Math.round(p.best.t * 100)}-${Math.round(p.best.box[0])}.jpg`);
@@ -278,7 +290,7 @@ export class CutService {
       const f = this.people(s);
       const picked = Array.isArray(raw.people) ? raw.people.filter((x): x is string => typeof x === 'string') : [];
       const all = peoplePieces(f.tracks as Track[], f.people, picked, readPeopleOptions(raw), this.shots(s), s.a.duration);
-      return { pieces: all.slice(0, MAX_PIECES), full: all.length > MAX_PIECES };
+      return { pieces: all.slice(0, MAX_JOINED), full: all.length > MAX_JOINED };
     }
     const o = readCutOptions(options);
     const pieces = planCuts(s.a, o);
@@ -308,14 +320,15 @@ export class CutService {
   }
 
   /** Makes the files (in the background). Pieces as shown on screen, in order. */
-  render(id: string, body: { pieces?: unknown; options?: unknown }) {
+  async render(id: string, body: { pieces?: unknown; options?: unknown }) {
     const s = this.get(id);
     if (s.state === 'preparing') throw new BadRequestException('Still reading the file — one moment.');
     if (s.state === 'error') throw new BadRequestException(s.error || 'This file couldn’t be read.');
-    if (s.state === 'cutting') throw new BadRequestException('Already cutting — wait for it to finish.');
-    const pieces = readPieces(body.pieces, s.a.duration);
-    if (!pieces.length) throw new BadRequestException('Keep at least one piece.');
     const o = readRenderOptions(body.options, s.a.hasVideo, s.a.hasAudio);
+    if (s.state === 'cutting' && !(o.join && this.joins.has(id))) throw new BadRequestException('Already cutting — wait for it to finish.');
+    const pieces = readPieces(body.pieces, s.a.duration, o.join ? MAX_JOINED : MAX_PIECES);
+    if (!pieces.length) throw new BadRequestException('Keep at least one piece.');
+    if (o.join) return this.startJoin(s, pieces, o);
     const dir = path.join(DIR, id);
     fs.rmSync(path.join(dir, 'out'), { recursive: true, force: true });
     fs.mkdirSync(path.join(dir, 'out'), { recursive: true });
@@ -325,12 +338,7 @@ export class CutService {
     Object.assign(s, { state: 'cutting', step: `Cutting ${pieces.length} piece${pieces.length === 1 ? '' : 's'}…`, progress: 0, results: [] });
     let next = 0;
     let finished = 0;
-    if (o.join) {
-      void this.joined(s, pieces, o, n => { s.progress = n / (pieces.length + 1); s.step = n < pieces.length ? `Cutting… ${n} of ${pieces.length}` : 'Joining…'; })
-        .then(r => { s.results = r; s.step = ''; }, e => { s.step = `That couldn’t be joined: ${(e as Error).message}`; this.logger.warn(`[Cut] join: ${(e as Error).message}`); })
-        .finally(() => { s.state = 'ready'; this.save(s); this.logger.log(`[Cut] "${s.name}": ${pieces.length} piece(s) joined into ${s.results.length} ${o.kind}(s)`); });
-      return this.view(id);
-    }
+    const faces = await this.facesOf(s, pieces.map(p => p.who));
     // numbered within each person
     const seen = new Map<string, number>();
     const numbers = pieces.map(p => { const g = p.group || ''; const n = (seen.get(g) || 0) + 1; seen.set(g, n); return n; });
@@ -340,7 +348,7 @@ export class CutService {
       const out = path.join(dir, 'out', name);
       try {
         await runFfmpeg(pieceArgs(path.join(dir, s.src), p, out, o, s.a.hasAudio), { timeoutMs: Math.max(180000, (p.end - p.start) * 8000) });
-        done[i] = { name, label, type, kind: o.kind, secs: +(o.kind === 'gif' ? Math.min(10, p.end - p.start) : p.end - p.start).toFixed(2), size: fs.statSync(out).size, start: p.start, end: p.end, group: p.group };
+        done[i] = { name, label, type, kind: o.kind, secs: +(o.kind === 'gif' ? Math.min(10, p.end - p.start) : p.end - p.start).toFixed(2), size: fs.statSync(out).size, start: p.start, end: p.end, group: p.group, faces: faces[i] };
       } catch (e) { failed.push(`${i + 1}`); fs.rmSync(out, { force: true }); this.logger.warn(`[Cut] piece ${i + 1}: ${(e as Error).message}`); }
       finished++;
       s.progress = finished / pieces.length;
@@ -357,37 +365,97 @@ export class CutService {
     return this.view(id);
   }
 
-  /** All pieces back to back in one file — one file per person when they were cut by person. */
-  private async joined(s: Session, pieces: ReturnType<typeof readPieces>, o: ReturnType<typeof readRenderOptions>, onStep: (done: number) => void): Promise<CutResult[]> {
+  /** Face picture files for each list of people (nothing when they are gone or it isn't cut by person). */
+  private async facesOf(s: Session, lists: Array<string[] | undefined>): Promise<Array<string[] | undefined>> {
+    const made = new Map<string, string | null>();
+    if (s.faces?.state === 'ready') for (const id of new Set(lists.flatMap(l => l || []))) made.set(id, await this.faceImage(s.id, id).then(f => path.basename(f), () => null));
+    return lists.map(l => { const f = (l || []).map(x => made.get(x)).filter((x): x is string => !!x); return f.length ? f : undefined; });
+  }
+
+  /** One file per person (or one for everything). A newer choice takes over from one still being made; what is already there is kept. */
+  private async startJoin(s: Session, pieces: ReturnType<typeof readPieces>, o: ReturnType<typeof readRenderOptions>) {
+    const turn = (this.turns.get(s.id) || 0) + 1;
+    this.turns.set(s.id, turn);
+    for (let j = this.joins.get(s.id); j; j = this.joins.get(s.id)) { j.stopped = true; await j.done; }
+    if (this.turns.get(s.id) !== turn || !this.live.has(s.id)) return this.view(s.id);
+    const job = { stopped: false, done: Promise.resolve() };
+    this.joins.set(s.id, job);
+    Object.assign(s, { state: 'cutting', step: 'Cutting…', progress: 0 });
+    job.done = this.joined(s, pieces, o, job)
+      .then(() => { s.step = ''; }, e => { s.step = `That couldn’t be joined: ${(e as Error).message}`; this.logger.warn(`[Cut] join: ${(e as Error).message}`); })
+      .then(() => { this.joins.delete(s.id); s.state = 'ready'; this.save(s); });
+    // nothing new to make: answer with the finished list at once
+    await Promise.race([job.done, new Promise(r => setTimeout(r, 150))]);
+    return this.view(s.id);
+  }
+
+  private async joined(s: Session, pieces: ReturnType<typeof readPieces>, o: ReturnType<typeof readRenderOptions>, job: { stopped: boolean }): Promise<void> {
     const dir = path.join(DIR, s.id);
-    const work = fs.mkdtempSync(path.join(dir, 'join-'));
+    const outDir = path.join(dir, 'out');
     const [ext, type] = TYPES[o.kind];
-    try {
-      const part = (i: number) => path.join(work, `${i}.${o.kind === 'sound' ? 'wav' : 'mkv'}`);
-      let next = 0;
-      let done = 0;
-      const worker = async () => {
-        while (next < pieces.length) {
-          const i = next++;
-          await runFfmpeg(pieceArgs(path.join(dir, s.src), pieces[i], part(i), o, s.a.hasAudio, true), { timeoutMs: Math.max(180000, (pieces[i].end - pieces[i].start) * 8000) });
-          onStep(++done);
-        }
-      };
-      await Promise.all([worker(), worker(), worker()]);
-      const groups = [...new Set(pieces.map(p => p.group || ''))];
-      const out: CutResult[] = [];
-      for (const [g, group] of groups.entries()) {
-        const mine = pieces.map((p, i) => ({ p, i })).filter(x => (x.p.group || '') === group);
-        const list = path.join(work, `list${g}.txt`);
-        fs.writeFileSync(list, mine.map(x => `file '${path.basename(part(x.i))}'`).join('\n'));
-        const label = `${group || s.name} - all moments`.slice(0, 60);
-        const name = exportName(g + 1, label, ext);
-        const file = path.join(dir, 'out', name);
-        await runFfmpeg(joinArgs(list, file, o), { timeoutMs: 900000 });
-        out.push({ name, label, type, kind: o.kind, secs: +mine.reduce((a, x) => a + x.p.end - x.p.start, 0).toFixed(2), size: fs.statSync(file).size, start: mine[0].p.start, end: mine[mine.length - 1].p.end, group: group || undefined });
+    // two people may carry the same name, so they are told apart by id
+    const groups = new Map<string, typeof pieces>();
+    for (const p of pieces) { const k = p.who?.join('+') || p.group || ''; groups.set(k, [...(groups.get(k) || []), p]); }
+    const faces = await this.facesOf(s, [...groups.values()].map(g => g[0].who));
+    const want = [...groups.values()].map((list, i) => ({
+      list, faces: faces[i], label: `${list[0].group || s.name} - all moments`.slice(0, 60),
+      sig: crypto.createHash('sha1').update(JSON.stringify([o.kind, o.shape, o.level, list.map(p => [p.start, p.end])])).digest('hex').slice(0, 12),
+      result: null as CutResult | null,
+    }));
+    for (const w of want) {
+      const r = s.results.find(x => x.sig === w.sig && !want.some(y => y.result === x) && fs.existsSync(path.join(outDir, x.name)));
+      if (r) w.result = r;
+    }
+    const show = () => { s.results = want.flatMap(w => (w.result ? [w.result] : [])); };
+    show();
+    fs.mkdirSync(outDir, { recursive: true });
+    for (const f of fs.readdirSync(outDir)) if (!s.results.some(r => r.name === f)) fs.rmSync(path.join(outDir, f), { force: true });
+    /** the lowest number no other file has */
+    const fresh = (label: string) => { let n = 1; while (s.results.some(r => parseInt(r.name, 10) === n)) n++; return exportName(n, label, ext); };
+    for (const w of want) if (w.result) {
+      const r = w.result;
+      r.faces = w.faces;
+      r.group = w.list[0].group;
+      if (r.label !== w.label) { // only the name changed
+        const name = exportName(parseInt(r.name, 10) || 1, w.label, ext);
+        try { fs.renameSync(path.join(outDir, r.name), path.join(outDir, name)); r.name = name; } catch { /* being played right now — the file keeps its old name */ }
+        r.label = w.label;
       }
-      return out;
-    } finally { fs.rmSync(work, { recursive: true, force: true }); }
+    }
+    const todo = want.filter(w => !w.result);
+    const all = todo.reduce((a, w) => a + w.list.length, 0);
+    let done = 0;
+    for (const [g, w] of todo.entries()) {
+      const work = fs.mkdtempSync(path.join(dir, 'join-'));
+      const say = (what: string) => { s.progress = done / (all + 1); s.step = `${what} ${w.list[0].group || s.name}${todo.length > 1 ? ` (${g + 1} of ${todo.length})` : ''}…`; };
+      say('Making');
+      try {
+        const part = (i: number) => path.join(work, `${i}.${o.kind === 'sound' ? 'wav' : 'mkv'}`);
+        let next = 0;
+        const worker = async () => {
+          while (next < w.list.length && !job.stopped) {
+            const i = next++;
+            await runFfmpeg(pieceArgs(path.join(dir, s.src), w.list[i], part(i), o, s.a.hasAudio, true), { timeoutMs: Math.max(180000, (w.list[i].end - w.list[i].start) * 8000) });
+            done++;
+            say('Making');
+          }
+        };
+        // all three must be finished before the folder goes
+        const bad = (await Promise.allSettled([worker(), worker(), worker()])).find((r): r is PromiseRejectedResult => r.status === 'rejected');
+        if (job.stopped) return;
+        if (bad) throw bad.reason;
+        say('Joining');
+        const list = path.join(work, 'list.txt');
+        fs.writeFileSync(list, w.list.map((_, i) => `file '${path.basename(part(i))}'`).join('\n'));
+        const name = fresh(w.label);
+        const file = path.join(outDir, name);
+        await runFfmpeg(joinArgs(list, file, o), { timeoutMs: 900000 });
+        w.result = { name, label: w.label, type, kind: o.kind, secs: +w.list.reduce((a, p) => a + p.end - p.start, 0).toFixed(2), size: fs.statSync(file).size, start: w.list[0].start, end: w.list[w.list.length - 1].end, group: w.list[0].group, faces: w.faces, sig: w.sig };
+        show();
+      } finally { fs.rmSync(work, { recursive: true, force: true }); }
+      if (job.stopped) return;
+    }
+    if (todo.length) this.logger.log(`[Cut] "${s.name}": ${all} piece(s) joined into ${todo.length} ${o.kind}(s), ${want.length - todo.length} kept`);
   }
 
   private chosen(s: Session, names: unknown): CutResult[] {

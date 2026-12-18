@@ -1,6 +1,7 @@
 'use client';
 import React, { useRef, useState } from 'react';
 import { toJpeg } from '@/lib/snapshot';
+import { PersonalCover } from '@/components/covers/PersonalCover';
 import { SendToPhone } from '@/components/ott/SendToPhone';
 import { Sparkles, Download, Type, Sliders, Image as ImageIcon, Palette } from 'lucide-react';
 
@@ -72,6 +73,9 @@ export default function CanvasPage() {
       setIsGenerating(false);
     }, 1200);
   };
+
+  /** your own separate cover picture, with this poster on it */
+  const ownCover = { key: 'canvas', section: 'studio' as const, title: posterTitle || 'Poster', kicker: posterRelease, titles: [], images: [], grab: async () => [await posterJpeg()] };
 
   return (
     <>
@@ -228,7 +232,8 @@ export default function CanvasPage() {
               <button onClick={() => downloadHd().catch(() => window.alert('Couldn’t make the picture — try again.'))} className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-md transition-colors text-sm">
                 <Download className="w-4 h-4" /> Download HD
               </button>
-              <SendToPhone render={async () => [await (await fetch(await posterJpeg())).blob()]} caption="" title={posterTitle || 'Poster'} compact />
+              <PersonalCover compact ctx={ownCover} />
+              <SendToPhone cover={ownCover} render={async () => [await (await fetch(await posterJpeg())).blob()]} caption="" title={posterTitle || 'Poster'} compact />
             </div>
           </div>
 

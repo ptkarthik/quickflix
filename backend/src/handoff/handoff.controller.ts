@@ -1,22 +1,30 @@
 import { Body, Controller, Delete, Get, Header, Param, Post, Query, Req, Res, UploadedFiles, UseInterceptors } from '@nestjs/common';
-import { FilesInterceptor } from '@nestjs/platform-express';
+import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import * as fs from 'node:fs';
 import { HandoffService } from './handoff.service';
 import { handoffPage } from './handoff.page';
 import { sendFile } from './send-file';
 
+const COVERS = { name: 'covers', maxCount: 4 };
+interface Uploads { files?: Express.Multer.File[]; video?: Express.Multer.File[]; covers?: Express.Multer.File[] }
+
 /** "Send to phone": pick up a finished post on your phone, post it from the Instagram app with Instagram's music. */
 @Controller('handoff')
 export class HandoffController {
   constructor(private readonly handoff: HandoffService) {}
 
-  /** POST /handoff (multipart): files = the slides (JPEGs, in order) or one MP4; caption; title. */
+  /** POST /handoff (multipart): files = the slides (JPEGs, in order) or one MP4; covers = separate cover pictures; caption; title. Covers alone are fine too. */
   @Post()
-  @UseInterceptors(FilesInterceptor('files', 20, { limits: { fileSize: 300 * 1024 * 1024 } }))
-  create(@UploadedFiles() files: Express.Multer.File[], @Body() body: { caption?: string; title?: string; target?: string; notes?: string; ytTitle?: string; ytDescription?: string }) {
-    return this.handoff.create(files, body);
+  @UseInterceptors(FileFieldsInterceptor([{ name: 'files', maxCount: 20 }, COVERS], { limits: { fileSize: 300 * 1024 * 1024 } }))
+  create(@UploadedFiles() up: Uploads | undefined, @Body() body: { caption?: string; title?: string; target?: string; notes?: string; ytTitle?: string; ytDescription?: string }) {
+    return this.handoff.create(up?.files || [], body, up?.covers);
   }
+
+  /** POST /handoff/formats (multipart): video = one finished Reel; title, caption, ytTitle, ytDescription, notes, wide ('0' = only 9:16); covers = separate cover pictures. */
+  @Post('formats')
+  @UseInterceptors(FileFieldsInterceptor([{ name: 'video', maxCount: 1 }, COVERS], { limits: { fileSize: 300 * 1024 * 1024 } }))
+  formats(@UploadedFiles() up: Uploads | undefined, @Body() body: Record<string, string>) { return this.handoff.formats(up?.video?.[0], body || {}, up?.covers); }
 
   /** The phone page (open the link / scan the QR code). */
   @Get(':token')

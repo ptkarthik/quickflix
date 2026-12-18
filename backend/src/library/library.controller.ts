@@ -1,5 +1,5 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UploadedFiles, UseInterceptors } from '@nestjs/common';
-import { FileFieldsInterceptor } from '@nestjs/platform-express';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UploadedFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { FileFieldsInterceptor, FileInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
@@ -12,6 +12,7 @@ import { FunService } from '../reels/fun.service';
 import { BIG_UPLOAD, Upload, dropUploads, toDisk } from '../reels/upload.util';
 import { exportFolder, writeZip } from '../reels/zip.util';
 import { CutService } from './cut.service';
+import { CutoutService } from './cutout.service';
 import { FinderService } from './finder.service';
 
 /** Files that arrived from the phone, copied so the inbox keeps its own for 48 hours. */
@@ -25,7 +26,12 @@ function fromInbox(name: string): Upload {
 /** The Library's own tools: cut a long file into pieces, and find free-to-use sounds, GIFs and videos. */
 @Controller('library')
 export class LibraryController {
-  constructor(private readonly cuts: CutService, private readonly finder: FinderService, private readonly handoff: HandoffService, private readonly fun: FunService) {}
+  constructor(private readonly cuts: CutService, private readonly finder: FinderService, private readonly handoff: HandoffService, private readonly fun: FunService, private readonly cutouts: CutoutService) {}
+
+  /** POST /library/cutout (multipart: photo) → the mask of the person in it, as a PNG. */
+  @Post('cutout')
+  @UseInterceptors(FileInterceptor('photo', { limits: { fileSize: 20 * 1024 * 1024 } }))
+  async cutout(@UploadedFile() f: Express.Multer.File | undefined, @Res() res: Response) { const b = await this.cutouts.mask(f?.buffer); res.type('image/png').send(b); }
 
   /* ── cut a file ── */
 

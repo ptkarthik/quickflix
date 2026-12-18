@@ -2,17 +2,18 @@
 import React, { useState } from 'react';
 import { Check, Copy, ExternalLink, Loader2, Music2, Smartphone, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { PersonalCtx, appendCovers } from '@/lib/personalCover';
 import { Overlay } from './Overlay';
 import { PostTarget, PostUses, RuleItem, TARGET_NAME, checkPost, keepTags, phoneNotes, tooManyTags } from '@/lib/platformRules';
 
-interface Sent { urls: string[]; qr: string | null; expiresAt: string; count: number; kind: 'images' | 'video'; target: PostTarget }
+interface Sent { urls: string[]; qr: string | null; expiresAt: string; count: number; kind: 'images' | 'video'; target: PostTarget; covers: number }
 
 /**
  * "Send to phone": the finished slides (or Reel) go to your phone over your Wi-Fi, so you post from the
  * Instagram app and add a song from Instagram's own music library there — no "post, then edit" afterwards.
  * (Instagram's posting API can't attach library music — only the app can.)
  */
-export function SendToPhone({ render, caption, title, compact = false, disabledReason = null, target: targetIn, uses, ytTitle, ytDescription }: {
+export function SendToPhone({ render, caption, title, compact = false, disabledReason = null, target: targetIn, uses, ytTitle, ytDescription, cover }: {
   /** the slides in order, or the Reel video */
   render: () => Promise<Blob[] | Blob>;
   caption: string;
@@ -27,6 +28,8 @@ export function SendToPhone({ render, caption, title, compact = false, disabledR
   /** YouTube: the title and description, copied separately on the phone */
   ytTitle?: string;
   ytDescription?: string;
+  /** the post, so your own cover picture goes along on the same QR code */
+  cover?: PersonalCtx;
 }) {
   const [checks, setChecks] = useState<RuleItem[] | null>(null);
   const [blocked, setBlocked] = useState(false);
@@ -59,10 +62,12 @@ export function SendToPhone({ render, caption, title, compact = false, disabledR
       fd.append('notes', JSON.stringify(phoneNotes(items)));
       if (ytTitle !== undefined) fd.append('ytTitle', ytTitle);
       if (ytDescription !== undefined) fd.append('ytDescription', ytDescription);
+      const added = await appendCovers(fd, cover, blobs.some(b => b.type.startsWith('video/')) ? 'reel' : 'carousel');
+      if (!added.ok) setErr('Your own cover picture couldn’t be made, so only the post was sent. Try another picture on the cover.');
       const res = await apiFetch('/handoff', { method: 'POST', body: fd }, 0);
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error((body as { message?: string }).message || `Failed (${res.status})`);
-      setSent({ ...(body as Omit<Sent, 'target'>), target });
+      setSent({ ...(body as Omit<Sent, 'target' | 'covers'>), target, covers: added.count });
     } catch (e) {
       setErr(e instanceof Event || !(e as Error)?.message ? 'A picture couldn’t be loaded — pick another picture and try again.' : (e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message);
     } finally {
@@ -109,7 +114,7 @@ export function SendToPhone({ render, caption, title, compact = false, disabledR
                   ? <div className="shrink-0 rounded-lg bg-white p-2" style={{ width: 196, height: 196 }} dangerouslySetInnerHTML={{ __html: sent.qr.replace(/width="\d+"/, 'width="180"').replace(/height="\d+"/, 'height="180"') }} />
                   : <div className="text-sm text-amber-300">No Wi-Fi address found — connect this computer to Wi-Fi.</div>}
                 <div className="min-w-0 space-y-1.5 text-xs text-slate-300">
-                  <p className="text-emerald-300 font-semibold">{sent.kind === 'video' ? `Your ${TARGET_NAME[sent.target]} is ready` : `${sent.count} slide${sent.count === 1 ? '' : 's'} ready`} — open the phone camera and scan.</p>
+                  <p className="text-emerald-300 font-semibold">{sent.kind === 'video' ? `Your ${TARGET_NAME[sent.target]} is ready` : `${sent.count} slide${sent.count === 1 ? '' : 's'} ready`}{sent.covers ? ', with your own cover picture' : ''} — open the phone camera and scan.</p>
                   {sent.target.startsWith('youtube') ? (
                     <ol className="list-decimal space-y-1 pl-4">
                       <li>On the page that opens: <b>Save</b> the video, then <b>Copy title</b> / <b>Copy description</b>.</li>

@@ -32,6 +32,8 @@ export interface CutOptions {
 }
 export interface Piece { start: number; end: number }
 export const MAX_PIECES = 200;
+/** joined into one file per person there can be many more */
+export const MAX_JOINED = 1000;
 
 const num = (v: unknown, lo: number, hi: number, d: number) => {
   const n = Number(v);
@@ -275,13 +277,14 @@ export function joinArgs(list: string, out: string, o: RenderOptions): string[] 
 }
 
 /** The pieces the person ended up with (moved, renamed, removed on screen) — checked again here. */
-export function readPieces(raw: unknown, duration: number): Array<Piece & { name?: string; group?: string }> {
+export function readPieces(raw: unknown, duration: number, max = MAX_PIECES): Array<Piece & { name?: string; group?: string; who?: string[] }> {
   const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 60) : undefined);
   return (Array.isArray(raw) ? raw : [])
     .map((x: any) => ({
       start: r3(num(x?.start, 0, duration, -1)), end: r3(num(x?.end, 0, duration, -1)),
       name: text(x?.name), group: text(x?.group),
+      who: Array.isArray(x?.who) ? (x.who as unknown[]).filter((w): w is string => typeof w === 'string' && /^p\d{1,3}$/.test(w)).slice(0, 40) : undefined,
     }))
     .filter(p => p.start >= 0 && p.end - p.start >= 0.05)
-    .slice(0, MAX_PIECES);
+    .slice(0, max);
 }

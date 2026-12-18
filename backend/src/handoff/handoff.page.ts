@@ -1,3 +1,4 @@
+import { coverCards, formatsPage } from './formats.page';
 import type { HandoffMeta } from './handoff.service';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -5,6 +6,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt
 /** The page your phone opens (plain HTML, no app needed): share to Instagram, or save the pictures + copy the caption. */
 export function handoffPage(m: HandoffMeta): string {
   if (m.kind === 'pack') return packPage(m);
+  if (m.kind === 'formats') return formatsPage(m);
   const video = m.kind === 'video';
   const n = m.files.length;
   // YouTube: its own steps, title and description copied separately
@@ -50,6 +52,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:13px}code{background
   <p id="iosTip" class="muted" hidden>On iPhone: <b>tap and hold</b> ${video ? 'the video → Save to Photos' : 'each picture below → <b>Save to Photos</b> (1 → ' + n + ' in order)'}. Saving from the button goes to the Files app.</p>
 </div>
 
+${coverCards(m)}
 ${notes}
 <button id="copy" class="btn copy">📋 Copy ${yt ? 'title' : 'caption'}</button>
 ${yt ? '<button id="copyDesc" class="btn copy">📋 Copy description</button>' : ''}

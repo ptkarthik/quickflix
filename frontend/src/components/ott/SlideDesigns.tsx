@@ -1,6 +1,6 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- slides are rasterised by html-to-image; next/image would break export */
-import React, { CSSProperties, ReactNode } from 'react';
+import React, { CSSProperties, ReactNode, useLayoutEffect, useRef } from 'react';
 import { PostTheme, titleStyle } from '@/lib/themes';
 
 /**
@@ -56,6 +56,29 @@ export interface OutroArgs {
 
 const fit = (text: string, base: number, chars: number) => Math.round(base * Math.min(1, Math.sqrt(chars / Math.max(1, text.length))));
 const abs = (s: CSSProperties): CSSProperties => ({ position: 'absolute', ...s });
+
+/**
+ * One line that always fits: the drawn text is measured and made smaller until it is `max` px wide at most. Counting letters
+ * (fit) isn't enough for a handle — it has no spaces to break at, and some theme fonts are twice as wide as others.
+ */
+function OneLine({ max, size, style, children }: { max: number; size: number; style?: CSSProperties; children: ReactNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      let s = size;
+      el.style.fontSize = `${s}px`;
+      // letter spacing doesn't shrink with the font, so it can take a few rounds
+      for (let k = 0; k < 6 && el.offsetWidth > max; k++) { s = Math.max(8, Math.floor(s * Math.min(0.98, max / el.offsetWidth))); el.style.fontSize = `${s}px`; }
+    };
+    measure();
+    // the theme's font may arrive after the first drawing
+    document.fonts?.addEventListener?.('loadingdone', measure);
+    return () => document.fonts?.removeEventListener?.('loadingdone', measure);
+  });
+  return <span ref={ref} style={{ ...style, display: 'inline-block', whiteSpace: 'nowrap', fontSize: size }}>{children}</span>;
+}
 const INK = 'rgba(255,255,255,0.86)';
 const SOFT = 'rgba(255,255,255,0.6)';
 const plainText: CSSProperties = { textShadow: 'none', WebkitTextStroke: 0 };
@@ -207,7 +230,7 @@ export const COVER_DESIGNS: CoverDesign[] = [
   {
     id: 'magazine', name: 'Magazine', reveal: 'hidden',
     render: a => (<>
-      <div style={abs({ left: 50, right: 50, top: 50, ...titleStyle(a.t, fit(a.handle.replace(/^@/, ''), 190, 9)), ...plainText, color: a.t.accent, textTransform: 'uppercase', lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden' })}>{a.handle.replace(/^@/, '')}</div>
+      <div style={abs({ left: 50, right: 50, top: 50 })}><OneLine max={980} size={fit(a.handle.replace(/^@/, ''), 190, 9) * (a.t.titleScale || 1)} style={{ ...titleStyle(a.t, fit(a.handle.replace(/^@/, ''), 190, 9)), ...plainText, color: a.t.accent, textTransform: 'uppercase', lineHeight: 1 }}>{a.handle.replace(/^@/, '')}</OneLine></div>
       <div style={abs({ left: 56, right: 56, top: 270, display: 'flex', justifyContent: 'space-between', fontSize: 26, letterSpacing: 4, color: SOFT, borderTop: '3px solid rgba(255,255,255,0.4)', paddingTop: 12, fontFamily: a.t.bodyFont })}>
         <span>ISSUE NO. {num(a)}</span><span>{(a.kicker || 'SPECIAL EDITION').toUpperCase()}</span>
       </div>
@@ -642,7 +665,7 @@ export interface OutroDesign { id: string; name: string; render: (o: OutroArgs) 
 const center = (s: CSSProperties = {}): CSSProperties => ({ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '0 80px', gap: 40, ...s });
 const OLine = ({ o, base = 88, style }: { o: OutroArgs; base?: number; style?: CSSProperties }) => <div style={{ ...titleStyle(o.t, fit(o.line, base, 26)), lineHeight: 1.05, ...style }}>{o.line}</div>;
 const OSub = ({ o, style }: { o: OutroArgs; style?: CSSProperties }) => (o.sub ? <div style={{ fontSize: 38, fontWeight: 600, color: INK, fontFamily: o.t.bodyFont, ...style }}>{o.sub}</div> : null);
-const OHandle = ({ o, size = 56, style }: { o: OutroArgs; size?: number; style?: CSSProperties }) => <div style={{ fontSize: fit(o.handle, size, 18), fontWeight: 900, color: o.t.accent, fontFamily: o.t.titleFont, ...style }}>Follow {o.handle}</div>;
+const OHandle = ({ o, size = 56, max = 920, style }: { o: OutroArgs; size?: number; max?: number; style?: CSSProperties }) => <div style={style}><OneLine max={max} size={fit(o.handle, size, 18)} style={{ fontWeight: 900, color: o.t.accent, fontFamily: style?.fontFamily || o.t.titleFont }}>Follow {o.handle}</OneLine></div>;
 
 function Icon({ d, size = 110, color }: { d: string; size?: number; color: string }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
@@ -671,7 +694,7 @@ export const OUTRO_DESIGNS: OutroDesign[] = [
       <div style={center()}>
         <OLine o={o} base={70} />
         <div style={{ fontSize: 40, letterSpacing: 16, color: SOFT, fontFamily: o.t.bodyFont }}>FOLLOW</div>
-        <div style={{ ...titleStyle(o.t, fit(o.handle, 150, 12)), color: o.t.accent, lineHeight: 1 }}>{o.handle}</div>
+        <OneLine max={920} size={fit(o.handle, 150, 12) * (o.t.titleScale || 1)} style={{ ...titleStyle(o.t, fit(o.handle, 150, 12)), color: o.t.accent, lineHeight: 1 }}>{o.handle}</OneLine>
         <OSub o={o} />
       </div>
     ),
@@ -708,7 +731,7 @@ export const OUTRO_DESIGNS: OutroDesign[] = [
         <div style={{ display: 'flex', flexDirection: 'column', gap: 30, fontFamily: o.t.bodyFont }}>
           {['Save this for later', 'Send it to your movie buddy', `Follow ${o.handle}`].map((x, i) => (
             <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 28, fontSize: fit(x, 48, 24), fontWeight: 700 }}>
-              <div style={{ width: 60, height: 60, borderRadius: 12, border: `5px solid ${o.t.accent}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 44, color: o.t.accent }}>✓</div>{x}
+              <div style={{ width: 60, height: 60, borderRadius: 12, border: `5px solid ${o.t.accent}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 44, color: o.t.accent, flexShrink: 0 }}>✓</div><OneLine max={770} size={fit(x, 48, 24)}>{x}</OneLine>
             </div>
           ))}
         </div>
@@ -724,7 +747,7 @@ export const OUTRO_DESIGNS: OutroDesign[] = [
         <div style={{ width: 200, height: 3, background: o.t.accent }} />
         <OLine o={o} base={56} />
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 32, fontFamily: o.t.bodyFont, color: INK }}>
-          <div>Picked by <b style={{ color: o.t.accent }}>{o.handle}</b></div>
+          <div><OneLine max={920} size={32}>Picked by <b style={{ color: o.t.accent }}>{o.handle}</b></OneLine></div>
           <div>Next list — coming soon</div>
         </div>
       </div>
@@ -738,7 +761,7 @@ export const OUTRO_DESIGNS: OutroDesign[] = [
         <div style={abs({ right: -40, top: 220, width: 80, height: 80, borderRadius: 99, background: o.t.bg[1] })} />
         <div style={{ fontSize: 30, letterSpacing: 10, fontWeight: 900, fontFamily: o.t.bodyFont }}>ADMIT ONE MORE</div>
         <OLine o={o} base={76} style={{ ...plainText, color: '#000' }} />
-        <div style={{ fontSize: 42, fontWeight: 900, fontFamily: o.t.bodyFont }}>{o.handle}</div>
+        <OneLine max={780} size={42} style={{ fontWeight: 900, fontFamily: o.t.bodyFont }}>{o.handle}</OneLine>
       </div>
       <OSub o={o} style={abs({ left: 80, right: 80, top: 900, textAlign: 'center' })} />
     </>),
@@ -751,7 +774,7 @@ export const OUTRO_DESIGNS: OutroDesign[] = [
         <div style={{ display: 'flex', gap: 50 }}>
           {(['heart', 'bubble', 'send', 'save'] as const).map(k => <Icon key={k} d={ICONS[k]} color={o.t.accent} />)}
         </div>
-        <div style={{ padding: '22px 70px', borderRadius: 18, background: o.t.accent, color: '#000', fontSize: 48, fontWeight: 900, fontFamily: o.t.bodyFont }}>Follow {o.handle}</div>
+        <div style={{ padding: '22px 70px', borderRadius: 18, background: o.t.accent, color: '#000', fontWeight: 900, fontFamily: o.t.bodyFont }}><OneLine max={780} size={48}>Follow {o.handle}</OneLine></div>
       </div>
     ),
   },
@@ -763,7 +786,7 @@ export const OUTRO_DESIGNS: OutroDesign[] = [
       <div style={abs({ left: 370, right: 70, top: 0, bottom: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 40 })}>
         <OLine o={o} base={80} />
         <OSub o={o} />
-        <OHandle o={o} size={52} />
+        <OHandle o={o} size={52} max={640} />
       </div>
     </>),
   },
@@ -798,7 +821,7 @@ export const OUTRO_DESIGNS: OutroDesign[] = [
       <div style={center({ gap: 44 })}>
         <OLine o={o} base={80} style={{ textTransform: 'none' }} />
         <div style={{ width: 140, height: 4, background: o.t.accent }} />
-        <div style={{ fontSize: 40, fontWeight: 600, letterSpacing: 4, color: INK, fontFamily: o.t.bodyFont }}>{o.handle}</div>
+        <OneLine max={920} size={40} style={{ fontWeight: 600, letterSpacing: 4, color: INK, fontFamily: o.t.bodyFont }}>{o.handle}</OneLine>
       </div>
     ),
   },
@@ -808,7 +831,7 @@ export const OUTRO_DESIGNS: OutroDesign[] = [
       <div style={center({ gap: 60 })}>
         <div style={{ padding: '24px 50px', border: `10px solid ${o.t.accent}`, borderRadius: 16, color: o.t.accent, transform: 'rotate(-8deg)', textAlign: 'center', fontFamily: o.t.bodyFont }}>
           <div style={{ fontSize: 120, fontWeight: 900, letterSpacing: 8, lineHeight: 1 }}>APPROVED</div>
-          <div style={{ fontSize: 36, fontWeight: 800, letterSpacing: 4 }}>BY {o.handle.toUpperCase()}</div>
+          <OneLine max={720} size={36} style={{ fontWeight: 800, letterSpacing: 4 }}>BY {o.handle.toUpperCase()}</OneLine>
         </div>
         <OLine o={o} base={76} />
         <OSub o={o} />
@@ -842,7 +865,7 @@ export const OUTRO_DESIGNS: OutroDesign[] = [
       <div style={center()}>
         <div style={{ padding: '50px 60px', border: `14px dotted ${o.t.accent}`, borderRadius: 26, boxShadow: `0 0 50px ${o.t.accent}66`, display: 'flex', flexDirection: 'column', gap: 24, alignItems: 'center' }}>
           <div style={{ fontSize: 38, letterSpacing: 12, fontWeight: 900, color: o.t.accent, fontFamily: o.t.bodyFont }}>NOW FOLLOWING</div>
-          <div style={{ ...titleStyle(o.t, fit(o.handle, 110, 12)) }}>{o.handle}</div>
+          <OneLine max={760} size={fit(o.handle, 110, 12) * (o.t.titleScale || 1)} style={titleStyle(o.t, fit(o.handle, 110, 12))}>{o.handle}</OneLine>
         </div>
         <OLine o={o} base={70} />
         <OSub o={o} />
@@ -856,7 +879,7 @@ export const OUTRO_DESIGNS: OutroDesign[] = [
         <div style={{ fontSize: 40, letterSpacing: 8, borderBottom: '4px double #141414', paddingBottom: 10 }}>LATE EDITION</div>
         <div style={{ fontSize: 140, fontWeight: 900, lineHeight: 1 }}>THAT&apos;S A WRAP</div>
         <div style={{ fontSize: fit(o.line, 56, 30), fontStyle: 'italic' }}>{o.line}</div>
-        <div style={{ fontSize: 44, fontWeight: 800 }}>Follow {o.handle}</div>
+        <OneLine max={920} size={44} style={{ fontWeight: 800 }}>Follow {o.handle}</OneLine>
       </div>
     ),
   },
@@ -865,7 +888,7 @@ export const OUTRO_DESIGNS: OutroDesign[] = [
     render: o => (<>
       <div style={abs({ left: 260, top: 130, width: 560, height: 640, background: '#f7f7f2', padding: '26px 26px 120px', transform: 'rotate(-4deg)', boxShadow: '0 30px 60px rgba(0,0,0,0.5)' })}>
         <div style={{ width: '100%', height: '100%', background: `linear-gradient(135deg, ${o.t.accent}, ${o.t.bg[0]})`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 220 }}>🍿</div>
-        <div style={{ position: 'absolute', left: 0, right: 0, bottom: 34, textAlign: 'center', fontSize: fit(o.handle, 50, 16), fontWeight: 700, color: '#222', fontFamily: 'Georgia, serif' }}>{o.handle}</div>
+        <div style={{ position: 'absolute', left: 0, right: 0, bottom: 34, textAlign: 'center', fontWeight: 700, color: '#222', fontFamily: 'Georgia, serif' }}><OneLine max={500} size={fit(o.handle, 50, 16)}>{o.handle}</OneLine></div>
       </div>
       <div style={abs({ left: 80, right: 80, top: 850, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 26, textAlign: 'center' })}>
         <OLine o={o} base={72} />
@@ -881,7 +904,7 @@ export const OUTRO_DESIGNS: OutroDesign[] = [
         <div style={{ width: 860, display: 'flex', alignItems: 'center', gap: 28, padding: '30px 34px', borderRadius: 34, background: 'rgba(255,255,255,0.12)', border: '2px solid rgba(255,255,255,0.2)', textAlign: 'left', fontFamily: o.t.bodyFont }}>
           <div style={{ width: 100, height: 100, borderRadius: 24, background: o.t.accent, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 56 }}>🔔</div>
           <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 36, fontWeight: 800 }}>{o.handle}</div>
+            <OneLine max={650} size={36} style={{ fontWeight: 800 }}>{o.handle}</OneLine>
             <div style={{ fontSize: 30, color: INK }}>posted a new list · now</div>
           </div>
         </div>
@@ -909,7 +932,7 @@ export const OUTRO_DESIGNS: OutroDesign[] = [
       <div style={center({ alignItems: 'flex-start', textAlign: 'left', padding: '0 110px', gap: 30 })}>
         <div style={{ ...titleStyle(o.t, 300), ...plainText, color: o.t.accent, lineHeight: 0.6, fontFamily: 'Georgia, serif' }}>“</div>
         <OLine o={o} base={86} style={{ fontStyle: 'italic', textTransform: 'none' }} />
-        <div style={{ fontSize: 44, fontWeight: 800, color: o.t.accent, fontFamily: o.t.bodyFont }}>— {o.handle}</div>
+        <OneLine max={860} size={44} style={{ fontWeight: 800, color: o.t.accent, fontFamily: o.t.bodyFont }}>— {o.handle}</OneLine>
         <OSub o={o} />
       </div>
     ),

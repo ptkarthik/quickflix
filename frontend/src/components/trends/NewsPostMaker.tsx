@@ -1,5 +1,6 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- your own photo, exported with html-to-image */
+import type { PersonalCtx } from '@/lib/personalCover';
 import { PlatformBar, type ReelTarget } from '@/components/share/PlatformBar';
 import { pictureStatus } from '@/lib/youtube';
 import React, { useMemo, useRef, useState } from 'react';
@@ -95,6 +96,11 @@ export function NewsPostMaker({ story, handle, onClose }: { story: Story; handle
     handle: show.handle ? handle : '', stickers: lib?.stickers,
   };
   const ref = useRef<HTMLDivElement>(null);
+  /** your own separate cover picture */
+  const ownCover: PersonalCtx = {
+    key: `news:${story.id}`, section: 'news', title: headline, kicker: label, titles: [], images: [photo, ...pics.map(p => p.url)], solemn: !!sensitive,
+    sources: [{ label: story.trend?.term || headline.slice(0, 60), load: (q?: string) => trendsApi.pictures(q || story.trend?.term || story.title) as Promise<ImageResults> }],
+  };
   const today = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
 
   const caption = useMemo(() => [
@@ -245,7 +251,7 @@ export function NewsPostMaker({ story, handle, onClose }: { story: Story; handle
               {libSpec && <button onClick={() => setLib(null)} className="text-xs text-slate-400 underline hover:text-white">my own design</button>}
               <button onClick={download} disabled={busy} className="flex items-center gap-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 px-3 py-2 text-white">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Download JPEG</button>
               <PlatformBar onVideo={(t, auto) => setReel({ target: t, auto: !!auto })} carouselAnchor="ig-share-news" carouselLabel="Post" disabledReason={checked ? null : disabledReason || 'Tick the check above first'} />
-              <div id="ig-share-news"><InstagramPublish renderImages={renderAll} caption={caption} kind={carousel ? 'news-carousel' : 'news'} releaseId={`news:${story.id}`} disabledReason={disabledReason} /></div>
+              <div id="ig-share-news"><InstagramPublish cover={ownCover} renderImages={renderAll} caption={caption} kind={carousel ? 'news-carousel' : 'news'} releaseId={`news:${story.id}`} disabledReason={disabledReason} /></div>
             </div>
             {err && <p className="text-xs text-amber-400">{err}</p>}
           </div>
@@ -298,7 +304,7 @@ export function NewsPostMaker({ story, handle, onClose }: { story: Story; handle
           onAdd={picks => { applyPics(picks); setFinding(false); }} onClose={() => setFinding(false)} />
       )}
       {libOpen && <CoverPicker domain="news" content={coverContent} current={lib?.spec || null} onPick={c => setLib(c.spec ? c : null)} onClose={() => setLibOpen(false)} />}
-      {reel && <ReelMaker target={reel ? reel.target : undefined} autoMake={!!reel && reel.auto} renderImages={renderAll} caption={caption} slideCount={total} title={headline.slice(0, 90)} handle={handle} accent={theme.accent} kind="news-reel" releaseId={`news:${story.id}`} slug={`news-${story.id}`} films={[]} youtube={{ kind: 'news', slideTexts: carousel ? [headline, ...shownSlides.map(x => [x.heading, x.body, ...x.bullets].filter(Boolean).join(' — '))] : [headline, ...points], facts: story.headlines.map(h => ({ text: h.text, source: h.outlet, url: h.url })), pictures: [{ slide: 1, status: pictureStatus(photo) }, ...shownSlides.map((x, i) => ({ slide: i + 2, status: pictureStatus(x.image || null) }))] }} onClose={() => setReel(false)} />}
+      {reel && <ReelMaker ownCover={ownCover} target={reel ? reel.target : undefined} autoMake={!!reel && reel.auto} renderImages={renderAll} caption={caption} slideCount={total} title={headline.slice(0, 90)} handle={handle} accent={theme.accent} kind="news-reel" releaseId={`news:${story.id}`} slug={`news-${story.id}`} films={[]} youtube={{ kind: 'news', slideTexts: carousel ? [headline, ...shownSlides.map(x => [x.heading, x.body, ...x.bullets].filter(Boolean).join(' — '))] : [headline, ...points], facts: story.headlines.map(h => ({ text: h.text, source: h.outlet, url: h.url })), pictures: [{ slide: 1, status: pictureStatus(photo) }, ...shownSlides.map((x, i) => ({ slide: i + 2, status: pictureStatus(x.image || null) }))] }} onClose={() => setReel(false)} />}
     </div>,
     document.body,
   );

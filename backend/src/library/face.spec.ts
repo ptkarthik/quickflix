@@ -97,5 +97,11 @@ describe('joining pieces into one file', () => {
     expect(part.join(' ')).not.toContain('loudnorm');
     expect(joinArgs('l.txt', 'o.mp4', o).join(' ')).toContain('-c:v copy');
   });
+  it('keeps the people of each piece, and nothing that isn’t a person id', () => {
+    const t = [track(0, 4, 0)];
+    const p = [{ id: 'p1', name: 'A', tracks: [0], secs: 4, best: t[0].best }];
+    expect(peoplePieces(t, p, ['p1'], readPeopleOptions({}), [], 20)[0].who).toEqual(['p1']);
+    expect(readPieces([{ start: 0, end: 1, who: ['p1', '../x', 5] }], 5)[0].who).toEqual(['p1']);
+  });
   it('remembers whose piece it is', () => expect(readPieces([{ start: 0, end: 1, group: ' Asha ' }], 5)[0].group).toBe('Asha'));
 });

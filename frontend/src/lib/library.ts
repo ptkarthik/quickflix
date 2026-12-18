@@ -41,7 +41,7 @@ export async function downloadPost(path: string, body: unknown, fallback: string
 export type CutMethod = 'people' | 'smart' | 'scenes' | 'silence' | 'best' | 'every' | 'parts';
 export type OutKind = 'video' | 'sound' | 'gif';
 export type OutShape = 'original' | 'vertical-fit' | 'vertical-fill' | 'square';
-export interface CutResult { name: string; label: string; type: string; kind: OutKind; secs: number; size: number; start: number; end: number; group?: string; saved?: string }
+export interface CutResult { name: string; label: string; type: string; kind: OutKind; secs: number; size: number; start: number; end: number; group?: string; /** pictures of who is in it */ faces?: string[]; /** changes when a joined file is made anew */ sig?: string; saved?: string }
 export interface CutPerson { id: string; name: string; secs: number; moments: number }
 export interface CutView {
   id: string;

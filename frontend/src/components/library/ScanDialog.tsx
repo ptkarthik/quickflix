@@ -5,7 +5,7 @@ import { Overlay } from '@/components/ott/Overlay';
 import { PhonePack } from '@/lib/library';
 
 /** The QR code for files that are ready to pick up with the phone — nothing is downloaded on this computer. */
-export function ScanDialog({ pack, onClose }: { pack: PhonePack; onClose: () => void }) {
+export function ScanDialog({ pack, onClose, note }: { pack: PhonePack; onClose: () => void; /** what's on the phone page */ note?: string }) {
   const [copied, setCopied] = useState(false);
   const link = pack.urls[0] || '';
   return (
@@ -23,7 +23,7 @@ export function ScanDialog({ pack, onClose }: { pack: PhonePack; onClose: () => 
               <div className="space-y-1.5 text-xs text-slate-300">
                 <p className="font-semibold text-emerald-300">{pack.count} file{pack.count === 1 ? '' : 's'} ready</p>
                 <p>Point the phone camera at the code. The phone must be on the <b>same Wi-Fi</b> as this computer.</p>
-                <p>On the phone you can play each file, save one, or save them all.</p>
+                <p>{note || 'On the phone you can play each file, save one, or save them all.'}</p>
                 <p className="text-slate-400">The link works for 24 hours.</p>
               </div>
             </div>

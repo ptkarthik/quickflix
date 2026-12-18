@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as QRCode from 'qrcode';
 import { writeZip } from '../reels/zip.util';
+import { inFormats } from './formats';
 
 const DIR = path.join(process.cwd(), 'data', 'handoff');
 const TTL_MS = 24 * 3600 * 1000;
@@ -19,14 +20,20 @@ function readNotes(raw?: string): string[] {
   }
 }
 
+/** a title as a file name any computer and phone takes */
+const cleanName = (t: string) => t.normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).replace(/[. ]+$/, '');
+
 export interface HandoffMeta {
   token: string;
   createdAt: string;
   expiresAt: string;
-  kind: 'images' | 'video' | 'pack';
+  /** formats = one Reel for Instagram and YouTube (files labelled tall / wide) */
+  kind: 'images' | 'video' | 'pack' | 'formats';
   title: string;
   caption: string;
   files: Array<{ name: string; type: string; size: number; label?: string; /** pack: the folder it belongs to (its source video / pack) */ folder?: string }>;
+  /** separate cover pictures (your photo, your name, what's inside); label = reel / post / wide */
+  covers?: Array<{ name: string; type: string; size: number; label: string }>;
   /** where it will be posted (instagram-post / -reel / -story, youtube-short / -video) — the page's steps follow it */
   target?: string;
   /** the rules check's reminders (⚠️ / ⛔ lines from the app) */
@@ -72,7 +79,9 @@ export class HandoffService {
     return [...(host ? [host] : []), ...ips.sort((a, b) => rank(a) - rank(b)).map(ip => `http://${ip}:${port}`)];
   }
 
-  async create(files: Express.Multer.File[], body: { caption?: string; title?: string; target?: string; notes?: string; ytTitle?: string; ytDescription?: string }) {
+  async create(files: Express.Multer.File[], body: { caption?: string; title?: string; target?: string; notes?: string; ytTitle?: string; ytDescription?: string }, covers?: Express.Multer.File[]) {
+    // only cover pictures
+    if (!files?.length && covers?.length) return this.formats(undefined, body, covers);
     if (!files?.length) throw new BadRequestException('Nothing to send');
     this.cleanup();
     const video = files.find(f => f.mimetype.startsWith('video/'));
@@ -96,6 +105,7 @@ export class HandoffService {
       notes: readNotes(body.notes),
       ytTitle: body.ytTitle !== undefined ? String(body.ytTitle).slice(0, 100) : undefined,
       ytDescription: body.ytDescription !== undefined ? String(body.ytDescription).slice(0, 5000) : undefined,
+      covers: this.saveCovers(dir, body.title || '', covers),
     };
     fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(meta, null, 2));
     const urls = this.lanHosts().map(h => `${h}/handoff/${token}`);
@@ -136,6 +146,46 @@ export class HandoffService {
     return { token, urls, qr, expiresAt: meta.expiresAt, count: saved.length, kind: meta.kind };
   }
 
+  /** One finished Reel → Instagram / YouTube Short (9:16) and, when wanted, a wide YouTube video (16:9), behind one QR code. */
+  async formats(file: Express.Multer.File | undefined, body: { title?: string; caption?: string; ytTitle?: string; ytDescription?: string; notes?: string; wide?: string }, covers?: Express.Multer.File[]) {
+    if (!file?.buffer?.length && !covers?.length) throw new BadRequestException('Nothing to send');
+    const made = !file?.buffer?.length ? [] : await inFormats(file.buffer, body.wide === '0' ? ['tall'] : ['tall', 'wide']).catch(e => { throw new BadRequestException((e as Error).message); });
+    this.cleanup();
+    const title = String(body.title || '').slice(0, 120);
+    const base = cleanName(title) || 'Reel';
+    const token = randomBytes(18).toString('base64url');
+    const dir = path.join(DIR, token);
+    fs.mkdirSync(dir, { recursive: true });
+    const files = made.map(m => {
+      const name = `${base} - ${m.format === 'tall' ? 'Instagram Reel + YouTube Short' : 'YouTube video 16x9'}.mp4`;
+      fs.copyFileSync(m.path, path.join(dir, name));
+      return { name, type: 'video/mp4', size: fs.statSync(m.path).size, label: m.format };
+    });
+    const now = Date.now();
+    const meta: HandoffMeta = {
+      token, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MS).toISOString(), kind: 'formats', title,
+      caption: String(body.caption || '').slice(0, 5000), files, notes: readNotes(body.notes),
+      ytTitle: String(body.ytTitle || title).slice(0, 100), ytDescription: String(body.ytDescription || '').slice(0, 5000), covers: this.saveCovers(dir, title, covers),
+    };
+    fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(meta, null, 2));
+    const urls = this.lanHosts().map(h => `${h}/handoff/${token}`);
+    const qr = urls[0] ? await QRCode.toString(urls[0], { type: 'svg', margin: 1, width: 260, errorCorrectionLevel: 'M' }) : null;
+    this.logger.log(`[Handoff] "${title}" ready in ${files.length} format(s)`);
+    return { token, urls, qr, expiresAt: meta.expiresAt, count: files.length + (meta.covers?.length || 0), kind: meta.kind, files: [...files, ...(meta.covers || [])] };
+  }
+
+  /** The separate cover pictures, next to the post's own files. The upload's name says which size it is (reel / post / wide). */
+  private saveCovers(dir: string, title: string, covers?: Express.Multer.File[]): HandoffMeta['covers'] {
+    const names: Record<string, string> = { reel: 'Cover 9x16', post: 'Cover 4x5', wide: 'YouTube thumbnail 16x9' };
+    const list = (covers || []).filter(f => /^image\/(jpeg|png)$/.test(f.mimetype)).map(f => ({ f, label: f.originalname.replace(/\.\w+$/, '') })).filter(x => names[x.label]);
+    if (!list.length) return undefined;
+    return list.map(({ f, label }) => {
+      const name = `${cleanName(title) || 'Post'} - ${names[label]}.${f.mimetype === 'image/png' ? 'png' : 'jpg'}`;
+      fs.writeFileSync(path.join(dir, name), f.buffer);
+      return { name, type: f.mimetype, size: f.size, label };
+    });
+  }
+
   meta(token: string): HandoffMeta {
     if (!TOKEN.test(token)) throw new NotFoundException('Link not found');
     const p = path.join(DIR, token, 'meta.json');
@@ -147,7 +197,7 @@ export class HandoffService {
 
   file(token: string, name: string) {
     const meta = this.meta(token);
-    const f = meta.files.find(x => x.name === name);
+    const f = [...meta.files, ...(meta.covers || [])].find(x => x.name === name);
     if (!f) throw new NotFoundException('File not found');
     return { path: path.join(DIR, token, f.name), type: f.type, size: f.size };
   }
