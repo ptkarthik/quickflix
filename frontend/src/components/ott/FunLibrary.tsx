@@ -1,9 +1,11 @@
 'use client';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Loader2, Play, Search, Square, Trash2, Upload, X } from 'lucide-react';
+import { Download, Loader2, Play, Scissors, Search, Smartphone, Square, Trash2, Upload, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { uploadLabel, uploadWithProgress } from '@/lib/upload';
-import { FunCatalog, FunItem, GiphyHit, MOODS, funFileUrl, startFunDownload } from '@/lib/fun';
+import { FunCatalog, FunItem, GiphyHit, MOODS, funFileUrl, isOwn, startFunDownload } from '@/lib/fun';
+import { PhonePack, call, downloadUrl, errorText } from '@/lib/library';
+import { ScanDialog } from '@/components/library/ScanDialog';
 import { ClipExport } from './ClipExport';
 
 interface DropJob { id: string; name: string; state: 'waiting' | 'running' | 'done' | 'error'; step: string; done: number; total: number; added: number; error?: string }
@@ -44,7 +46,7 @@ export function FunLibraryStatus({ cat, onChanged }: { cat: FunCatalog | null; o
  * Browse the library: sounds (▶ to listen) or animated stickers (hover to play), search, categories, add your own.
  * Picking an item calls onPick.
  */
-export function FunLibrary({ cat, kind, onPick = () => undefined, onClose = () => undefined, onChanged, page = false }: {
+export function FunLibrary({ cat, kind, onPick = () => undefined, onClose = () => undefined, onChanged, page = false, onCut }: {
   cat: FunCatalog | null;
   kind: 'sound' | 'sticker' | 'clip';
   onPick?: (it: FunItem) => void;
@@ -52,6 +54,8 @@ export function FunLibrary({ cat, kind, onPick = () => undefined, onClose = () =
   onChanged: () => void;
   /** the Library page (menu): shown in the page, not as a pop-up; browsing + managing only, nothing to "use" */
   page?: boolean;
+  /** Library page: open a video / sound in the cutter */
+  onCut?: (id: string) => void;
 }) {
   const [tab, setTab] = useState<'sound' | 'sticker' | 'clip' | 'giphy'>(kind);
   const [gq, setGq] = useState('');
@@ -73,7 +77,7 @@ export function FunLibrary({ cat, kind, onPick = () => undefined, onClose = () =
   const cats = useMemo(() => [...new Set(items.map(i => i.cat))].sort(), [items]);
   const shown = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const own = (i: FunItem) => i.source === 'mine' || i.source === 'giphy';
+    const own = isOwn;
     const unsorted = (i: FunItem) => own(i) && !MOODS.some(m => i.tags.includes(m.id));
     return items.filter(i => (!mineOnly || own(i)) && (!c || (c === UNSORTED ? unsorted(i) : i.cat === c)) && words.every(w => i.name.toLowerCase().includes(w) || i.tags.some(t => t.toLowerCase().includes(w))));
   }, [items, q, c, mineOnly]);
@@ -86,6 +90,21 @@ export function FunLibrary({ cat, kind, onPick = () => undefined, onClose = () =
     <label className={`${cls} flex h-5 w-5 cursor-pointer items-center justify-center rounded bg-black/70 ${pickedSet.has(it.id) ? '' : 'opacity-60 group-hover:opacity-100'}`} title="Tick to export" onClick={e => e.stopPropagation()}>
       <input type="checkbox" checked={pickedSet.has(it.id)} onChange={() => togglePick(it.id)} />
     </label>
+  );
+  /** one item straight to the phone (QR) or as a file */
+  const [pack, setPack] = useState<PhonePack | null>(null);
+  const [sending, setSending] = useState<string | null>(null);
+  const scan = async (id: string) => {
+    setSending(id); setErr(null);
+    try { setPack(await call<PhonePack>('/reels/fun/export/phone', { body: { ids: [id] } })); } catch (e) { setErr(errorText(e)); } finally { setSending(null); }
+  };
+  const itemTools = (it: FunItem, cls = '') => page && (
+    <div className={`flex shrink-0 items-center gap-2 text-slate-400 ${cls}`}>
+      <button onClick={() => scan(it.id)} disabled={!!sending} aria-label={`Scan ${it.name} to phone`} title="Scan to phone" className="text-pink-300 hover:text-white disabled:opacity-50">{sending === it.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Smartphone className="h-4 w-4" />}</button>
+      <button onClick={() => downloadUrl(`/reels/fun/export/file/${encodeURIComponent(it.id)}`)} aria-label={`Download ${it.name}`} title="Download" className="hover:text-white"><Download className="h-4 w-4" /></button>
+      {onCut && it.kind !== 'sticker' && <button onClick={() => onCut(it.id)} aria-label={`Cut ${it.name}`} title="Cut it into pieces" className="hover:text-white"><Scissors className="h-4 w-4" /></button>}
+      {isOwn(it) && <button onClick={() => { if (window.confirm(`Delete “${it.name}” from your library? This can’t be undone.`)) void remove(it.id); }} aria-label={`Delete ${it.name}`} title="Delete" className="hover:text-white"><Trash2 className="h-4 w-4" /></button>}
+    </div>
   );
   const hasClipsPicked = useMemo(() => (cat?.items || []).some(i => i.kind === 'clip' && pickedSet.has(i.id)), [cat, pickedSet]);
 
@@ -135,7 +154,7 @@ export function FunLibrary({ cat, kind, onPick = () => undefined, onClose = () =
     onChanged();
   };
   const moodOf = (it: FunItem) => MOODS.find(m => it.tags.includes(m.id))?.id || '';
-  const mine = (it: FunItem) => it.source === 'mine' || it.source === 'giphy';
+  const mine = isOwn;
   const moodSelect = (it: FunItem) => (
     <select value={moodOf(it)} onChange={e => setMood(it.id, e.target.value)} title="The AI uses this for moments with this mood (before the built-in ones)"
       className="max-w-full rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-[9px] text-slate-300">
@@ -180,10 +199,20 @@ export function FunLibrary({ cat, kind, onPick = () => undefined, onClose = () =
         onDrop={e => { e.preventDefault(); setDragging(false); dropFiles([...e.dataTransfer.files]); }}>
         {dragging && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-sky-950/80 text-base font-semibold text-sky-100">📥 Drop to add — sounds, sound packs, GIFs, meme videos, ZIPs…</div>}
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 p-3">
-          {tabBtn('sticker', `😂 Stickers (${cat?.counts.stickers ?? 0})`)}
-          {tabBtn('sound', `🔊 Sounds (${cat?.counts.sounds ?? 0})`)}
-          {tabBtn('clip', `🎬 Meme clips (${cat?.counts.clips ?? 0})`)}
-          {tabBtn('giphy', '🎞️ GIF search')}
+          {page ? (
+            <>
+              {tabBtn('clip', 'Videos')}
+              {tabBtn('sound', 'Sounds')}
+              {tabBtn('sticker', 'GIFs & stickers')}
+            </>
+          ) : (
+            <>
+              {tabBtn('sticker', `😂 Stickers (${cat?.counts.stickers ?? 0})`)}
+              {tabBtn('sound', `🔊 Sounds (${cat?.counts.sounds ?? 0})`)}
+              {tabBtn('clip', `🎬 Meme clips (${cat?.counts.clips ?? 0})`)}
+            </>
+          )}
+          {tabBtn('giphy', page ? 'GIPHY search' : '🎞️ GIF search')}
           <div className="relative ml-1 flex-1 min-w-40">
             <Search className="absolute left-2 top-2 w-3.5 h-3.5 text-slate-500" />
             <input autoFocus value={q} onChange={e => { setQ(e.target.value); setLimit(PAGE); }} placeholder={tab === 'sound' ? 'Search: boing, fail, drum, horn, game over…' : 'Search: laugh, skull, fire, heart, cry…'}
@@ -284,7 +313,7 @@ export function FunLibrary({ cat, kind, onPick = () => undefined, onClose = () =
               )}
             </div>
           )}
-          {tab !== 'giphy' && tab !== 'clip' && !shown.length && <p className="text-slate-500">{mineOnly && !items.some(i => i.source === 'mine' || i.source === 'giphy') ? 'Nothing of yours here yet — press 📥 Add files (or drag files onto this box).' : items.length ? 'Nothing matches.' : 'Nothing here yet — download the library first.'}</p>}
+          {tab !== 'giphy' && tab !== 'clip' && !shown.length && <p className="text-slate-500">{mineOnly && !items.some(isOwn) ? 'Nothing of yours here yet — press 📥 Add files (or drag files onto this box).' : items.length ? 'Nothing matches.' : 'Nothing here yet — download the library first.'}</p>}
           {tab === 'clip' && !items.length && (
             <p className="text-slate-400">No meme clips yet. Press <b>📥 Add files</b> (or drag onto this window) with a meme video or a long compilation of clips — the app cuts each clip out with its sound, and the AI names it and sorts it by mood. The smart edit then cuts your clips in after your strongest lines.</p>
           )}
@@ -302,8 +331,9 @@ export function FunLibrary({ cat, kind, onPick = () => undefined, onClose = () =
                     {it.secs ? <span className="absolute bottom-0.5 right-1 rounded bg-black/70 px-1 text-[9px]">{it.secs.toFixed(1)} s</span> : null}
                   </button>
                   <div className="truncate text-[10px] text-slate-300" title={it.name}>{it.name}</div>
+                  {itemTools(it, 'my-1')}
                   {mine(it) && moodSelect(it)}
-                  {mine(it) && <button onClick={() => remove(it.id)} className="absolute right-0.5 top-0.5 hidden rounded bg-black/70 p-0.5 text-slate-300 group-hover:block"><Trash2 className="w-3 h-3" /></button>}
+                  {!page && mine(it) && <button onClick={() => remove(it.id)} className="absolute right-0.5 top-0.5 hidden rounded bg-black/70 p-0.5 text-slate-300 group-hover:block"><Trash2 className="w-3 h-3" /></button>}
                 </div>
               ))}
             </div>
@@ -320,8 +350,9 @@ export function FunLibrary({ cat, kind, onPick = () => undefined, onClose = () =
                       : <img src={funFileUrl(it.id, true)} alt={it.name} loading="lazy" className="h-full w-full object-contain" />}
                   </button>
                   <div className="truncate text-center text-[9px] text-slate-500">{it.name}</div>
+                  {itemTools(it, 'my-1 justify-center')}
                   {mine(it) && moodSelect(it)}
-                  {mine(it) && <button onClick={() => remove(it.id)} className="absolute right-0.5 top-0.5 hidden rounded bg-black/70 p-0.5 text-slate-300 group-hover:block"><Trash2 className="w-3 h-3" /></button>}
+                  {!page && mine(it) && <button onClick={() => remove(it.id)} className="absolute right-0.5 top-0.5 hidden rounded bg-black/70 p-0.5 text-slate-300 group-hover:block"><Trash2 className="w-3 h-3" /></button>}
                 </div>
               ))}
             </div>
@@ -338,7 +369,8 @@ export function FunLibrary({ cat, kind, onPick = () => undefined, onClose = () =
                     <div className="truncate text-[9px] text-slate-500">{it.cat} · {it.license}</div>
                   </div>
                   {mine(it) && moodSelect(it)}
-                  {mine(it) && <button onClick={() => remove(it.id)} className="text-slate-500 hover:text-white"><Trash2 className="w-3 h-3" /></button>}
+                  {itemTools(it)}
+                  {!page && mine(it) && <button onClick={() => remove(it.id)} className="text-slate-500 hover:text-white"><Trash2 className="w-3 h-3" /></button>}
                   {!page && <button onClick={() => { audio.current?.pause(); onPick(it); }} className="rounded bg-pink-600 px-2 py-0.5 font-semibold text-white hover:bg-pink-700">Use</button>}
                 </div>
               ))}
@@ -350,6 +382,7 @@ export function FunLibrary({ cat, kind, onPick = () => undefined, onClose = () =
           Upload your own sounds / GIFs and the AI sorts them by mood for you. · Built-in sounds are made in this app · other sounds: Kenney.nl (CC0, free for anything) · animated emoji: Google Noto (CC BY 4.0 — the credit is added to your caption automatically).
           No meme clips from films/TV — add your own only if you have the rights.
         </div>
+        {pack && <ScanDialog pack={pack} onClose={() => setPack(null)} />}
       </div>
     </div>
   );

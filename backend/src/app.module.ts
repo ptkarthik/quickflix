@@ -1,4 +1,5 @@
 import { HandoffModule } from './handoff/handoff.module';
+import { LibraryModule } from './library/library.module';
 import { CharactersModule } from './characters/characters.module';
 import { InspirationModule } from './inspiration/inspiration.module';
 import { ReadyModule } from './ready/ready.module';
@@ -54,6 +55,7 @@ import { MediaModule } from './media/media.module';
     TrendsModule,
     ReadyModule,
     HandoffModule,
+    LibraryModule,
     CharactersModule,
     InspirationModule,
     ServeStaticModule.forRoot({

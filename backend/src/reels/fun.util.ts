@@ -17,11 +17,17 @@ export interface FunItem {
   tags: string[];
   /** file name inside the library folder */
   file: string;
-  source: 'synth' | 'kenney' | 'noto' | 'mine' | 'giphy' | 'freesound';
+  /** free = found with the free media finder (Library → Find free media) */
+  source: 'synth' | 'kenney' | 'noto' | 'mine' | 'giphy' | 'freesound' | 'free';
   license: string;
+  /** the line that must go into the caption when this is used (CC BY / CC BY-SA items) */
+  credit?: string;
   /** length in seconds (clips) */
   secs?: number;
 }
+
+/** Items you added yourself (uploads, cuts, GIPHY picks, free finds): yours to rename, sort and delete, and used before the built-in ones. */
+export const isOwn = (x: { source: string }) => x.source === 'mine' || x.source === 'giphy' || x.source === 'free';
 
 export const MOOD_IDS = ['laugh', 'shock', 'cringe', 'sad', 'hype', 'love', 'thinking', 'annoyed', 'scary', 'win', 'fail', 'boring', 'money', 'angry'] as const;
 export type Mood = (typeof MOOD_IDS)[number];

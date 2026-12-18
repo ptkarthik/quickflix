@@ -7,6 +7,8 @@ import { CharDesign, CharSlide, CharacterProfile, CriticNote, imgUrl } from '@/l
 import { LayoutSlide, SwipeCue } from './SlideLayouts';
 import { CoverArt, DOMAINS, type CoverContent, type CoverSpec } from '@/covers';
 import { SignatureCard, useSignature } from '../ott/ReelSignature';
+import { OutroSlide } from '../ott/OttSlides';
+import { resolveBackdrop } from '../ott/SlideDesigns';
 
 export const SLIDE_W = 1080;
 export const SLIDE_H = 1350;
@@ -83,6 +85,15 @@ function Verdict({ praised, criticised, color, accent, font }: { praised: string
 export const CharSlideView = React.forwardRef<HTMLDivElement, { slide: CharSlide; design: CharDesign; theme: PostTheme; x: SlideExtras }>(
   function CharSlideView({ slide, design, theme, x }, ref) {
     if (slide.kind) return <CharSpecialSlide ref={ref} slide={slide} design={design} theme={theme} x={x} />;
+    // the ending in one of the desks' ending designs: your question as the main line, your follow line as the second
+    if (slide.id === 'end' && slide.outro) {
+      return (
+        <div ref={ref}>
+          <OutroSlide design={slide.outro} backdrop={slide.outroBg || resolveBackdrop('auto', `${x.profile.character}|${slide.outro}`, 'outro')}
+            line={slide.heading} sub={slide.body} brand={{ handle: x.handle, accent: theme.accent }} theme={theme} />
+        </div>
+      );
+    }
     // a template other than the design's own layout (not for the critics / verdict / actor slides)
     if (slide.layout && slide.layout !== 'standard' && !['critics', 'verdict', 'actor'].includes(slide.id)) return <LayoutSlide ref={ref} slide={slide} design={design} theme={theme} x={x} />;
     if (slide.id === 'cover' && x.coverLib) return <CoverArt ref={ref} spec={x.coverLib.spec} domain={DOMAINS.character} c={{ ...x.coverLib.c, swipe: !!x.swipe }} />;

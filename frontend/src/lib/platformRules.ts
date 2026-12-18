@@ -88,11 +88,14 @@ export async function checkPost(o: { target: PostTarget; files: Blob[]; caption:
       if (tags > 5) add('stop', `${tags} hashtags — Instagram allows 5 per post / Reel.`, 'Keep your best 5 hashtags.');
       else add('ok', `${tags} hashtag${tags === 1 ? '' : 's'} (Instagram allows 5).`);
       if (caption.length > 2200) add('stop', `Caption is ${caption.length} characters — Instagram cuts it at 2,200.`, 'Shorten the caption.');
+      else add('ok', `Caption is ${caption.length.toLocaleString('en-IN')} characters (Instagram allows 2,200).`);
       const at = mentionsIn(caption);
       if (at > 20) add('stop', `${at} @mentions — Instagram allows 20.`, 'Tag fewer accounts.');
+      else if (at > 0) add('ok', `${at} @mention${at === 1 ? '' : 's'} (Instagram allows 20).`);
     }
     if (target === 'instagram-post' && !video) {
       if (files.length > 20) add('stop', `${files.length} slides — a carousel takes 20.`, 'Untick some slides.');
+      else add('ok', files.length === 1 ? '1 picture — a single post.' : `${files.length} slides (an Instagram carousel takes up to 20).`);
       const sz = await imageSize(files[0]);
       if (sz) {
         const r = sz.w / sz.h;

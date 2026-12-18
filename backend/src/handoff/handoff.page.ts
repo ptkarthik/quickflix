@@ -148,6 +148,7 @@ function packPage(m: HandoffMeta): string {
     const media = f.type.startsWith('video/')
       ? `<video src="${src}#t=0.1" controls playsinline preload="metadata"></video>`
       : f.type.startsWith('image/') ? `<img src="${src}" alt="" loading="lazy">`
+        : f.type.startsWith('text/') ? `<a href="${src}" style="color:#a5b4fc">📝 Read</a>`
         : `<audio src="${src}" controls preload="none"></audio>`;
     return `<div class="item">${media}<div class="row"><span class="nm">${esc(f.name)}</span><span class="muted">${mb(f.size)}</span></div>
 <div class="row"><a class="mini save" href="${src}?dl=1" download="${esc(f.name)}">⬇️ Save</a><button class="mini share" data-i="${i}" hidden>📲 Share</button></div></div>`;

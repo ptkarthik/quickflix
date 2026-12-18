@@ -1,9 +1,10 @@
-import { Body, Controller, Delete, Get, Header, Param, Post, Query, Res, StreamableFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, Post, Query, Req, Res, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import * as fs from 'node:fs';
 import { HandoffService } from './handoff.service';
 import { handoffPage } from './handoff.page';
+import { sendFile } from './send-file';
 
 /** "Send to phone": pick up a finished post on your phone, post it from the Instagram app with Instagram's music. */
 @Controller('handoff')
@@ -42,10 +43,9 @@ export class HandoffController {
   }
 
   @Get(':token/f/:name')
-  file(@Param('token') token: string, @Param('name') name: string, @Query('dl') dl: string | undefined, @Res({ passthrough: true }) res: Response) {
+  file(@Param('token') token: string, @Param('name') name: string, @Query('dl') dl: string | undefined, @Req() req: Request, @Res() res: Response) {
     const f = this.handoff.file(token, name);
-    res.set({ 'Content-Type': f.type, 'Content-Length': String(f.size), 'Cache-Control': 'private, max-age=3600', ...(dl ? { 'Content-Disposition': `attachment; filename="${name}"` } : {}) });
-    return new StreamableFile(fs.createReadStream(f.path));
+    sendFile(req, res, f.path, f.type, dl ? { name } : {});
   }
 
   @Delete(':token')

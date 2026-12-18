@@ -6,9 +6,9 @@ import * as path from 'node:path';
 import { unzipSync } from 'fflate';
 import { OttAiService } from '../ott/ott-ai.service';
 import { Upload, placeUpload } from './upload.util';
-import { ExportFile, exportFolder, exportName, fixName, writeZip } from './zip.util';
+import { ExportFile, PACK_MANIFEST, PackEntry, exportFolder, exportName, fixName, readManifest, writeZip } from './zip.util';
 import {
-  FunItem, GiphyHit, KENNEY_PACKS, MOOD_IDS, Mood, NOTO_API, NotoIcon, SOUND_MOODS, STICKER_MOODS, SYNTH,
+  FunItem, isOwn, GiphyHit, KENNEY_PACKS, MOOD_IDS, Mood, NOTO_API, NotoIcon, SOUND_MOODS, STICKER_MOODS, SYNTH,
   FREESOUND_QUERIES, GIF_QUERIES, PACK_PROMPT, TAG_PROMPT, clipPieces, clipStoreArgs, dropRoute, packPieces, parseBlacks, parseScenes, parseSilences, readPackTags, freesoundHits, giphyHits, kenneyEntry, matchingHits, notoEntry, notoGifUrl, stickerArgs, synthArgs,
 } from './fun.util';
 
@@ -25,6 +25,9 @@ export interface DropJob { id: string; name: string; state: 'waiting' | 'running
 const CATALOG = path.join(DIR, 'catalog.json');
 const SOUND_EXT = ['.mp3', '.ogg', '.wav', '.m4a', '.aac', '.opus', '.flac'];
 const STICKER_EXT = ['.gif', '.png', '.jpg', '.jpeg', '.webp', '.webm', '.mp4', '.mov'];
+
+/** A finished file (cut, or found in the free media finder) to put in the library as it is. */
+export interface ReadyFile { src: string; kind: 'clip' | 'sound' | 'sticker'; name: string; cat: string; license: string; source?: FunItem['source']; credit?: string; secs?: number; mood?: string; tags?: string[]; id?: string }
 
 export interface FunStatus { state: 'idle' | 'running' | 'done' | 'error'; step: string; done: number; total: number; error?: string }
 
@@ -127,8 +130,8 @@ export class FunService {
       // your own uploads / GIPHY picks tagged with a mood come first, so the AI uses them before the built-in ones
       moods: MOOD_IDS.map(m => {
         // your uploads first, then the real recorded Indian sounds (Freesound), then the built-in ones
-        const rank = (x: FunItem) => (x.source === 'mine' || x.source === 'giphy' ? 0 : 1);
-        const mine = items.filter(x => (x.source === 'mine' || x.source === 'giphy' || x.source === 'freesound') && x.tags.includes(m)).sort((a, b) => rank(a) - rank(b));
+        const rank = (x: FunItem) => (isOwn(x) ? 0 : 1);
+        const mine = items.filter(x => (isOwn(x) || x.source === 'freesound') && x.tags.includes(m)).sort((a, b) => rank(a) - rank(b));
         return {
           id: m,
           stickers: [...mine.filter(x => x.kind === 'sticker').map(x => x.id), ...(STICKER_MOODS[m] || []).map(cp => `e-${cp}`)],
@@ -147,13 +150,13 @@ export class FunService {
    * Library items to export, numbered in the order given: "01 - Name.mp4" (+ "01 - Name (sound).mp3", a clip's sound,
    * when asked). Pick by ids (anything you ticked: clips, sounds, GIFs, stickers) or by group (in the order they were cut).
    */
-  exportFiles(sel: { ids?: string[]; group?: string }, withSounds: boolean): ExportFile[] {
+  private listExport(sel: { ids?: string[]; group?: string }, withSounds: boolean): Array<ExportFile & { item: FunItem }> {
     const all = this.load();
     const byId = new Map(all.map(x => [x.id, x]));
     const list = (sel.ids?.length
       ? [...new Set(sel.ids)].map(id => byId.get(id)).filter((x): x is FunItem => !!x)
-      : all.filter(x => x.source === 'mine' && (x.kind === 'clip' || x.kind === 'sound') && (sel.group === '*' ? x.kind === 'clip' : x.cat === sel.group)).sort((a, b) => a.id.localeCompare(b.id)))
-      .filter(x => fs.existsSync(path.join(DIR, x.file)))
+      : all.filter(x => isOwn(x) && (x.kind === 'clip' || x.kind === 'sound') && (sel.group === '*' ? x.kind === 'clip' : x.cat === sel.group)).sort((a, b) => a.id.localeCompare(b.id)))
+      .filter(x => fs.existsSync(path.join(DIR, x.file)) || x.source === 'noto')
       .slice(0, 1000);
     // one folder per source — the video / pack it was cut from ("15+ Trending Sound Effects"), "My uploads", "Stickers"…
     // a clip's sound goes in the clip's folder
@@ -165,31 +168,80 @@ export class FunService {
     const groups = new Map<string, FunItem[]>();
     for (const x of list) groups.set(folderOf(x), [...(groups.get(folderOf(x)) || []), x]);
     const TYPE: Record<string, string> = { mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', png: 'image/png', gif: 'image/gif', jpg: 'image/jpeg', webp: 'image/webp' };
-    const out: ExportFile[] = [];
+    const out: Array<ExportFile & { item: FunItem }> = [];
     for (const [folder, items] of groups) {
       // numbered inside each folder, in the order you picked them
       const width = Math.max(2, String(items.length).length);
       items.forEach((x, i) => {
         const ext = path.extname(x.file).slice(1).toLowerCase() || 'bin';
         const name = exportName(i + 1, fixName(x.name), ext, width);
-        out.push({ src: path.join(DIR, x.file), folder, name, path: `${folder}/${name}`, type: TYPE[ext] || 'application/octet-stream', label: fixName(x.name) });
+        out.push({ src: path.join(DIR, x.file), folder, name, path: `${folder}/${name}`, type: TYPE[ext] || 'application/octet-stream', label: fixName(x.name), item: x });
         const snd = x.kind === 'clip' && withSounds ? byId.get(FunService.clipSoundId(x.id)) : null;
         if (snd && fs.existsSync(path.join(DIR, snd.file))) {
           const sn = exportName(i + 1, `${fixName(x.name)} (sound)`, 'mp3', width);
-          out.push({ src: path.join(DIR, snd.file), folder, name: sn, path: `${folder}/${sn}`, type: 'audio/mpeg', label: `${fixName(x.name)} — sound` });
+          out.push({ src: path.join(DIR, snd.file), folder, name: sn, path: `${folder}/${sn}`, type: 'audio/mpeg', label: `${fixName(x.name)} — sound`, item: snd });
         }
       });
     }
     return out;
   }
 
+  /**
+   * The same list as files every phone can open: animated stickers become real GIFs (the library keeps them as WebM),
+   * OGG / WAV sounds become MP3. Converted copies are kept, so the next export is instant.
+   */
+  async exportFiles(sel: { ids?: string[]; group?: string }, withSounds: boolean): Promise<Array<ExportFile & { item: FunItem }>> {
+    const list = this.listExport(sel, withSounds);
+    const dir = path.join(DIR, 'phone');
+    fs.mkdirSync(dir, { recursive: true });
+    const swap = (f: ExportFile, ext: string, type: string, src: string) => { f.name = f.name.replace(/\.[^.]+$/, `.${ext}`); f.path = `${f.folder}/${f.name}`; f.type = type; f.src = src; };
+    const ok: boolean[] = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < list.length) {
+        const i = next++;
+        const f = list[i];
+        try {
+          if (!fs.existsSync(f.src)) await this.file(f.item.id); // an animated emoji that isn't on this computer yet
+          const ext = path.extname(f.src).toLowerCase();
+          if (ext === '.webm' && FFMPEG) {
+            const out = path.join(dir, `${f.item.id}.gif`);
+            if (!fs.existsSync(out)) await this.convert(out, o => ['-c:v', 'libvpx-vp9', '-i', f.src, '-an', '-filter_complex',
+              '[0:v]fps=15,split[a][b];[a]palettegen=reserve_transparent=1[p];[b][p]paletteuse=alpha_threshold=128[v]', '-map', '[v]', '-loop', '0', o]);
+            swap(f, 'gif', 'image/gif', out);
+          } else if ((ext === '.ogg' || ext === '.wav') && FFMPEG) {
+            const out = path.join(dir, `${f.item.id}.mp3`);
+            if (!fs.existsSync(out)) await this.convert(out, o => ['-i', f.src, '-vn', '-ac', '2', '-ar', '48000', '-b:a', '192k', o]);
+            swap(f, 'mp3', 'audio/mpeg', out);
+          }
+          ok[i] = true;
+        } catch (e) { this.logger.warn(`[Fun] export ${f.item.id}: ${(e as Error).message}`); }
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    return list.filter((_, i) => ok[i]);
+  }
+
+  /** Written next to its final name first, so a half-made file is never taken for a finished one. */
+  private async convert(out: string, args: (tmp: string) => string[]) {
+    const tmp = out.replace(/(\.[^.]+)$/, `.${crypto.randomBytes(3).toString('hex')}.part$1`);
+    try {
+      await this.ffmpeg(['-hide_banner', '-loglevel', 'error', '-y', ...args(tmp)], 120000);
+      fs.renameSync(tmp, out);
+    } finally { fs.rmSync(tmp, { force: true }); }
+  }
+
   /** The export as one ZIP (a temporary file — delete it after sending). */
   async exportZip(sel: { ids?: string[]; group?: string }, withSounds: boolean, title?: string): Promise<{ path: string; name: string; count: number }> {
-    const files = this.exportFiles(sel, withSounds);
+    const files = await this.exportFiles(sel, withSounds);
     if (!files.length) throw new NotFoundException('Nothing to export — pick some items first.');
     fs.mkdirSync(path.join(DIR, 'tmp'), { recursive: true });
     const out = path.join(DIR, 'tmp', `export-${crypto.randomBytes(4).toString('hex')}.zip`);
-    await writeZip(out, files.map(f => ({ src: f.src, name: f.path })));
+    // names, groups, moods and licences travel along: add this ZIP to a library (here or on another computer) and everything is as it was
+    const manifest = `${out}.json`;
+    const entries: PackEntry[] = files.map(f => ({ path: f.path, id: f.item.id, kind: f.item.kind, name: f.item.name, cat: f.item.cat, tags: f.item.tags, license: f.item.license, source: f.item.source, credit: f.item.credit, secs: f.item.secs }));
+    fs.writeFileSync(manifest, JSON.stringify({ app: 'cineai-library', version: 1, items: entries }, null, 1));
+    try { await writeZip(out, [...files.map(f => ({ src: f.src, name: f.path })), { src: manifest, name: PACK_MANIFEST }]); } finally { fs.rmSync(manifest, { force: true }); }
     const base = (title || (sel.group === '*' ? 'My clips' : sel.group?.replace(/^(Clips|Pack): /, '')) || 'library-export').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 60) || 'library-export';
     return { path: out, name: `${base}.zip`, count: files.length };
   }
@@ -399,6 +451,107 @@ export class FunService {
     }
   }
 
+  /* ───────────── finished files: cuts and free finds ───────────── */
+
+  /** Puts finished files in the library as they are (nothing is cut or shortened). Returns the new items. */
+  async addReady(files: ReadyFile[], onEach?: (done: number) => void): Promise<FunItem[]> {
+    if (!FFMPEG) throw new ServiceUnavailableException('ffmpeg is not installed.');
+    for (const d of [SOUNDS, STICKERS, CLIPS]) fs.mkdirSync(d, { recursive: true });
+    const added: FunItem[] = [];
+    const stamp = crypto.randomBytes(3).toString('hex');
+    for (const [i, f] of files.entries()) {
+      const id = f.id && /^[\w-]{3,90}$/.test(f.id) ? f.id : `${f.kind === 'clip' ? 'c' : 'm'}-${stamp}${String(i + 1).padStart(3, '0')}`;
+      const moods = [...new Set([f.mood || '', ...(f.tags || [])])].filter(t => (MOOD_IDS as readonly string[]).includes(t)).slice(0, 1);
+      const it: FunItem = {
+        id, kind: f.kind, name: (f.name || 'My file').slice(0, 60), cat: f.cat.slice(0, 80) || 'My uploads',
+        tags: [...new Set(['mine', ...(f.kind === 'clip' ? ['clip'] : []), ...(f.tags || []).filter(t => !(MOOD_IDS as readonly string[]).includes(t)).map(t => String(t).slice(0, 40)).slice(0, 20), ...moods])],
+        file: '', source: f.source || 'mine', license: f.license, credit: f.credit || undefined, secs: f.secs ? +f.secs.toFixed(2) : undefined,
+      };
+      try {
+        if (f.kind === 'clip') {
+          it.file = `clips/${id}.mp4`;
+          fs.copyFileSync(f.src, path.join(DIR, it.file));
+          const at = Math.max(0, (f.secs || 1) / 2);
+          await this.ffmpeg(['-hide_banner', '-loglevel', 'error', '-y', '-ss', at.toFixed(2), '-i', f.src, '-frames:v', '1', '-vf', 'scale=256:-2', path.join(CLIPS, `${id}.thumb.png`)]);
+        } else if (f.kind === 'sound') {
+          it.file = `sounds/${id}.mp3`;
+          await this.levelSound(f.src, path.join(DIR, it.file));
+        } else {
+          const still = /\.(png|jpe?g)$/i.test(f.src);
+          it.file = `stickers/${id}.${still ? 'png' : 'webm'}`;
+          const out = path.join(DIR, it.file);
+          if (still) await this.ffmpeg(['-hide_banner', '-loglevel', 'error', '-y', '-i', f.src, '-vf', "scale='min(640,iw)':-2", '-frames:v', '1', out]);
+          else await this.ffmpeg(['-hide_banner', '-loglevel', 'error', '-y', '-i', f.src, '-t', '30', '-vf', "fps=24,scale='trunc(min(640,iw)/2)*2':-2:flags=lanczos,format=yuva420p",
+            '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', '34', '-deadline', 'good', '-cpu-used', '4', '-an', out], 240000);
+          await this.ffmpeg(['-hide_banner', '-loglevel', 'error', '-y', '-i', f.src, '-vf', 'scale=128:-2', '-frames:v', '1', path.join(STICKERS, `${id}.thumb.png`)]);
+        }
+      } catch (e) { this.logger.warn(`[Fun] add "${f.name}": ${(e as Error).message}`); onEach?.(i + 1); continue; }
+      this.upsert([it]);
+      added.push(it);
+      onEach?.(i + 1);
+    }
+    for (const it of added) if (it.kind === 'clip') await this.clipSound(it).catch(() => null);
+    return added;
+  }
+
+  /** In the background: the AI listens to / looks at new items and gives each a mood (and a name when it only has a number). Without AI nothing changes. */
+  async sortItems(items: FunItem[], fileName: string, rename: boolean) {
+    if (!process.env.GEMINI_API_KEY || !items.length) return;
+    const work = fs.mkdtempSync(path.join(DIR, 'work-'));
+    const keepMood = (x: FunItem) => x.tags.some(t => (MOOD_IDS as readonly string[]).includes(t));
+    const apply = (id: string, t: { name: string; mood: Mood | '' } | null | undefined) => {
+      const it = this.load().find(x => x.id === id);
+      if (!it || !t) return;
+      if (rename && t.name) it.name = t.name;
+      if (t.mood && !keepMood(it)) it.tags.push(t.mood);
+      const snd = it.kind === 'clip' ? this.load().find(x => x.id === FunService.clipSoundId(it.id)) : undefined;
+      if (snd) { snd.name = it.name; snd.tags = [...it.tags.filter(x => x !== 'clip'), 'fromclip']; }
+    };
+    try {
+      for (const it of items.filter(x => x.kind === 'sticker').slice(0, 30)) apply(it.id, await this.autoTag(path.join(STICKERS, `${it.id}.thumb.png`), 'picture', fileName).catch(() => null));
+      const heard = items.filter(x => x.kind !== 'sticker');
+      for (let b = 0; b < heard.length; b += 15) {
+        const batch: Array<{ id: string; file: string; secs: number }> = [];
+        for (const [j, it] of heard.slice(b, b + 15).entries()) {
+          const small = path.join(work, `${b + j}.mp3`);
+          try {
+            await this.ffmpeg(['-hide_banner', '-loglevel', 'error', '-y', '-i', path.join(DIR, it.file), '-vn', '-t', '20', '-ac', '1', '-ar', '16000', '-b:a', '32k', small]);
+            const secs = (await this.probe(small)).duration;
+            if (secs) batch.push({ id: it.id, file: small, secs });
+          } catch { /* no sound in it */ }
+        }
+        if (!batch.length) continue;
+        const tags = await this.tagPack(batch, fileName).catch(e => { this.logger.warn(`[Fun] sorting: ${(e as Error).message.slice(0, 100)}`); return null; });
+        batch.forEach((x, j) => apply(x.id, tags?.[j]));
+      }
+      this.save();
+    } finally { fs.rmSync(work, { recursive: true, force: true }); }
+  }
+
+  /** A ZIP exported from this library: everything comes back with its name, group, mood and licence. */
+  private async importPack(job: DropJob, entries: Record<string, Uint8Array>, list: PackEntry[]) {
+    const work = fs.mkdtempSync(path.join(DIR, 'work-'));
+    try {
+      const have = new Map(this.load().map(x => [x.id, x]));
+      const clips = new Set(list.filter(x => x.kind === 'clip').map(x => x.id));
+      const ready: ReadyFile[] = [];
+      let known = 0;
+      for (const [i, x] of list.entries()) {
+        const data = entries[x.path];
+        if (!data?.length || (x.id.endsWith('-snd') && clips.has(x.id.slice(0, -4)))) continue; // a clip makes its own sound again
+        const old = have.get(x.id);
+        if (old && fs.existsSync(path.join(DIR, old.file))) { known++; continue; }
+        const src = path.join(work, `${i}${path.extname(x.path).toLowerCase().replace(/[^.a-z0-9]/g, '')}`);
+        fs.writeFileSync(src, data);
+        ready.push({ src, kind: x.kind, name: x.name, cat: x.cat, license: x.license, source: x.source === 'giphy' || x.source === 'free' ? x.source : 'mine', credit: x.credit, secs: x.secs, tags: x.tags, id: x.id });
+      }
+      job.total = ready.length;
+      job.step = 'Putting everything back…';
+      job.added = (await this.addReady(ready, n => { job.done = n; })).length;
+      job.step = `${job.added} item(s) added with their names and moods${known ? ` · ${known} already in your library` : ''}`;
+    } finally { fs.rmSync(work, { recursive: true, force: true }); }
+  }
+
   /* ───────────── storage: drop any file, the app sorts it ───────────── */
 
   dropStatus() {
@@ -452,6 +605,8 @@ export class FunService {
     if (route === 'reject') throw new Error(`This file ${why}.`);
     if (route === 'zip') {
       const entries = unzipSync(new Uint8Array(fs.readFileSync(src)));
+      const pack = readManifest(entries[PACK_MANIFEST]);
+      if (pack) return this.importPack(job, entries, pack);
       let n = 0;
       for (const [name, data] of Object.entries(entries)) {
         const e = path.extname(name).toLowerCase();
@@ -650,7 +805,7 @@ export class FunService {
     }
     const it: FunItem = {
       id, kind: 'sound', name: clip.name, cat: 'Sounds from my clips', tags: [...clip.tags.filter(t => t !== 'clip'), 'fromclip'],
-      file: rel, source: 'mine', license: clip.license, secs: undefined,
+      file: rel, source: clip.source, license: clip.license, credit: clip.credit, secs: undefined,
     };
     this.upsert([it]);
     return it;
@@ -673,7 +828,7 @@ export class FunService {
 
   /** One of YOUR sounds for this mood (uploads, packs, sounds from your clips) — null when you have none for it. */
   soundFor(mood: Mood, used: Set<string>): string | null {
-    const all = this.load().filter(x => x.kind === 'sound' && x.source === 'mine' && x.tags.includes(mood) && fs.existsSync(path.join(DIR, x.file)));
+    const all = this.load().filter(x => x.kind === 'sound' && (x.source === 'mine' || x.source === 'free') && x.tags.includes(mood) && fs.existsSync(path.join(DIR, x.file)));
     if (!all.length) return null;
     const fresh = all.filter(x => !used.has(x.id));
     const list = fresh.length ? fresh : all;
@@ -777,7 +932,7 @@ export class FunService {
   /** Rename one of your items / choose the mood the AI uses it for ('' = none). */
   updateMine(id: string, patch: { mood?: unknown; name?: unknown }) {
     const it = this.load().find(x => x.id === id);
-    if (!it || (it.source !== 'mine' && it.source !== 'giphy')) throw new NotFoundException('Only your own items can be changed.');
+    if (!it || !isOwn(it)) throw new NotFoundException('Only your own items can be changed.');
     if (typeof patch.name === 'string' && patch.name.trim()) it.name = patch.name.trim().slice(0, 60);
     if (typeof patch.mood === 'string') {
       it.tags = it.tags.filter(t => !(MOOD_IDS as readonly string[]).includes(t));
@@ -852,7 +1007,7 @@ export class FunService {
    * one Reel from showing the same GIF twice. Returns the library id, or null when nothing was found.
    */
   async gifFor(mood: Mood, phrase: string | undefined, used: Set<string>, n: number, toneQueries?: string[]): Promise<string | null> {
-    const mine = this.load().filter(x => x.kind === 'sticker' && (x.source === 'mine' || x.source === 'giphy') && x.tags.includes(mood) && !used.has(x.id) && x.file.endsWith('.webm'));
+    const mine = this.load().filter(x => x.kind === 'sticker' && isOwn(x) && x.tags.includes(mood) && !used.has(x.id) && x.file.endsWith('.webm'));
     if (mine.length) { const it = mine[n % mine.length]; used.add(it.id); return it.id; }
     if (!process.env.GIPHY_API_KEY) return null;
     // the Reel's tone decides the searches (an emotional film gets moved / respectful reactions, not comedy)
@@ -896,7 +1051,8 @@ export class FunService {
 
   removeMine(id: string) {
     const it = this.load().find(x => x.id === id);
-    if (!it || (it.source !== 'mine' && it.source !== 'giphy')) throw new NotFoundException('Only your own uploads can be removed.');
+    if (!it || !isOwn(it)) throw new NotFoundException('Only your own uploads can be removed.');
+    for (const ext of ['gif', 'mp3']) fs.rmSync(path.join(DIR, 'phone', `${id}.${ext}`), { force: true });
     fs.rmSync(path.join(DIR, it.file), { force: true });
     fs.rmSync(path.join(DIR, it.file.replace(/\.(webm|png|mp4)$/, '.thumb.png')), { force: true });
     const snd = it.kind === 'clip' ? this.load().find(x => x.id === FunService.clipSoundId(id)) : undefined;

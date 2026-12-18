@@ -91,3 +91,24 @@ export interface ExportFile { src: string; folder: string; name: string; /** fol
 export function exportFolder(name: string): string {
   return (name || 'Files').normalize('NFC').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).replace(/[. ]+$/, '') || 'Files';
 }
+
+/** Inside an exported library ZIP: what each file is, so importing it again keeps names, groups, moods and licences. */
+export const PACK_MANIFEST = 'library.json';
+export interface PackEntry { path: string; id: string; kind: 'clip' | 'sound' | 'sticker'; name: string; cat: string; tags: string[]; license: string; source: string; credit?: string; secs?: number }
+/** The list in a library ZIP (null when the ZIP isn't one of ours). Every field is checked — the file could come from anywhere. */
+export function readManifest(data?: Uint8Array): PackEntry[] | null {
+  if (!data?.length) return null;
+  try {
+    const j = JSON.parse(Buffer.from(data).toString('utf8')) as { app?: unknown; items?: unknown };
+    if (j.app !== 'cineai-library' || !Array.isArray(j.items)) return null;
+    const str = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : '');
+    return (j.items as Array<Record<string, unknown>>).slice(0, 5000).flatMap(x => {
+      const kind = x?.kind;
+      if ((kind !== 'clip' && kind !== 'sound' && kind !== 'sticker') || typeof x.path !== 'string' || !/^[\w-]{3,90}$/.test(str(x.id, 100))) return [];
+      return [{
+        path: x.path, id: str(x.id, 90), kind, name: str(x.name, 60) || 'Imported', cat: str(x.cat, 80) || 'Imported', tags: Array.isArray(x.tags) ? x.tags.filter((t): t is string => typeof t === 'string').slice(0, 30) : [],
+        license: str(x.license, 300) || 'Your own file — make sure you have the rights', source: str(x.source, 20), credit: str(x.credit, 300) || undefined, secs: Number.isFinite(Number(x.secs)) && Number(x.secs) > 0 ? Number(x.secs) : undefined,
+      }];
+    });
+  } catch { return null; }
+}

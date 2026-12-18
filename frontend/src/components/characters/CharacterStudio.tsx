@@ -1,5 +1,6 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- TMDB thumbnails */
+import { BACKDROPS, OUTRO_DESIGNS } from '../ott/SlideDesigns';
 import { PlatformBar, type ReelTarget } from '@/components/share/PlatformBar';
 import { pictureLoads } from '@/lib/snapshot';
 import { specById, type CoverContent } from '@/covers';
@@ -87,7 +88,7 @@ export function CharacterStudio({ kind, id, personId, character }: { kind: 'movi
       const fresh = buildSlides(p, handle, pr);
       if (!keepLook || !prev.length) { storyOn.current = new Set(fresh.filter(x => x.on).map(x => x.id)); return fresh; }
       // a rewrite keeps your order, your own slides, pictures, positions and which slides are on — only the words change
-      const kept = prev.map(o => { const f = fresh.find(x => x.id === o.id); return f ? { ...f, on: o.on, image: o.image, posY: o.posY, layout: o.layout, image2: o.image2 } : o; });
+      const kept = prev.map(o => { const f = fresh.find(x => x.id === o.id); return f ? { ...f, on: o.on, image: o.image, posY: o.posY, layout: o.layout, image2: o.image2, outro: o.outro, outroBg: o.outroBg } : o; });
       return [...kept, ...fresh.filter(f => !prev.some(o => o.id === f.id))];
     });
     setChecked(read(`charStudio.checked.${p.key}`, false));
@@ -194,7 +195,7 @@ export function CharacterStudio({ kind, id, personId, character }: { kind: 'movi
     if (layout === 'turn' && !slide.image2) {
       const pool = [...(charPics?.photos.filter(x => x.inFilm).map(x => x.ref) || []), ...(profile?.images.stills || [])];
       setSlide({ layout, image2: pool.find(r => r !== slide.image) || slide.image });
-    } else setSlide({ layout });
+    } else setSlide({ layout, outro: undefined });
   };
 
   /** pictures of THIS character (face-checked by AI against the actor) — the film's stills are often the lead */
@@ -575,13 +576,13 @@ export function CharacterStudio({ kind, id, personId, character }: { kind: 'movi
                 <label className="flex items-center gap-2"><span className="w-16 text-slate-500">Top line</span><input value={slide.kicker} onChange={e => setSlide({ kicker: e.target.value })} className={`${sel} flex-1`} /></label>
                 <label className="flex items-center gap-2"><span className="w-16 text-slate-500">Heading</span><input value={slide.heading} onChange={e => setSlide({ heading: e.target.value })} className={`${sel} flex-1`} /></label>
                 </>}
-                {!slide.kind && layoutsFor(slide.id).length > 1 && extras(slide) && (
+                {!slide.kind && (layoutsFor(slide.id).length > 1 || slide.id === 'end') && extras(slide) && (
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2"><span className="w-16 text-slate-500">Template</span><span className="text-[10px] text-slate-500">{LAYOUT_HINT[slide.layout || 'standard']}</span></div>
+                    <div className="flex items-center gap-2"><span className="w-16 text-slate-500">Template</span><span className="text-[10px] text-slate-500">{slide.outro ? `Ending design: ${OUTRO_DESIGNS.find(d => d.id === slide.outro)?.name || ''} — heading = main line, text = second line (some designs show it)` : LAYOUT_HINT[slide.layout || 'standard']}</span></div>
                     <div className="flex gap-2 overflow-x-auto pb-1 pl-[72px]">
                       {layoutsFor(slide.id).map(l => {
                         const t = 84 / SLIDE_W;
-                        const on = (slide.layout || 'standard') === l;
+                        const on = !slide.outro && (slide.layout || 'standard') === l;
                         return (
                           <button key={l} onClick={() => setLayout(l)} title={LAYOUT_HINT[l]} className="shrink-0 text-center">
                             <div className={`overflow-hidden rounded ${on ? 'ring-2 ring-sky-400' : 'ring-1 ring-slate-700 hover:ring-slate-400'}`} style={{ width: 84, height: SLIDE_H * t }}>
@@ -593,7 +594,29 @@ export function CharacterStudio({ kind, id, personId, character }: { kind: 'movi
                           </button>
                         );
                       })}
+                      {slide.id === 'end' && OUTRO_DESIGNS.map(d => {
+                        const t = 84 / SLIDE_W;
+                        const on = slide.outro === d.id;
+                        return (
+                          <button key={d.id} onClick={() => setSlide({ outro: d.id })} title={`Ending design: ${d.name}`} className="shrink-0 text-center">
+                            <div className={`overflow-hidden rounded ${on ? 'ring-2 ring-fuchsia-400' : 'ring-1 ring-slate-700 hover:ring-slate-400'}`} style={{ width: 84, height: SLIDE_H * t }}>
+                              <div style={{ transform: `scale(${t})`, transformOrigin: 'top left', width: SLIDE_W, height: SLIDE_H, pointerEvents: 'none' }}>
+                                <CharSlideView slide={{ ...slide, outro: d.id }} design={design} theme={theme} x={extras(slide)!} />
+                              </div>
+                            </div>
+                            <div className={`mt-1 w-[84px] truncate text-[10px] ${on ? 'text-fuchsia-300' : 'text-slate-400'}`}>✦ {d.name}</div>
+                          </button>
+                        );
+                      })}
                     </div>
+                    {slide.id === 'end' && slide.outro && (
+                      <label className="flex items-center gap-2 pl-[72px]"><span className="text-slate-500">Pattern</span>
+                        <select value={slide.outroBg || 'auto'} onChange={e => setSlide({ outroBg: e.target.value === 'auto' ? undefined : e.target.value })} className={sel}>
+                          <option value="auto">Auto</option>
+                          {BACKDROPS.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                        </select>
+                      </label>
+                    )}
                   </div>
                 )}
                 {slide.id === 'critics' ? (

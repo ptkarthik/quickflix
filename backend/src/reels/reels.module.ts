@@ -14,5 +14,6 @@ import { ReelTemplatesController } from './reel-templates.controller';
   // templates first: "/reels/templates/…" must not be caught by a generic "/reels/:x" route
   controllers: [ReelTemplatesController, ReelsController],
   providers: [ReelsService, TalkService, FunService, FilmTrailersService, ReelTemplateService],
+  exports: [FunService], // the Library puts cuts and free finds in it
 })
 export class ReelsModule {}

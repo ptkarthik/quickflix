@@ -188,6 +188,10 @@ export interface CharSlide {
   kind?: CharSlideKind;
   /** hook slide: blur the picture away ("Guess the character") */
   mystery?: boolean;
+  /** the ending slide drawn with one of the desks' ending designs (SlideDesigns OUTRO_DESIGNS); unset = the character's photo style */
+  outro?: string;
+  /** its background pattern (BACKDROPS id) */
+  outroBg?: string;
 }
 export type CharSlideKind = 'hook' | 'poll' | 'rating' | 'signature';
 export const CHAR_KIND_LABEL: Record<CharSlideKind, string> = { hook: 'Hook / question', poll: 'Comment poll', rating: 'My verdict', signature: 'My signature' };

@@ -157,11 +157,21 @@ export class ReelsController {
 
   /** POST /reels/fun/export/phone {ids? | group?, sounds?, title?} — the same files as a link + QR for your phone (same Wi-Fi, 24 h). */
   @Post('fun/export/phone')
-  funExportPhone(@Body() body: { ids?: unknown; group?: unknown; sounds?: unknown; title?: unknown }) {
+  async funExportPhone(@Body() body: { ids?: unknown; group?: unknown; sounds?: unknown; title?: unknown }) {
     const x = this.exportSel(body);
-    const files = this.fun.exportFiles(x.sel, x.sounds);
+    const files = await this.fun.exportFiles(x.sel, x.sounds);
     if (!files.length) throw new BadRequestException('Nothing to export — pick some items first.');
     return this.handoff.createPack(files, x.title || (x.sel.group === '*' ? 'My clips' : x.sel.group) || 'From my library');
+  }
+
+  /** GET /reels/fun/export/file/:id — one item as a file every phone and app opens (GIF, MP3, MP4). */
+  @Get('fun/export/file/:id')
+  async funExportFile(@Param('id') id: string, @Res({ passthrough: true }) res: Response) {
+    const [f] = await this.fun.exportFiles({ ids: [id] }, false);
+    if (!f) throw new BadRequestException('That item’s file is missing.');
+    const name = f.name.replace(/^\d+ - /, '');
+    res.set({ 'Content-Type': f.type, 'Content-Length': String(fs.statSync(f.src).size), 'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]|"/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}` });
+    return new StreamableFile(fs.createReadStream(f.src));
   }
 
   @Delete('fun/mine/:id')
@@ -347,10 +357,12 @@ export class ReelsController {
     if (!video) throw new BadRequestException('Choose the trailer video file.');
     // GIFs / sounds from your Fun library at moments: options.fun = [{id, at, kind: sound|gif, dur?}]
     const fun: FunRender[] = [];
+    const funCredits = new Set<string>();
     for (const x of (Array.isArray(opts.fun) ? opts.fun : []).slice(0, 30) as Array<{ id?: unknown; at?: unknown; kind?: unknown; dur?: unknown }>) {
       const r = await this.fun.forRender(String(x?.id || '')).catch(() => null);
       const at = Number(x?.at);
       if (!r || !Number.isFinite(at) || at < 0) continue;
+      if (r.item.credit) funCredits.add(r.item.credit);
       if (r.item.kind === 'sound') fun.push({ kind: 'sound', file: r.path, at, volume: 1 });
       else if (r.video || /\.(png|gif|webp)$/i.test(r.path)) {
         const dur = Math.min(4, Math.max(0.8, Number(x?.dur) || 1.8));
@@ -364,7 +376,7 @@ export class ReelsController {
       'Content-Type': 'video/mp4',
       'Content-Disposition': 'attachment; filename="trailer-reel.mp4"',
       'X-Reel-Seconds': r.seconds.toFixed(1),
-      'X-Reel-Credit': r.credit ? encodeURIComponent(r.credit) : '',
+      'X-Reel-Credit': encodeURIComponent([r.credit, ...funCredits].filter(Boolean).join(' · ')),
       'Access-Control-Expose-Headers': 'X-Reel-Seconds, X-Reel-Credit',
     });
     return new StreamableFile(r.mp4);

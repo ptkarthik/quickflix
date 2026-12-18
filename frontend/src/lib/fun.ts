@@ -8,12 +8,16 @@ export interface FunItem {
   name: string;
   cat: string;
   tags: string[];
-  source: 'synth' | 'kenney' | 'noto' | 'mine' | 'giphy' | 'freesound';
+  source: 'synth' | 'kenney' | 'noto' | 'mine' | 'giphy' | 'freesound' | 'free';
   license: string;
+  /** goes into the caption when this is used (free finds that ask for a credit) */
+  credit?: string;
   ready: boolean;
   /** length in seconds (clips) */
   secs?: number;
 }
+/** Items you added yourself (uploads, cuts, GIPHY picks, free finds). */
+export const isOwn = (i: { source: string }) => i.source === 'mine' || i.source === 'giphy' || i.source === 'free';
 export interface FunStatus { state: 'idle' | 'running' | 'done' | 'error'; step: string; done: number; total: number; error?: string }
 export interface FunCatalog {
   status: FunStatus;
@@ -95,7 +99,7 @@ export function pickForMood(cat: FunCatalog | null, mood: Mood, n: number) {
   const ids = new Set(cat?.items.map(i => i.id) || []);
   const stickers = (m?.stickers || []).filter(id => ids.has(id));
   // your own sounds for this mood first (uploads, packs, sounds from your meme clips), then the built-in ones
-  const mine = new Set(cat?.items.filter(i => i.source === 'mine' && i.kind === 'sound').map(i => i.id) || []);
+  const mine = new Set(cat?.items.filter(i => (i.source === 'mine' || i.source === 'free') && i.kind === 'sound').map(i => i.id) || []);
   const all = (m?.sounds || []).filter(id => ids.has(id));
   const own = all.filter(id => mine.has(id));
   const sounds = own.length ? own : all;

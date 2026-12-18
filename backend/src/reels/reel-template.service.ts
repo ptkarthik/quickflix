@@ -307,7 +307,7 @@ export class ReelTemplateService {
         row.sounds = sounds.map(x => ({ id: x.id, name: x.name, source: x.source }));
         if (!row.sounds.length) row.note = `No “${f.what}” in your Fun library yet — add your own sound file once (Library → Fun), or download free sounds (Freesound) there.`;
       } else {
-        row.clips = best(items.filter(x => x.kind === 'clip' || (x.kind === 'sticker' && (x.source === 'mine' || x.source === 'giphy'))), 3).map(x => ({ id: x.id, name: x.name }));
+        row.clips = best(items.filter(x => x.kind === 'clip' || (x.kind === 'sticker' && (x.source === 'mine' || x.source === 'giphy' || x.source === 'free'))), 3).map(x => ({ id: x.id, name: x.name }));
         if (giphy) {
           try {
             const hits = await this.fun.giphySearch(f.search || f.what, f.kind === 'sticker' ? 'stickers' : 'gifs');

@@ -1,46 +1,80 @@
 'use client';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Library } from 'lucide-react';
-import { FunCatalog, MOODS, loadFun } from '@/lib/fun';
+import { Globe, Library, Scissors, Smartphone } from 'lucide-react';
+import { FunCatalog, MOODS, isOwn, loadFun } from '@/lib/fun';
+import { CutView, call, errorText } from '@/lib/library';
 import { FunLibrary } from '@/components/ott/FunLibrary';
+import { CutStudio } from '@/components/library/CutStudio';
+import { FreeFinder } from '@/components/library/FreeFinder';
+import { PhoneImport } from '@/components/library/PhoneImport';
+
+type View = 'mine' | 'cut' | 'free';
+const KEEP = 'library.cut';
 
 /**
- * Library (menu): everything you add for your Reels and memes — sounds, sound packs, GIFs, meme clips, ZIPs.
- * The Reel makers pick from here by themselves (your items first, then the built-in ones) and you can pick by hand there too.
+ * Library (menu): your videos, sounds and GIFs for Reels and memes. Add files from this computer or the phone, cut long ones
+ * into pieces, find free-to-use ones, and send anything back to the phone with a QR code.
+ * The Reel makers pick from here by themselves (your items first, then the built-in ones).
  */
 export default function LibraryPage() {
   const [cat, setCat] = useState<FunCatalog | null>(null);
+  const [view, setView] = useState<View>('mine');
+  const [cutId, setCutId] = useState<string | null>(null);
+  const [phone, setPhone] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
   const reload = useCallback(() => { loadFun().then(setCat).catch(() => null); }, []);
-  useEffect(() => { const t = setTimeout(reload, 0); return () => clearTimeout(t); }, [reload]);
+  // the file you were cutting is still there after a refresh
+  useEffect(() => { const t = setTimeout(() => { reload(); try { setCutId(localStorage.getItem(KEEP)); } catch { /* private window */ } }, 0); return () => clearTimeout(t); }, [reload]);
   useEffect(() => {
     if (cat?.status.state !== 'running') return;
     const t = setInterval(reload, 4000);
     return () => clearInterval(t);
   }, [cat?.status.state, reload]);
 
-  const mine = (cat?.items || []).filter(i => i.source === 'mine' || i.source === 'giphy');
+  const keepCut = useCallback((id: string | null) => { setCutId(id); try { if (id) localStorage.setItem(KEEP, id); else localStorage.removeItem(KEEP); } catch { /* private window */ } }, []);
+  /** open something that's already on this computer (or on a free site) in the cutter */
+  const cutFrom = useCallback(async (body: { item?: string; phone?: string; found?: string }) => {
+    const v = await call<CutView>('/library/cut', { body });
+    keepCut(v.id);
+    setView('cut');
+  }, [keepCut]);
+  const cutOrSay = (body: { item?: string; phone?: string }) => { setErr(null); cutFrom(body).catch(e => setErr(errorText(e))); };
+
+  const mine = (cat?.items || []).filter(isOwn);
   const count = (k: string) => mine.filter(i => i.kind === k).length;
   const unsorted = mine.filter(i => !MOODS.some(m => i.tags.includes(m.id))).length;
+  const tab = (v: View, label: string, Icon: typeof Library) => (
+    <button role="tab" aria-selected={view === v} onClick={() => setView(v)} className={`flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm font-semibold ${view === v ? 'border-indigo-400 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}><Icon className="h-4 w-4" /> {label}</button>
+  );
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-6 text-slate-200">
-      <div className="flex flex-wrap items-end gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold text-white"><Library className="w-6 h-6 text-indigo-400" /> Library</h1>
-          <p className="mt-1 max-w-3xl text-sm text-slate-400">
-            Everything for your Reels and memes, in one place. Add any file — one sound, a file full of sounds, GIFs, a meme video, a long compilation of meme clips, or a ZIP —
-            and the app cuts it into pieces and the AI names each piece and sorts it by mood. When you make a Reel, the editor uses your items first at the moments that fit, then the built-in ones.
-          </p>
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl font-bold text-white">Library</h1>
+          <p className="mt-1 text-sm text-slate-400">Your videos, sounds and GIFs for Reels and memes.</p>
         </div>
+        <button onClick={() => setPhone(true)} className="flex items-center gap-2 rounded-lg bg-pink-600 px-3 py-2 text-sm font-semibold text-white hover:bg-pink-500"><Smartphone className="h-4 w-4" /> Import from phone</button>
       </div>
-      <div className="flex flex-wrap gap-2 text-xs">
-        {[['🔊 My sounds', count('sound')], ['😂 My GIFs & stickers', count('sticker')], ['🎬 My meme clips', count('clip')]].map(([l, n]) => (
-          <span key={l as string} className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-1.5">{l}: <b className="text-white">{n}</b></span>
-        ))}
-        {unsorted > 0 && <span className="rounded-lg border border-amber-800/60 bg-amber-950/20 px-3 py-1.5 text-amber-200" title="Pick “⚠ Not sorted yet” in the group list to see them">⚠ {unsorted} without a mood — the AI won’t use them by itself until you choose one</span>}
-        <span className="rounded-lg border border-slate-800 bg-slate-900/40 px-3 py-1.5 text-slate-400">Built in: {cat ? `${cat.counts.sounds - count('sound')} sounds, ${cat.counts.stickers - count('sticker')} animated emoji` : '…'}</span>
+      <div role="tablist" className="flex flex-wrap border-b border-slate-800">
+        {tab('mine', 'My library', Library)}
+        {tab('cut', 'Cut a file', Scissors)}
+        {tab('free', 'Find free media', Globe)}
       </div>
-      <FunLibrary page cat={cat} kind="clip" onChanged={reload} />
+      {err && <p className="text-sm text-amber-400">{err}</p>}
+
+      {view === 'mine' && (
+        <>
+          <p className="text-xs text-slate-400">
+            {count('clip')} videos, {count('sound')} sounds and {count('sticker')} GIFs of your own.
+            {unsorted > 0 && ` ${unsorted} have no mood yet, so the Reel editor won’t pick them by itself.`}
+          </p>
+          <FunLibrary page cat={cat} kind="clip" onChanged={reload} onCut={item => cutOrSay({ item })} />
+        </>
+      )}
+      {view === 'cut' && <CutStudio id={cutId} onId={keepCut} onKept={reload} onPhone={() => setPhone(true)} />}
+      {view === 'free' && <FreeFinder onAdded={reload} onCut={found => cutFrom({ found })} />}
+      {phone && <PhoneImport onClose={() => setPhone(false)} onAdded={() => { reload(); setView('mine'); }} onCut={name => { setPhone(false); cutOrSay({ phone: name }); }} />}
     </div>
   );
 }

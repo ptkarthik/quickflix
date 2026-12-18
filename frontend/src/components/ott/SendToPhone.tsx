@@ -134,8 +134,8 @@ export function SendToPhone({ render, caption, title, compact = false, disabledR
                 <a href={link} target="_blank" rel="noreferrer" className="flex items-center gap-1 rounded bg-slate-800 px-2 py-0.5 hover:bg-slate-700"><ExternalLink className="w-3 h-3" /> Open</a>
               </div>
               {checks && (
-                <details open={checks.some(i => i.level !== 'ok')} className="rounded-md border border-slate-700 bg-slate-950/60 p-2 text-xs">
-                  <summary className="cursor-pointer font-semibold text-slate-200">Rules check — {checks.some(i => i.level === 'warn') ? `${checks.filter(i => i.level === 'warn').length} to keep in mind` : 'all clear ✓'} (also on the phone page)</summary>
+                <details open className={`rounded-md border p-2 text-xs ${checks.some(i => i.level === 'warn') ? 'border-amber-800/60 bg-amber-950/20' : 'border-emerald-800/60 bg-emerald-950/20'}`}>
+                  <summary className="cursor-pointer font-semibold text-slate-200">{TARGET_NAME[sent.target]} rules check — {checks.some(i => i.level === 'warn') ? `${checks.filter(i => i.level === 'warn').length} to keep in mind` : 'all clear ✓'} <span className="font-normal text-slate-400">· {checks.length} checks, done before sending</span></summary>
                   <div className="mt-1.5"><RulesList items={checks} /></div>
                 </details>
               )}

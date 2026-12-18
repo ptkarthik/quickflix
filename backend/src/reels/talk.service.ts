@@ -506,6 +506,7 @@ Return ONLY JSON: {"texts": [{"at": 12.3, "dur": 2.0, "text": "max 5 words"}]}. 
           if (pi < 0 || !r || r.item.kind !== 'clip' || !(await this.fun.usable(x.id, 'video'))) { skipped++; continue; }
           if (inserts.some(q => q.pi === pi)) continue; // one clip per gap
           inserts.push({ pi, file: r.path, secs: Math.min(12, r.item.secs || 4) });
+          if (r.item.credit) credits.add(r.item.credit);
           continue;
         }
         if (x?.type === 'gif' && typeof x?.id === 'string') {
@@ -516,6 +517,7 @@ Return ONLY JSON: {"texts": [{"at": 12.3, "dur": 2.0, "text": "max 5 words"}]}. 
           const r = await this.fun.forRender(x.id);
           if (!r || r.item.kind !== 'sticker' || !(await this.fun.usable(x.id, 'video'))) { skipped++; continue; }
           if (r.item.source === 'giphy') credits.add('GIFs via GIPHY');
+          if (r.item.credit) credits.add(r.item.credit);
           const pc = pieces[pi];
           const seg = segments[pc.seg];
           const len = pc.end - pc.start;
@@ -564,6 +566,7 @@ Return ONLY JSON: {"texts": [{"at": 12.3, "dur": 2.0, "text": "max 5 words"}]}. 
           // one broken file must not break the whole Reel
           if (!(await this.fun.usable(x.id, x.type === 'sound' ? 'audio' : 'video'))) { skipped++; continue; }
           if (r.item.source === 'noto') credits.add('Animated emoji by Google (Noto, CC BY 4.0)');
+          if (r.item.credit) credits.add(r.item.credit);
           if (x.type === 'sticker') fun.push({ kind: 'sticker', file: r.path, at, dur, ...place, video: r.video });
           else fun.push({ kind: 'sound', file: r.path, at, volume: clamp(x?.volume, 0, 2, 0.8) });
         }
