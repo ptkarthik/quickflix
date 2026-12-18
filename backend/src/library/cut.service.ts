@@ -6,7 +6,9 @@ import * as path from 'node:path';
 import { FunService, ReadyFile } from '../reels/fun.service';
 import { Upload, placeUpload } from '../reels/upload.util';
 import { ExportFile, exportFolder, exportName, fixName } from '../reels/zip.util';
-import { CutAnalysis, LevelMeter, MAX_PIECES, OutKind, Piece, parseSceneScores, pieceArgs, planCuts, readCutOptions, readPieces, readRenderOptions } from './cut.util';
+import { CutAnalysis, LevelMeter, MAX_PIECES, OutKind, joinArgs, parseSceneScores, pieceArgs, planCuts, readCutOptions, readPieces, readRenderOptions } from './cut.util';
+import { FaceService } from './face.service';
+import { FRAME, Person, Track, peoplePieces, readPeopleOptions, spansOf } from './face.util';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 export const FFMPEG: string | null = (() => { try { return require('ffmpeg-static'); } catch { return null; } })();
@@ -54,7 +56,7 @@ export async function probeMedia(file: string): Promise<Probe> {
   };
 }
 
-export interface CutResult { name: string; label: string; type: string; kind: OutKind; secs: number; size: number; start: number; end: number; /** in the library under this id */ saved?: string }
+export interface CutResult { name: string; label: string; type: string; kind: OutKind; secs: number; size: number; start: number; end: number; /** whose moments (cut by person) */ group?: string; /** in the library under this id */ saved?: string }
 interface Session {
   id: string;
   name: string;
@@ -71,6 +73,8 @@ interface Session {
   height: number;
   a: CutAnalysis;
   results: CutResult[];
+  /** who is in the video — looked for when asked */
+  faces?: { state: 'running' | 'ready' | 'error'; progress: number; step: string; error?: string; people: Person[]; tracks: Array<Omit<Track, 'vec'>> };
   /** where it came from, when it isn't your own file (licence + credit go along with every piece) */
   license?: string;
   credit?: string;
@@ -85,7 +89,7 @@ export class CutService {
   private readonly logger = new Logger(CutService.name);
   private readonly live = new Map<string, Session>();
 
-  constructor(private readonly fun: FunService) {
+  constructor(private readonly fun: FunService, private readonly face: FaceService) {
     fs.mkdirSync(DIR, { recursive: true });
     this.cleanup();
   }
@@ -95,7 +99,7 @@ export class CutService {
       const dir = path.join(DIR, id);
       try {
         const s = this.live.get(id) || (JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')) as Session);
-        if (Date.now() - s.createdAt > KEEP_MS && s.state !== 'cutting') { fs.rmSync(dir, { recursive: true, force: true }); this.live.delete(id); }
+        if (Date.now() - s.createdAt > KEEP_MS && s.state !== 'cutting' && s.faces?.state !== 'running') { fs.rmSync(dir, { recursive: true, force: true }); this.live.delete(id); }
       } catch { if (!this.live.has(id)) fs.rmSync(dir, { recursive: true, force: true }); }
     }
   }
@@ -110,6 +114,7 @@ export class CutService {
       // the app was restarted while it was working
       if (s.state === 'preparing') { s.state = 'error'; s.error = 'The app was restarted while reading this file — add it again.'; }
       if (s.state === 'cutting') { s.state = 'ready'; s.step = 'The app was restarted while cutting — press Cut again.'; }
+      if (s.faces?.state === 'running') s.faces = undefined;
       this.live.set(id, s);
     }
     return s;
@@ -190,12 +195,91 @@ export class CutService {
     return {
       id, name: s.name, state: s.state, step: s.step, progress: s.progress, error: s.error, previewType: s.previewType, width: s.width, height: s.height,
       duration: s.a.duration, hasVideo: s.a.hasVideo, hasAudio: s.a.hasAudio, shots: s.a.scenes.filter(x => x.s >= 0.28).length, wave, results: s.results, credit: s.credit,
+      faces: s.faces ? { state: s.faces.state, progress: s.faces.progress, step: s.faces.step, error: s.faces.error, people: s.faces.people.map(p => ({ id: p.id, name: p.name, secs: p.secs, moments: spansOf(s.faces!.tracks as Track[], p.tracks).length })) } : null,
     };
+  }
+
+  /* ───────────── who is in it ───────────── */
+
+  /** Looks through the video for people (in the background; view() tells how far). */
+  findPeople(id: string) {
+    const s = this.get(id);
+    if (s.state === 'preparing') throw new BadRequestException('Still reading the file — one moment.');
+    if (!s.a.hasVideo) throw new BadRequestException('This file has no picture.');
+    if (s.faces?.state === 'running') return this.view(id);
+    if ([...this.live.values()].some(x => x.faces?.state === 'running')) throw new BadRequestException('Another video is being looked through — wait for it to finish.');
+    const f: NonNullable<Session['faces']> = { state: 'running', progress: 0, step: 'Looking for faces…', people: [], tracks: [] };
+    s.faces = f;
+    this.face.scan(FFMPEG!, path.join(DIR, id, s.src), s.a.duration, this.shots(s), (n, what) => { f.progress = n; f.step = what; }).then(r => {
+      f.people = r.people;
+      f.tracks = r.tracks.map(({ vec: _vec, ...t }) => t); // the face measurements aren't kept
+      f.state = 'ready';
+      f.step = '';
+    }, e => { f.state = 'error'; f.error = (e as Error).message; this.logger.warn(`[Cut] faces in "${s.name}": ${f.error}`); })
+      .finally(() => { if (this.live.has(id)) this.save(s); });
+    return this.view(id);
+  }
+
+  private shots(s: Session) { return s.a.scenes.filter(x => x.s >= 0.28).map(x => x.t); }
+
+  private people(s: Session) {
+    if (s.faces?.state !== 'ready') throw new BadRequestException('Find the people first.');
+    return s.faces;
+  }
+
+  /** {rename: {id, name}} or {merge: [ids]} — the same person found twice becomes one. */
+  editPeople(id: string, body: { rename?: { id?: unknown; name?: unknown }; merge?: unknown }) {
+    const s = this.get(id);
+    const f = this.people(s);
+    if (body.rename) {
+      const p = f.people.find(x => x.id === body.rename!.id);
+      const name = typeof body.rename.name === 'string' ? body.rename.name.trim().slice(0, 40) : '';
+      if (!p) throw new NotFoundException('That person isn’t in the list.');
+      if (name) p.name = name;
+    }
+    if (Array.isArray(body.merge)) {
+      const list = f.people.filter(p => (body.merge as unknown[]).includes(p.id));
+      if (list.length < 2) throw new BadRequestException('Pick two or more to merge.');
+      // keep the name you gave, if any
+      const keep = list.find(p => !/^Person \d+$/.test(p.name)) || list[0];
+      keep.tracks = [...new Set(list.flatMap(p => p.tracks))];
+      keep.best = list.map(p => p.best).reduce((a, b) => (b.q > a.q ? b : a));
+      keep.secs = Math.round(spansOf(f.tracks as Track[], keep.tracks).reduce((a, x) => a + x.end - x.start, 0) * 10) / 10;
+      f.people = f.people.filter(p => p === keep || !list.includes(p)).sort((a, b) => b.secs - a.secs);
+    }
+    this.save(s);
+    return this.view(id);
+  }
+
+  /** The person's clearest look, cut out of the video. */
+  async faceImage(id: string, person: string) {
+    const s = this.get(id);
+    const p = this.people(s).people.find(x => x.id === person);
+    if (!p) throw new NotFoundException('That person isn’t in the list.');
+    const out = path.join(DIR, id, `face-${Math.round(p.best.t * 100)}-${Math.round(p.best.box[0])}.jpg`);
+    if (!fs.existsSync(out)) {
+      const K = 2; // twice the size the faces were looked for at
+      const [x, y, w, h] = p.best.box.map(n => n * K);
+      const side = Math.round(Math.min(FRAME * K, Math.max(w, h) * 1.5) / 2) * 2;
+      const at = (c: number) => Math.round(Math.min(FRAME * K - side, Math.max(0, c - side / 2)));
+      const tmp = out.replace('.jpg', `.${crypto.randomBytes(3).toString('hex')}.part.jpg`);
+      await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-y', '-ss', p.best.t.toFixed(3), '-i', path.join(DIR, id, s.src), '-frames:v', '1',
+        '-vf', `scale=${FRAME * K}:${FRAME * K}:force_original_aspect_ratio=decrease,pad=${FRAME * K}:${FRAME * K}:0:0,crop=${side}:${side}:${at(x + w / 2)}:${at(y + h / 2)},scale=160:160`, '-q:v', '4', tmp], { timeoutMs: 30000 });
+      fs.renameSync(tmp, out);
+    }
+    return out;
   }
 
   plan(id: string, options: unknown) {
     const s = this.get(id);
     if (s.state === 'preparing') throw new BadRequestException('Still reading the file — one moment.');
+    const raw = (options || {}) as { method?: unknown; people?: unknown };
+    if (raw.method === 'people') {
+      const f = this.people(s);
+      const picked = Array.isArray(raw.people) ? raw.people.filter((x): x is string => typeof x === 'string') : [];
+      const all = peoplePieces(f.tracks as Track[], f.people, picked, readPeopleOptions(raw), this.shots(s), s.a.duration);
+      return { pieces: all.slice(0, MAX_PIECES), full: all.length > MAX_PIECES };
+    }
     const o = readCutOptions(options);
     const pieces = planCuts(s.a, o);
     return { pieces, full: pieces.length >= MAX_PIECES };
@@ -241,13 +325,22 @@ export class CutService {
     Object.assign(s, { state: 'cutting', step: `Cutting ${pieces.length} piece${pieces.length === 1 ? '' : 's'}…`, progress: 0, results: [] });
     let next = 0;
     let finished = 0;
-    const one = async (p: Piece & { name?: string }, i: number) => {
-      const label = p.name || `${s.name} ${String(i + 1).padStart(2, '0')}`;
+    if (o.join) {
+      void this.joined(s, pieces, o, n => { s.progress = n / (pieces.length + 1); s.step = n < pieces.length ? `Cutting… ${n} of ${pieces.length}` : 'Joining…'; })
+        .then(r => { s.results = r; s.step = ''; }, e => { s.step = `That couldn’t be joined: ${(e as Error).message}`; this.logger.warn(`[Cut] join: ${(e as Error).message}`); })
+        .finally(() => { s.state = 'ready'; this.save(s); this.logger.log(`[Cut] "${s.name}": ${pieces.length} piece(s) joined into ${s.results.length} ${o.kind}(s)`); });
+      return this.view(id);
+    }
+    // numbered within each person
+    const seen = new Map<string, number>();
+    const numbers = pieces.map(p => { const g = p.group || ''; const n = (seen.get(g) || 0) + 1; seen.set(g, n); return n; });
+    const one = async (p: (typeof pieces)[number], i: number) => {
+      const label = p.name || `${p.group || s.name} ${String(numbers[i]).padStart(2, '0')}`;
       const name = exportName(i + 1, label, ext, Math.max(2, String(pieces.length).length));
       const out = path.join(dir, 'out', name);
       try {
         await runFfmpeg(pieceArgs(path.join(dir, s.src), p, out, o, s.a.hasAudio), { timeoutMs: Math.max(180000, (p.end - p.start) * 8000) });
-        done[i] = { name, label, type, kind: o.kind, secs: +(o.kind === 'gif' ? Math.min(10, p.end - p.start) : p.end - p.start).toFixed(2), size: fs.statSync(out).size, start: p.start, end: p.end };
+        done[i] = { name, label, type, kind: o.kind, secs: +(o.kind === 'gif' ? Math.min(10, p.end - p.start) : p.end - p.start).toFixed(2), size: fs.statSync(out).size, start: p.start, end: p.end, group: p.group };
       } catch (e) { failed.push(`${i + 1}`); fs.rmSync(out, { force: true }); this.logger.warn(`[Cut] piece ${i + 1}: ${(e as Error).message}`); }
       finished++;
       s.progress = finished / pieces.length;
@@ -262,6 +355,39 @@ export class CutService {
       this.logger.log(`[Cut] "${s.name}": ${s.results.length} ${o.kind} piece(s)`);
     });
     return this.view(id);
+  }
+
+  /** All pieces back to back in one file — one file per person when they were cut by person. */
+  private async joined(s: Session, pieces: ReturnType<typeof readPieces>, o: ReturnType<typeof readRenderOptions>, onStep: (done: number) => void): Promise<CutResult[]> {
+    const dir = path.join(DIR, s.id);
+    const work = fs.mkdtempSync(path.join(dir, 'join-'));
+    const [ext, type] = TYPES[o.kind];
+    try {
+      const part = (i: number) => path.join(work, `${i}.${o.kind === 'sound' ? 'wav' : 'mkv'}`);
+      let next = 0;
+      let done = 0;
+      const worker = async () => {
+        while (next < pieces.length) {
+          const i = next++;
+          await runFfmpeg(pieceArgs(path.join(dir, s.src), pieces[i], part(i), o, s.a.hasAudio, true), { timeoutMs: Math.max(180000, (pieces[i].end - pieces[i].start) * 8000) });
+          onStep(++done);
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      const groups = [...new Set(pieces.map(p => p.group || ''))];
+      const out: CutResult[] = [];
+      for (const [g, group] of groups.entries()) {
+        const mine = pieces.map((p, i) => ({ p, i })).filter(x => (x.p.group || '') === group);
+        const list = path.join(work, `list${g}.txt`);
+        fs.writeFileSync(list, mine.map(x => `file '${path.basename(part(x.i))}'`).join('\n'));
+        const label = `${group || s.name} - all moments`.slice(0, 60);
+        const name = exportName(g + 1, label, ext);
+        const file = path.join(dir, 'out', name);
+        await runFfmpeg(joinArgs(list, file, o), { timeoutMs: 900000 });
+        out.push({ name, label, type, kind: o.kind, secs: +mine.reduce((a, x) => a + x.p.end - x.p.start, 0).toFixed(2), size: fs.statSync(file).size, start: mine[0].p.start, end: mine[mine.length - 1].p.end, group: group || undefined });
+      }
+      return out;
+    } finally { fs.rmSync(work, { recursive: true, force: true }); }
   }
 
   private chosen(s: Session, names: unknown): CutResult[] {
@@ -280,7 +406,9 @@ export class CutService {
   files(id: string, names: unknown): { title: string; files: ExportFile[] } {
     const s = this.get(id);
     const folder = exportFolder(s.name);
-    const files: ExportFile[] = this.chosen(s, names).map(r => ({ src: path.join(DIR, id, 'out', r.name), folder, name: r.name, path: `${folder}/${r.name}`, type: r.type, label: r.label }));
+    // cut by person: a folder for each
+    const of = (r: CutResult) => (r.group ? exportFolder(`${s.name} - ${r.group}`) : folder);
+    const files: ExportFile[] = this.chosen(s, names).map(r => ({ src: path.join(DIR, id, 'out', r.name), folder: of(r), name: r.name, path: `${of(r)}/${r.name}`, type: r.type, label: r.label }));
     if (s.credit) {
       // the licence asks for a credit — it travels with the pieces
       const txt = path.join(DIR, id, 'credit.txt');
@@ -316,7 +444,7 @@ export class CutService {
 
   remove(id: string) {
     const s = this.get(id);
-    if (s.state === 'cutting' || s.state === 'preparing') throw new BadRequestException('Still working on this file — wait for it to finish.');
+    if (s.state === 'cutting' || s.state === 'preparing' || s.faces?.state === 'running') throw new BadRequestException('Still working on this file — wait for it to finish.');
     fs.rmSync(path.join(DIR, id), { recursive: true, force: true });
     this.live.delete(id);
     return { deleted: true };

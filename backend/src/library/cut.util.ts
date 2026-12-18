@@ -220,14 +220,14 @@ export class LevelMeter {
 
 export type OutKind = 'video' | 'sound' | 'gif';
 export type OutShape = 'original' | 'vertical-fit' | 'vertical-fill' | 'square';
-export interface RenderOptions { kind: OutKind; shape: OutShape; level: boolean }
+export interface RenderOptions { kind: OutKind; shape: OutShape; level: boolean; /** all pieces (of one person) in one file */ join?: boolean }
 export function readRenderOptions(raw: unknown, hasVideo: boolean, hasAudio: boolean): RenderOptions {
   const o = (raw || {}) as Record<string, unknown>;
   let kind: OutKind = o.kind === 'sound' || o.kind === 'gif' ? o.kind : 'video';
   if (!hasVideo) kind = 'sound';
   else if (!hasAudio && kind === 'sound') kind = 'video';
   const shape: OutShape = o.shape === 'vertical-fit' || o.shape === 'vertical-fill' || o.shape === 'square' ? o.shape : 'original';
-  return { kind, shape, level: o.level !== false };
+  return { kind, shape, level: o.level !== false, join: o.join === true && kind !== 'gif' };
 }
 
 /** GIFs stay short: phones and WhatsApp choke on long ones. */
@@ -243,14 +243,17 @@ function shapeFilter(shape: OutShape, input: string, out: string, maxSide: numbe
   return `${input}scale='min(${maxSide},iw)':'min(${maxSide},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1${out}`;
 }
 
-/** One piece → a file any phone plays: MP4 (H.264 + AAC), MP3 or a looping GIF. */
-export function pieceArgs(src: string, p: Piece, out: string, o: RenderOptions, hasAudio: boolean): string[] {
+/**
+ * One piece → a file any phone plays: MP4 (H.264 + AAC), MP3 or a looping GIF.
+ * `part` = it will be joined with others: sound stays uncompressed (no tiny gaps at the joins) and is levelled once at the end.
+ */
+export function pieceArgs(src: string, p: Piece, out: string, o: RenderOptions, hasAudio: boolean, part = false): string[] {
   const len = Math.max(0.05, p.end - p.start);
   const t = (o.kind === 'gif' ? Math.min(GIF_MAX, len) : len).toFixed(3);
   const input = ['-hide_banner', '-loglevel', 'error', '-y', '-ss', p.start.toFixed(3), '-t', t, '-i', src];
   // loudnorm needs a few seconds to judge the level — very short sounds are left as they are
-  const audio = `${o.level && len >= 3 ? 'loudnorm=I=-15:TP=-1.5:LRA=11,' : ''}aresample=48000,afade=t=in:d=0.01,afade=t=out:st=${Math.max(0, len - 0.04).toFixed(3)}:d=0.04`;
-  if (o.kind === 'sound') return [...input, '-vn', '-af', audio, '-ac', '2', '-b:a', '192k', out];
+  const audio = `${o.level && !part && len >= 3 ? 'loudnorm=I=-15:TP=-1.5:LRA=11,' : ''}aresample=48000,afade=t=in:d=0.01,afade=t=out:st=${Math.max(0, len - 0.04).toFixed(3)}:d=0.04`;
+  if (o.kind === 'sound') return [...input, '-vn', '-af', audio, '-ac', '2', ...(part ? ['-c:a', 'pcm_s16le'] : ['-b:a', '192k']), out];
   if (o.kind === 'gif') {
     const size = o.shape === 'original' ? "scale='min(480,iw)':-2:flags=lanczos" : 'scale=405:-2:flags=lanczos';
     return [...input, '-an', '-filter_complex',
@@ -261,15 +264,23 @@ export function pieceArgs(src: string, p: Piece, out: string, o: RenderOptions, 
     '-filter_complex', `${shapeFilter(o.shape, '[0:v]', '[v0]', 1920)};[v0]format=yuv420p[v]`,
     '-map', '[v]', '-map', hasAudio ? '0:a:0' : '1:a:0', ...(hasAudio ? ['-af', audio] : []),
     '-t', t, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-fpsmax', '60',
-    '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', out];
+    ...(part ? ['-c:a', 'pcm_s16le', '-ar', '48000', '-ac', '2', out] : ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', out])];
+}
+
+/** The parts, back to back, as one file. `list` = a text file naming them in order. */
+export function joinArgs(list: string, out: string, o: RenderOptions): string[] {
+  const sound = [...(o.level ? ['-af', 'loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000'] : []), '-ar', '48000', '-ac', '2', '-b:a', '192k'];
+  return ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list,
+    ...(o.kind === 'sound' ? ['-vn', ...sound] : ['-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy', '-c:a', 'aac', ...sound, '-movflags', '+faststart']), out];
 }
 
 /** The pieces the person ended up with (moved, renamed, removed on screen) — checked again here. */
-export function readPieces(raw: unknown, duration: number): Array<Piece & { name?: string }> {
+export function readPieces(raw: unknown, duration: number): Array<Piece & { name?: string; group?: string }> {
+  const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 60) : undefined);
   return (Array.isArray(raw) ? raw : [])
     .map((x: any) => ({
       start: r3(num(x?.start, 0, duration, -1)), end: r3(num(x?.end, 0, duration, -1)),
-      name: typeof x?.name === 'string' && x.name.trim() ? (x.name.trim().slice(0, 60) as string) : undefined,
+      name: text(x?.name), group: text(x?.group),
     }))
     .filter(p => p.start >= 0 && p.end - p.start >= 0.05)
     .slice(0, MAX_PIECES);

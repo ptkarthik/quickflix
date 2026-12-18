@@ -1,8 +1,8 @@
 'use client';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Combine, Download, FolderPlus, Loader2, Pause, Play, Scissors, Smartphone, Trash2, Upload, X } from 'lucide-react';
+import { Check, Combine, Download, FolderPlus, Loader2, Pause, Play, Scissors, Smartphone, Trash2, Upload, UserSearch, X } from 'lucide-react';
 import { uploadLabel, uploadWithProgress } from '@/lib/upload';
-import { CutMethod, CutView, OutKind, OutShape, PhonePack, call, clock, cutUrl, downloadPost, downloadUrl, errorText, fileSize } from '@/lib/library';
+import { CutMethod, CutPerson, CutView, OutKind, OutShape, PhonePack, call, clock, cutUrl, downloadPost, downloadUrl, errorText, fileSize } from '@/lib/library';
 import { ScanDialog } from './ScanDialog';
 
 const METHODS: Array<{ id: CutMethod; label: string; hint: string; needs?: 'video' | 'audio' }> = [
@@ -10,15 +10,16 @@ const METHODS: Array<{ id: CutMethod; label: string; hint: string; needs?: 'vide
   { id: 'scenes', label: 'Scene changes', hint: 'A new piece each time the picture changes.', needs: 'video' },
   { id: 'silence', label: 'Silent gaps', hint: 'Keeps the sounds and removes the silence between them.', needs: 'audio' },
   { id: 'best', label: 'Best moments', hint: 'Picks the loudest, busiest moments.' },
+  { id: 'people', label: 'By person', hint: 'Finds the faces and cuts the moments each person is in.', needs: 'video' },
   { id: 'every', label: 'Fixed length', hint: 'One piece every few seconds.' },
   { id: 'parts', label: 'Equal parts', hint: 'Splits the file into the number of parts you choose.' },
 ];
 const SENSE = ['Fewest cuts', 'Fewer', 'Normal', 'More', 'Most cuts'];
 const SHAPES: Array<[OutShape, string]> = [['original', 'Keep shape'], ['vertical-fit', 'Vertical, whole picture'], ['vertical-fill', 'Vertical, fill screen'], ['square', 'Square']];
 
-interface P { id: number; start: number; end: number; name: string; on: boolean }
-interface Options { method: CutMethod; sensitivity: number; min: number; max: number; every: number; parts: number; count: number; length: number }
-const START: Options = { method: 'smart', sensitivity: 3, min: 1, max: 0, every: 15, parts: 5, count: 5, length: 8 };
+interface P { id: number; start: number; end: number; name: string; on: boolean; /** whose moment (cut by person) */ group?: string }
+interface Options { method: CutMethod; sensitivity: number; min: number; max: number; every: number; parts: number; count: number; length: number; people: string[]; who: 'each' | 'together' | 'alone'; gap: number; shot: boolean }
+const START: Options = { method: 'smart', sensitivity: 3, min: 1, max: 0, every: 15, parts: 5, count: 5, length: 8, people: [], who: 'each', gap: 1, shot: false };
 let nextPiece = 1;
 
 const field = 'rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100';
@@ -38,7 +39,7 @@ export function CutStudio({ id, onId, onKept, onPhone }: { id: string | null; on
   }, []);
 
   // follow the file while the computer reads or cuts it
-  const busy = !view || view.state === 'preparing' || view.state === 'cutting';
+  const busy = !view || view.state === 'preparing' || view.state === 'cutting' || view.faces?.state === 'running';
   useEffect(() => {
     if (!id || !busy) return;
     let stop = false;
@@ -88,7 +89,7 @@ export function CutStudio({ id, onId, onKept, onPhone }: { id: string | null; on
   if (view.state === 'error') {
     return <div className="space-y-3 rounded-xl border border-amber-800/60 bg-amber-950/20 p-5 text-sm text-amber-200"><p>{view.error}</p><button onClick={close} className={soft}>Choose another file</button></div>;
   }
-  return <Editor key={view.id} view={view} refresh={() => poll(view.id)} onClose={close} onKept={onKept} />;
+  return <Editor key={view.id} view={view} setView={setView} refresh={() => poll(view.id)} onClose={close} onKept={onKept} />;
 }
 
 function Working({ text, progress, note }: { text: string; progress: number; note?: string }) {
@@ -101,7 +102,7 @@ function Working({ text, progress, note }: { text: string; progress: number; not
   );
 }
 
-function Editor({ view, refresh, onClose, onKept }: { view: CutView; refresh: () => Promise<CutView>; onClose: () => void; onKept: () => void }) {
+function Editor({ view, setView, refresh, onClose, onKept }: { view: CutView; setView: (v: CutView) => void; refresh: () => Promise<CutView>; onClose: () => void; onKept: () => void }) {
   const [o, setO] = useState<Options>(() => ({ ...START, method: view.hasAudio || !view.hasVideo ? 'smart' : 'scenes', min: view.hasVideo ? 1 : 0.2 }));
   const [pieces, setPieces] = useState<P[]>([]);
   const [edited, setEdited] = useState(false);
@@ -109,6 +110,7 @@ function Editor({ view, refresh, onClose, onKept }: { view: CutView; refresh: ()
   const [kind, setKind] = useState<OutKind>(view.hasVideo ? 'video' : 'sound');
   const [shape, setShape] = useState<OutShape>('original');
   const [level, setLevel] = useState(true);
+  const [join, setJoin] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [now, setNow] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -118,18 +120,23 @@ function Editor({ view, refresh, onClose, onKept }: { view: CutView; refresh: ()
   const bar = useRef<HTMLDivElement>(null);
   const d = view.duration;
 
+  const facesReady = view.faces?.state === 'ready';
+  // a new name or a merge changes whose pieces these are
+  const peopleKey = view.faces?.people.map(p => `${p.id}${p.name}${p.secs}`).join('|') || '';
+  const noPeople = o.method === 'people' && (!facesReady || !o.people.length);
   // new settings → new pieces (nothing is made until "Cut")
   useEffect(() => {
     let stop = false;
+    if (noPeople) { const t = setTimeout(() => { setPieces([]); setEdited(false); }, 0); return () => clearTimeout(t); }
     const t = setTimeout(async () => {
       setPlanning(true);
       try {
-        const r = await call<{ pieces: Array<{ start: number; end: number }> }>(`/library/cut/${view.id}/plan`, { body: o });
+        const r = await call<{ pieces: Array<{ start: number; end: number; group?: string }> }>(`/library/cut/${view.id}/plan`, { body: o });
         if (!stop) { setPieces(r.pieces.map(p => ({ ...p, id: nextPiece++, name: '', on: true }))); setEdited(false); setErr(null); }
       } catch (e) { if (!stop) setErr(errorText(e)); } finally { if (!stop) setPlanning(false); }
     }, 200);
     return () => { stop = true; clearTimeout(t); };
-  }, [o, view.id]);
+  }, [o, view.id, noPeople, peopleKey]);
 
   useEffect(() => {
     if (!playing) return;
@@ -159,11 +166,12 @@ function Editor({ view, refresh, onClose, onKept }: { view: CutView; refresh: ()
   const addHere = () => edit(l => [...l, { id: nextPiece++, start: Math.round(now * 10) / 10, end: Math.min(d, Math.round(now * 10) / 10 + 5), name: '', on: true }].sort((a, b) => a.start - b.start));
 
   const on = pieces.filter(p => p.on);
+  const groups = new Set(on.map(p => p.group || '')).size;
   const cut = async () => {
     setErr(null);
     media.current?.pause();
     try {
-      await call(`/library/cut/${view.id}/render`, { body: { pieces: on.map(p => ({ start: p.start, end: p.end, name: p.name || undefined })), options: { kind, shape, level } } });
+      await call(`/library/cut/${view.id}/render`, { body: { pieces: on.map(p => ({ start: p.start, end: p.end, name: p.name || undefined, group: p.group })), options: { kind, shape, level, join: join && kind !== 'gif' } } });
       await refresh();
       document.getElementById('cut-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (e) { setErr(errorText(e)); }
@@ -231,9 +239,26 @@ function Editor({ view, refresh, onClose, onKept }: { view: CutView; refresh: ()
           {o.method === 'best' && <>{slider('How many', 'count', 1, 20, 1, String)}{slider('Length of each', 'length', 1, 60, 1, secs)}</>}
           {o.method === 'every' && slider('Length of each', 'every', 1, 120, 1, secs)}
           {o.method === 'parts' && slider('How many parts', 'parts', 2, 50, 1, String)}
+          {o.method === 'people' && facesReady && view.faces!.people.length > 0 && <>
+            {o.people.length > 1 && (
+              <label className="block space-y-1"><span className="text-slate-300">Which moments</span>
+                <select value={o.who} onChange={e => setO(v => ({ ...v, who: e.target.value as Options['who'] }))} className={`${field} w-full`}>
+                  <option value="each">Each person’s own moments</option>
+                  <option value="together">Only when they are together</option>
+                  <option value="alone">Only when each is alone</option>
+                </select>
+              </label>
+            )}
+            {o.people.length === 1 && <label className="flex items-center gap-1.5"><input type="checkbox" checked={o.who === 'alone'} onChange={e => setO(v => ({ ...v, who: e.target.checked ? 'alone' : 'each' }))} /> Only when nobody else is there</label>}
+            <label className="flex items-center gap-1.5" title="Keeps the shot from its first to its last frame, also while the face is turned away"><input type="checkbox" checked={o.shot} onChange={e => setO(v => ({ ...v, shot: e.target.checked }))} /> Take the whole shot</label>
+            {slider('Keep going if the face is gone for', 'gap', 0, 10, 0.5, secs)}
+            {slider('Shortest piece', 'min', 0.2, 20, 0.2, secs)}
+          </>}
           {edited && <p className="text-amber-300">You changed the pieces by hand. Moving a setting here starts over.</p>}
         </div>
       </div>
+
+      {o.method === 'people' && <People view={view} setView={setView} picked={o.people} onPick={people => setO(v => ({ ...v, people, who: people.length < 2 && v.who === 'together' ? 'each' : v.who }))} />}
 
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -244,7 +269,7 @@ function Editor({ view, refresh, onClose, onKept }: { view: CutView; refresh: ()
           <button onClick={() => setPieces(l => l.map(p => ({ ...p, on: false })))} className="text-slate-300 underline-offset-2 hover:underline">Untick all</button>
         </div>
         {!planning && pieces.length === 1 && auto && <p className="text-xs text-amber-300">No place to cut was found with these settings. Try “More” cuts, or another way to cut.</p>}
-        {!planning && !pieces.length && <p className="text-xs text-amber-300">No pieces. Lower the shortest length, or choose another way to cut.</p>}
+        {!planning && !noPeople && !pieces.length && <p className="text-xs text-amber-300">No pieces. Lower the shortest length, or choose another way to cut.</p>}
         <div className="grid max-h-[46vh] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3">
           {pieces.map((p, i) => (
             <div key={p.id} className={`flex gap-2 rounded-lg border p-2 text-xs ${p.on ? 'border-slate-700 bg-slate-900' : 'border-slate-800 bg-slate-950 opacity-60'}`}>
@@ -260,7 +285,7 @@ function Editor({ view, refresh, onClose, onKept }: { view: CutView; refresh: ()
                   <input type="checkbox" checked={p.on} onChange={() => setPieces(l => l.map(x => (x.id === p.id ? { ...x, on: !x.on } : x)))} aria-label={`Use piece ${i + 1}`} />
                   <b>{i + 1}</b>
                   {!view.hasVideo && <button onClick={() => playFrom(p.start, p.end)} aria-label={`Play piece ${i + 1}`} className="text-slate-300 hover:text-white"><Play className="h-3.5 w-3.5" /></button>}
-                  <input value={p.name} onChange={e => change(p.id, { name: e.target.value })} placeholder="Name (optional)" aria-label={`Name of piece ${i + 1}`} className={`${field} min-w-0 flex-1 py-0.5`} />
+                  <input value={p.name} onChange={e => change(p.id, { name: e.target.value })} placeholder={p.group || 'Name (optional)'} aria-label={`Name of piece ${i + 1}`} className={`${field} min-w-0 flex-1 py-0.5`} />
                   <button onClick={() => merge(i)} disabled={i === pieces.length - 1} aria-label="Join with the next piece" title="Join with the next piece" className="text-slate-400 hover:text-white disabled:opacity-30"><Combine className="h-3.5 w-3.5" /></button>
                   <button onClick={() => edit(l => l.filter(x => x.id !== p.id))} aria-label={`Remove piece ${i + 1}`} className="text-slate-400 hover:text-white"><Trash2 className="h-3.5 w-3.5" /></button>
                 </div>
@@ -285,10 +310,11 @@ function Editor({ view, refresh, onClose, onKept }: { view: CutView; refresh: ()
           ))}
         </div>
         {kind !== 'sound' && <label className="flex items-center gap-1.5">Shape <select value={shape} onChange={e => setShape(e.target.value as OutShape)} className={field}>{SHAPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>}
+        {kind !== 'gif' && on.length > 1 && <label className="flex items-center gap-1.5">Files <select value={join ? 'join' : 'apart'} onChange={e => setJoin(e.target.value === 'join')} className={field}><option value="apart">One file per piece</option><option value="join">{groups > 1 ? 'Join into one file per person' : 'Join into one file'}</option></select></label>}
         {kind !== 'gif' && <label className="flex items-center gap-1.5"><input type="checkbox" checked={level} onChange={e => setLevel(e.target.checked)} /> Even out the loudness</label>}
         {kind === 'gif' && on.some(p => p.end - p.start > 10) && <span className="text-amber-300">GIFs stop after 10 seconds.</span>}
         <button onClick={cut} disabled={!on.length || view.state === 'cutting' || planning} className="ml-auto flex items-center gap-2 rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
-          {view.state === 'cutting' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Scissors className="h-4 w-4" />} Cut {on.length} piece{on.length === 1 ? '' : 's'}
+          {view.state === 'cutting' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Scissors className="h-4 w-4" />} {join && kind !== 'gif' && on.length > 1 ? `Join ${on.length} pieces` : `Cut ${on.length} piece${on.length === 1 ? '' : 's'}`}
         </button>
       </div>
       {err && <p className="text-amber-400">{err}</p>}
@@ -298,6 +324,63 @@ function Editor({ view, refresh, onClose, onKept }: { view: CutView; refresh: ()
         {view.state === 'ready' && view.step && <p className="text-xs text-amber-300">{view.step}</p>}
         {view.state === 'ready' && view.results.length > 0 && <Results key={view.results.map(r => r.name + r.size).join()} view={view} refresh={refresh} onKept={onKept} />}
       </div>
+    </div>
+  );
+}
+
+/** Who is in the video: look for them, pick, name and merge. */
+function People({ view, setView, picked, onPick }: { view: CutView; setView: (v: CutView) => void; picked: string[]; onPick: (ids: string[]) => void }) {
+  const [err, setErr] = useState<string | null>(null);
+  const f = view.faces;
+  const find = async () => { setErr(null); onPick([]); try { setView(await call<CutView>(`/library/cut/${view.id}/people`, { method: 'POST' })); } catch (e) { setErr(errorText(e)); } };
+  const edit = async (body: unknown) => { setErr(null); try { setView(await call<CutView>(`/library/cut/${view.id}/people`, { method: 'PATCH', body })); } catch (e) { setErr(errorText(e)); } };
+  const merge = async () => {
+    const list = f!.people.filter(p => picked.includes(p.id));
+    const keep = list.find(p => !/^Person \d+$/.test(p.name)) || list[0];
+    await edit({ merge: picked });
+    onPick([keep.id]);
+  };
+  if (f?.state === 'running') return <Working text={f.step} progress={f.progress} note="This happens on your computer. No picture is sent anywhere." />;
+  if (f?.state !== 'ready') {
+    return (
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+        <button onClick={find} className="flex items-center gap-2 rounded-lg bg-sky-600 px-4 py-2 font-semibold text-white hover:bg-sky-500"><UserSearch className="h-4 w-4" /> Find the people</button>
+        <span className="text-xs text-slate-400">Looks through the video for faces and groups them. It runs on your computer; no picture is sent anywhere.</span>
+        {(err || f?.error) && <p className="w-full text-xs text-amber-400">{err || f?.error}</p>}
+      </div>
+    );
+  }
+  const toggle = (id: string) => onPick(picked.includes(id) ? picked.filter(x => x !== id) : [...picked, id]);
+  return (
+    <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <h3 className="text-sm font-semibold text-white">{f.people.length ? `${f.people.length} ${f.people.length === 1 ? 'person' : 'people'} found` : 'No clear faces found'}</h3>
+        <span className="text-slate-400">{f.people.length ? 'Pick who to cut. Click a name to change it.' : 'Faces that are tiny, hidden or drawn can’t be recognised.'}</span>
+        {picked.length > 1 && <button onClick={merge} className="rounded-md bg-slate-800 px-2.5 py-1 font-semibold hover:bg-slate-700" title="The same person was found twice? Put them together.">These {picked.length} are the same person</button>}
+        {picked.length > 0 && <button onClick={() => onPick([])} className="text-slate-300 underline-offset-2 hover:underline">Clear</button>}
+        <button onClick={find} className="ml-auto text-slate-400 underline-offset-2 hover:underline">Look again</button>
+      </div>
+      {err && <p className="text-xs text-amber-400">{err}</p>}
+      <div className="flex max-h-72 flex-wrap gap-2 overflow-y-auto">
+        {f.people.map(p => <PersonCard key={p.id} p={p} src={cutUrl(view.id, `face/${p.id}?s=${p.secs}`)} on={picked.includes(p.id)} onToggle={() => toggle(p.id)} onName={name => edit({ rename: { id: p.id, name } })} />)}
+      </div>
+    </div>
+  );
+}
+
+function PersonCard({ p, src, on, onToggle, onName }: { p: CutPerson; src: string; on: boolean; onToggle: () => void; onName: (n: string) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const done = () => { if (text !== null && text.trim() && text.trim() !== p.name) onName(text.trim()); setText(null); };
+  return (
+    <div className={`w-28 rounded-lg border p-1.5 text-xs ${on ? 'border-sky-400 bg-sky-950/50' : 'border-slate-800 bg-slate-950/60'}`}>
+      <button onClick={onToggle} aria-pressed={on} aria-label={`Pick ${p.name}`} className="relative block w-full overflow-hidden rounded-md bg-black">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt="" className="aspect-square w-full object-cover" />
+        {on && <span className="absolute right-1 top-1 rounded-full bg-sky-500 p-0.5 text-white"><Check className="h-3.5 w-3.5" /></span>}
+      </button>
+      <input value={text ?? p.name} onChange={e => setText(e.target.value)} onFocus={e => e.target.select()} onBlur={done} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setText(null); }} maxLength={40} aria-label={`Name of ${p.name}`}
+        className="mt-1 w-full truncate rounded border border-transparent bg-transparent px-1 py-0.5 text-center font-semibold text-white hover:border-slate-700 focus:border-slate-600 focus:bg-slate-950" />
+      <div className="text-center text-slate-400">{clock(p.secs, p.secs < 60)} · {p.moments}×</div>
     </div>
   );
 }
@@ -346,7 +429,7 @@ function Results({ view, refresh, onKept }: { view: CutView; refresh: () => Prom
   return (
     <div className="space-y-3 rounded-xl border border-emerald-800/60 bg-emerald-950/20 p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-semibold text-white">{view.results.length} piece{view.results.length === 1 ? '' : 's'} ready</h3>
+        <h3 className="font-semibold text-white">{view.results.length} file{view.results.length === 1 ? '' : 's'} ready</h3>
         <span className="text-xs text-slate-400">{fileSize(total)} · {names.length} ticked</span>
         <button onClick={() => setPicked(names.length === view.results.length ? new Set() : new Set(view.results.map(r => r.name)))} className="text-xs text-slate-300 underline-offset-2 hover:underline">{names.length === view.results.length ? 'Untick all' : 'Tick all'}</button>
         <div className="ml-auto flex flex-wrap gap-2 text-sm font-semibold">

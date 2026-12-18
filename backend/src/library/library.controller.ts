@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query, Req, Res, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import * as crypto from 'node:crypto';
@@ -10,7 +10,7 @@ import { inboxFile } from '../handoff/inbox.store';
 import { sendFile } from '../handoff/send-file';
 import { FunService } from '../reels/fun.service';
 import { BIG_UPLOAD, Upload, dropUploads, toDisk } from '../reels/upload.util';
-import { writeZip } from '../reels/zip.util';
+import { exportFolder, writeZip } from '../reels/zip.util';
 import { CutService } from './cut.service';
 import { FinderService } from './finder.service';
 
@@ -56,11 +56,22 @@ export class LibraryController {
   @Delete('cut/:id')
   cutRemove(@Param('id') id: string) { return this.cuts.remove(id); }
 
-  /** POST /library/cut/:id/plan {method, sensitivity, min, max, every, parts, count, length} → {pieces}. Instant: nothing is made yet. */
+  /** POST /library/cut/:id/plan {method, sensitivity, min, max, every, parts, count, length} or {method: 'people', people: [ids], who: each|together|alone, gap, shot, min} → {pieces}. Instant: nothing is made yet. */
   @Post('cut/:id/plan')
   cutPlan(@Param('id') id: string, @Body() body: unknown) { return this.cuts.plan(id, body); }
 
-  /** POST /library/cut/:id/render {pieces:[{start,end,name?}], options:{kind: video|sound|gif, shape, level}} */
+  /** POST /library/cut/:id/people — look for the people in the video (in the background; GET /library/cut/:id shows them). */
+  @Post('cut/:id/people')
+  cutPeople(@Param('id') id: string) { return this.cuts.findPeople(id); }
+
+  /** PATCH /library/cut/:id/people {rename: {id, name}} or {merge: [ids]} */
+  @Patch('cut/:id/people')
+  cutPeopleEdit(@Param('id') id: string, @Body() body: { rename?: { id?: unknown; name?: unknown }; merge?: unknown }) { return this.cuts.editPeople(id, body || {}); }
+
+  @Get('cut/:id/face/:person')
+  async cutFace(@Param('id') id: string, @Param('person') person: string, @Req() req: Request, @Res() res: Response) { sendFile(req, res, await this.cuts.faceImage(id, person), 'image/jpeg'); }
+
+  /** POST /library/cut/:id/render {pieces:[{start,end,name?}], options:{kind: video|sound|gif, shape, level, join}} */
   @Post('cut/:id/render')
   cutRender(@Param('id') id: string, @Body() body: { pieces?: unknown; options?: unknown }) { return this.cuts.render(id, body || {}); }
 
@@ -90,7 +101,7 @@ export class LibraryController {
     const x = this.cuts.files(id, body?.names);
     const out = path.join(os.tmpdir(), `cineai-zip-${crypto.randomBytes(6).toString('hex')}.zip`);
     await writeZip(out, x.files.map(f => ({ src: f.src, name: f.path })));
-    sendFile(req, res, out, 'application/zip', { name: `${x.files[0].folder}.zip`, after: () => fs.rm(out, { force: true }, () => undefined) });
+    sendFile(req, res, out, 'application/zip', { name: `${exportFolder(x.title)}.zip`, after: () => fs.rm(out, { force: true }, () => undefined) });
   }
 
   /* ── from the phone ── */

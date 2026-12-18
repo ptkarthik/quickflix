@@ -38,10 +38,11 @@ export async function downloadPost(path: string, body: unknown, fallback: string
 
 /* ───────────── cutting ───────────── */
 
-export type CutMethod = 'smart' | 'scenes' | 'silence' | 'best' | 'every' | 'parts';
+export type CutMethod = 'people' | 'smart' | 'scenes' | 'silence' | 'best' | 'every' | 'parts';
 export type OutKind = 'video' | 'sound' | 'gif';
 export type OutShape = 'original' | 'vertical-fit' | 'vertical-fill' | 'square';
-export interface CutResult { name: string; label: string; type: string; kind: OutKind; secs: number; size: number; start: number; end: number; saved?: string }
+export interface CutResult { name: string; label: string; type: string; kind: OutKind; secs: number; size: number; start: number; end: number; group?: string; saved?: string }
+export interface CutPerson { id: string; name: string; secs: number; moments: number }
 export interface CutView {
   id: string;
   name: string;
@@ -60,6 +61,8 @@ export interface CutView {
   wave: number[];
   results: CutResult[];
   credit?: string;
+  /** who is in the video (null = not looked for yet) */
+  faces: { state: 'running' | 'ready' | 'error'; progress: number; step: string; error?: string; people: CutPerson[] } | null;
 }
 export const cutUrl = (id: string, rest: string) => `${API_BASE}/library/cut/${id}/${rest}`;
 
