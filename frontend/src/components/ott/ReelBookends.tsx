@@ -26,6 +26,8 @@ interface Prefs {
   versions: CoverStyle[];
   /** a slide before the cover (a question) and after it (the promise) — '' text = the genre's first line */
   preOn: boolean; postOn: boolean; preText: string; postText: string; preStyle: IntroStyle; postStyle: IntroStyle; introSecs: number;
+  /** their own lengths, set on the timeline (else both take introSecs) */
+  preSecs?: number; postSecs?: number;
   /** your changes to each cover template (words, shown parts, theme, size) */
   tplEdits?: Record<string, TplEdit>;
   /** the cover design for list posts (Top 5 …) — kept apart from the one for single films */
@@ -35,6 +37,8 @@ const DEFAULT: Prefs = { coverOn: true, coverStyle: 'question', coverSecs: 2, co
 /** the old fixed tags promised nothing — they now mean "pick the best one" */
 const OLD_TEASES = ['Watch till the end 👀', 'Kadaisi varaikkum paarunga 👀', 'Don’t skip — wait for it 👀'];
 const KEY = 'reelBookends.v1';
+/** a length set on the timeline shows in the list too */
+const withOwn = (list: number[], v: number) => (list.includes(v) ? list : [...list, v].sort((a, b) => a - b));
 /** the words you pick or write belong to ONE post (a line for an action film must not land on a list of five) */
 const WORDS_KEY = 'reelBookends.words.v1:';
 type Words = Partial<Pick<Prefs, 'preText' | 'postText' | 'teaseText'>> & { tplWords?: Record<string, TplEdit> };
@@ -68,7 +72,11 @@ export interface BookendControl {
   build: () => Promise<BookendCards | null>;
   /** the slides before / after the cover (with the cover between them) — they go into the Reel itself; null = none */
   buildIntro?: () => Promise<IntroCards | null>;
+  /** the cover / ending as set now, and a change to them (from the timeline) */
+  state?: () => CardEdit;
+  put?: (p: CardEdit) => void;
 }
+export type CardEdit = Partial<Pick<Prefs, 'coverOn' | 'endOn' | 'preOn' | 'postOn' | 'coverSecs' | 'endSecs' | 'preSecs' | 'postSecs' | 'coverMode' | 'endMode' | 'preText' | 'postText'>> & { hook?: Hook | null; endText?: string | null };
 export interface IntroCards { pre: Blob | null; cover: Blob | null; post: Blob | null; secs: number; coverSecs: number }
 
 /* ───────────── pre-cover / post-cover slides ───────────── */
@@ -545,10 +553,12 @@ export interface BookendLook {
   /** the mystery cover hides the film — the rest of the Reel should too */
   mystery: boolean;
   /** slides before / after the cover: then the cover goes into the Reel itself (pre, cover, post, then the Reel) */
-  intro: { pre: IntroProps | null; post: IntroProps | null; secs: number } | null;
+  intro: { pre: IntroProps | null; post: IntroProps | null; secs: number; preSecs?: number; postSecs?: number } | null;
 }
 
-export function ReelBookends({ films: given, handle, accent = '#facc15', controlRef, firstSlide, onLook, storyOn = false, ctx: ctxIn }: {
+export function ReelBookends({ films: given, handle, accent = '#facc15', controlRef, firstSlide, onLook, storyOn = false, ctx: ctxIn, shown = true }: {
+  /** on screen now (the designs are only drawn then) */
+  shown?: boolean;
   films: ReelFilm[];
   /** where the Reel comes from (OTT / cinema / world / character / on this day) — covers and lines fit it */
   ctx?: ReelCtx;
@@ -605,7 +615,7 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
     ...stored, coverStyle, preText: words.preText || '', postText: words.postText || '', teaseText: OLD_TEASES.includes(words.teaseText || '') ? '' : words.teaseText || '', tplEdits,
     versions: stored.versions.filter(v => styleFits(v, ctx, given)),
   };
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [tplGroup, setTplGroup] = useState<string>(TEMPLATE_GROUPS[0]);
   /** facts filled in from TMDB (genre / official tagline) when the post doesn't have them */
   const [facts, setFacts] = useState<Record<string, Partial<ReelFilm>>>({});
@@ -709,10 +719,16 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
   const versions = !introOn && prefs.coverOn ? prefs.versions.filter(v => v !== prefs.coverStyle && (COVER_STYLES.some(c => c.id === v) || !!templateOf(v))).slice(0, 3) : [];
   const nameOf = (s: CoverStyle) => (COVER_STYLES.find(c => c.id === s)?.label || templateOf(s)?.name || s).split(' — ')[0];
   const versionRefs = useRef<Record<string, { cover: HTMLDivElement | null; end: HTMLDivElement | null }>>({});
-  const latest = useRef({ prefs, shot, versions, nameOf, introOn });
-  useEffect(() => { latest.current = { prefs, shot, versions, nameOf, introOn }; });
+  const put = ({ hook: h, endText: e, ...p }: CardEdit) => { if (h !== undefined) setHook(h); if (e !== undefined) setEndText(e); if (Object.keys(p).length) setPrefs(p); };
+  const latest = useRef({ prefs, shot, versions, nameOf, introOn, hook, endText, put });
+  useEffect(() => { latest.current = { prefs, shot, versions, nameOf, introOn, hook, endText, put }; });
   useEffect(() => {
     controlRef.current = {
+      state: () => {
+        const { prefs: p, hook: h, endText: e } = latest.current;
+        return { coverOn: p.coverOn, endOn: p.endOn, preOn: p.preOn, postOn: p.postOn, coverSecs: p.coverSecs, endSecs: p.endSecs, preSecs: p.preSecs, postSecs: p.postSecs, coverMode: p.coverMode, endMode: p.endMode, preText: p.preText, postText: p.postText, hook: h, endText: e };
+      },
+      put: p => latest.current.put(p),
       build: async () => {
         const { prefs: p, shot: s, versions: vs, nameOf: nm, introOn: io } = latest.current;
         if (!p.coverOn && !p.endOn) return null;
@@ -770,7 +786,7 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
       cover: pr.coverOn ? { ...p, style: pr.coverStyle } : null, coverSecs: pr.coverSecs, coverMode: pr.coverMode,
       end: pr.endOn ? { ...e, style: pr.endStyle } : null, endSecs: pr.endSecs, endMode: pr.endMode,
       mystery: pr.coverOn && isMysteryStyle(pr.coverStyle),
-      intro: a || b ? { pre: a, post: b, secs: pr.introSecs } : null,
+      intro: a || b ? { pre: a, post: b, secs: pr.introSecs, preSecs: pr.preSecs, postSecs: pr.postSecs } : null,
     });
   }, [lookKey, onLook]);
   /** the cover templates that fit this Reel (a list, a film still to come, a cinema release…) */
@@ -811,10 +827,10 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
         </button>
       </div>
 
-      {open && (
+      {open && shown && (
         <div className="space-y-3">
           {prefs.coverOn && (
-            <div className="space-y-2">
+            <div id="reel-part-cover" className="space-y-2">
               <div className="text-[11px] text-slate-400">The first thing people see — and the Reel’s cover on Instagram. Pick a design and a line{versions.length ? '' : ' — “+ version” on other designs makes one Reel per cover to compare'}:</div>
               {versions.length > 0 && <div className="text-[11px] text-emerald-300">{versions.length + 1} versions: {[prefs.coverStyle, ...versions].map(nameOf).join(' · ')} — the Reel is made once, then each cover is put on it (a few seconds each). Compare them under the video.</div>}
               <div className="flex gap-2 overflow-x-auto pb-1">
@@ -912,7 +928,7 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
                 </label>
                 {mine && <button onClick={() => { URL.revokeObjectURL(mine); setMine(null); setBgKind('poster'); }} title="Remove my picture" className="text-slate-500 hover:text-red-400"><X className="h-3 w-3" /></button>}
                 <label className="flex items-center gap-1">Show
-                  <select value={prefs.coverSecs} onChange={e => setPrefs({ coverSecs: Number(e.target.value) })} className={sel}>{[1.5, 2, 2.5, 3].map(s => <option key={s} value={s}>{s} s</option>)}</select>
+                  <select value={prefs.coverSecs} onChange={e => setPrefs({ coverSecs: Number(e.target.value) })} className={sel}>{withOwn([1.5, 2, 2.5, 3], prefs.coverSecs).map(s => <option key={s} value={s}>{s} s</option>)}</select>
                 </label>
                 <select value={prefs.coverMode} onChange={e => setPrefs({ coverMode: e.target.value as Mode })} className={sel}>
                   <option value="over">over the Reel’s start (sound keeps playing)</option>
@@ -922,14 +938,14 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
             </div>
           )}
 
-          <div className="space-y-2 border-t border-slate-800 pt-2">
+          <div id="reel-part-intro" className="space-y-2 border-t border-slate-800 pt-2">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <span className="font-semibold text-slate-200">Before &amp; after the cover</span>
               <label className="flex items-center gap-1.5" title="A question before the cover — picks at what the viewer is missing"><input type="checkbox" checked={prefs.preOn} onChange={e => setPrefs({ preOn: e.target.checked })} /> Pre-cover</label>
               <label className="flex items-center gap-1.5" title="A promise after the cover — why they should stay till the end"><input type="checkbox" checked={prefs.postOn} onChange={e => setPrefs({ postOn: e.target.checked })} /> Post-cover</label>
               {introOn && (
                 <label className="flex items-center gap-1.5">each
-                  <select value={prefs.introSecs} onChange={e => setPrefs({ introSecs: Number(e.target.value) })} className={sel}>{[1.6, 2, 2.2, 2.6, 3, 3.5].map(x => <option key={x} value={x}>{x} s</option>)}</select>
+                  <select value={prefs.introSecs} onChange={e => setPrefs({ introSecs: Number(e.target.value), preSecs: undefined, postSecs: undefined })} className={sel}>{withOwn([1.6, 2, 2.2, 2.6, 3, 3.5], prefs.introSecs).map(x => <option key={x} value={x}>{x} s</option>)}</select>
                 </label>
               )}
             </div>
@@ -955,7 +971,7 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
           </div>
 
           {prefs.endOn && (
-            <div className="space-y-2 border-t border-slate-800 pt-2">
+            <div id="reel-part-end" className="space-y-2 border-t border-slate-800 pt-2">
               <div className="text-[11px] text-slate-400">The last thing people see — what the cover promised, where to watch it and your handle:</div>
               {films.length === 1 && (
                 <label className="flex items-center gap-2">My verdict
@@ -977,7 +993,7 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <label className="flex items-center gap-1">Show
-                  <select value={prefs.endSecs} onChange={e => setPrefs({ endSecs: Number(e.target.value) })} className={sel}>{[2, 2.5, 3, 4].map(s => <option key={s} value={s}>{s} s</option>)}</select>
+                  <select value={prefs.endSecs} onChange={e => setPrefs({ endSecs: Number(e.target.value) })} className={sel}>{withOwn([2, 2.5, 3, 4], prefs.endSecs).map(s => <option key={s} value={s}>{s} s</option>)}</select>
                 </label>
                 <select value={prefs.endMode} onChange={e => setPrefs({ endMode: e.target.value as Mode })} className={sel}>
                   <option value="over">over the Reel’s last seconds (sound keeps playing)</option>

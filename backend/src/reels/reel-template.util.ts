@@ -4,6 +4,7 @@
  * sound moments and music. Only the style is kept: your Reel uses your trailer, your voice, your GIFs and sounds.
  */
 import { MOOD_IDS, Mood } from './fun.util';
+import { EDIT_PROMPT, ReelEdit, readEdit } from './reel-edit.util';
 
 export const TEMPLATE_FORMATS = ['clip-edit', 'talking-review', 'list', 'fan-edit', 'explainer', 'other'] as const;
 export type TemplateFormat = (typeof TEMPLATE_FORMATS)[number];
@@ -58,6 +59,10 @@ export interface ReelTemplate {
   tips: string[];
   /** where the creator's face and the film footage sit over time (templates made before this was added have none) */
   layout?: LayoutSeg[];
+  /** its editing in the timeline's own tools (templates made before this have none: see plainEdit) */
+  edit?: ReelEdit;
+  /** read from a video of yours (its ref), not from a link */
+  ref?: string;
 }
 
 /** full = only the person; film = only film footage; split = person in one half, film in the other; pip = film full, person in a small window */
@@ -104,6 +109,7 @@ Return JSON only, with these keys:
 - "fun": every meme moment, reaction GIF, sticker, sound effect (vine boom, bruh, record scratch, whoosh, laugh track…), zoom punch-in, shake, flash or freeze frame: [{"at":s,"kind":one of ${FUN_KINDS.join('|')},"what":"what it is, e.g. 'vine boom', 'shocked Vadivelu reaction GIF', 'fast zoom on the face'","mood":one of ${MOOD_IDS.join('|')} or "","search":"2-4 words to find something similar on GIPHY or a sound library"}].
 - "music": {"kind":"song|score|trailer-audio|voice-only|none","name":"the song / score if you clearly recognise it, else null","energy":"low|medium|high","drops":[seconds where the beat drops / music hits]}.
 - "layout": how the screen is laid out over time, covering the whole video in order: [{"from":s,"to":s,"mode":"full|film|split|pip","face":"top|bottom|top-left|top-right|bottom-left|bottom-right","round":true/false}]. "full" = only the creator's face / body fills the screen; "film" = only film footage / pictures (no person); "split" = the person in one half and film footage in the other ("face" = which half the PERSON is in: top or bottom); "pip" = film footage fills the screen with the person in a small window ("face" = which corner; "round": true if that window is a circle). Add a new entry every time the layout changes.
+${EDIT_PROMPT()}
 - "transitions": the transitions used, e.g. ["hard cut","whip pan","zoom"].
 - "pace": one sentence on the pacing.
 - "why": 3 short reasons it works / went viral.
@@ -171,6 +177,7 @@ export function readTemplate(raw: unknown, meta: { id: string; url: string; titl
     why: (Array.isArray(o.why) ? o.why : []).slice(0, 5).map((t: unknown) => str(t, 200)).filter(Boolean),
     tips: (Array.isArray(o.tips) ? o.tips : []).slice(0, 6).map((t: unknown) => str(t, 240)).filter(Boolean),
     layout: readLayout(o.layout, duration),
+    edit: readEdit(o.edit, duration) || undefined,
   };
   // it must have really watched: a structure, or cuts, or text it read
   if (!tpl.beats.length && tpl.shots.length < 2 && !tpl.texts.length) return null;

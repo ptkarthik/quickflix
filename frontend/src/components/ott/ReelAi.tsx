@@ -1,12 +1,35 @@
 'use client';
 import React, { useState } from 'react';
-import { Loader2, Sparkles, WandSparkles } from 'lucide-react';
+import { Loader2, Sparkles, WandSparkles, X } from 'lucide-react';
 import { call, errorText } from '@/lib/library';
 import { sameFilm, type MediaItem, type MediaList } from '@/lib/reelTimeline';
 import { STYLES, quickCut, stepText, styleSteps, type AiPiece, type EditStep } from '@/lib/reelAi';
 
 const btn = 'flex items-center gap-1.5 rounded-md bg-slate-800 px-3 py-1.5 font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40';
-interface Idea { from: string; idea: string; steps: EditStep[]; offers: MediaItem[]; off: Set<number> }
+export interface Idea { idea: string; steps: EditStep[]; offers: MediaItem[] }
+/** Suggested changes to tick, then they're made. */
+export function StepPick({ idea, pieces, busy, onApply, onClose }: { idea: Idea; pieces: AiPiece[]; busy: boolean; onApply: (steps: EditStep[], keep: boolean) => void; onClose: () => void }) {
+  const [off, setOff] = useState<Set<number>>(() => new Set(idea.steps.flatMap((s, i) => (s.off ? [i] : []))));
+  const [keep, setKeep] = useState(true);
+  const name = (id?: string) => { const i = pieces.findIndex(p => p.id === id); return i < 0 ? 'that piece' : `${i + 1}. ${pieces[i].label}`; };
+  return (
+    <section className="space-y-2 rounded-md border border-slate-700 p-3">
+      <div className="flex items-start gap-2"><p className="flex-1 text-sm text-white">{idea.idea || 'Suggested changes'}</p><button onClick={onClose} aria-label="Close the suggestions" title="Close" className="text-slate-400 hover:text-white"><X className="h-4 w-4" /></button></div>
+      <div className="flex flex-wrap items-center gap-3">
+        <button onClick={() => onApply(idea.steps.filter((_, i) => !off.has(i)), keep)} disabled={busy || off.size === idea.steps.length} className="rounded-md bg-pink-600 px-3 py-1.5 font-semibold text-white hover:bg-pink-500 disabled:opacity-40">Do the ticked ones</button>
+        <button onClick={() => setOff(off.size ? new Set() : new Set(idea.steps.map((_, i) => i)))} className="text-slate-400 underline underline-offset-2 hover:text-white">{off.size ? 'Tick all' : 'Tick none'}</button>
+        <label className="flex items-center gap-1.5"><input type="checkbox" checked={keep} onChange={e => setKeep(e.target.checked)} /> Keep what I set myself</label>
+      </div>
+      <div className="space-y-1">
+        {idea.steps.map((s, i) => (
+          <label key={i} className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={!off.has(i)} onChange={() => setOff(v => { const n = new Set(v); if (!n.delete(i)) n.add(i); return n; })} />
+            <span><span className="text-slate-100">{stepText(s, name, n => idea.offers[n ?? -1]?.name || 'a video')}</span>{s.why && <span className="text-slate-400"> · {s.why}</span>}</span></label>
+        ))}
+      </div>
+    </section>
+  );
+}
+export const doneText = (n: number, of: number) => (n === of ? `${n} change${n === 1 ? '' : 's'} made. Change any of them on the timeline, or press Undo.` : `${n} of ${of} changes made. The rest would have changed what you set yourself, or had nothing to work on.`);
 
 /** The AI (or a ready-made style) suggests; you tick; it lands on the timeline as normal blocks you can change. */
 export function ReelAi({ title, films, pieces, texts, total, moods, onApply }: {
@@ -24,7 +47,6 @@ export function ReelAi({ title, films, pieces, texts, total, moods, onApply }: {
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [idea, setIdea] = useState<Idea | null>(null);
-  const [keep, setKeep] = useState(true);
   const [footage, setFootage] = useState<MediaItem[] | null>(null);
   const [left, setLeft] = useState<Set<string>>(new Set());
 
@@ -41,25 +63,23 @@ export function ReelAi({ title, films, pieces, texts, total, moods, onApply }: {
   };
   const chosen = async () => (footage ? footage.filter(x => !left.has(x.ref)) : find());
   const run = async (what: string, f: () => Promise<void>) => { setBusy(what); setErr(null); setDone(null); try { await f(); } catch (e) { setErr(errorText(e)); } finally { setBusy(null); } };
-  const show = (from: string, text: string, steps: EditStep[], offers: MediaItem[] = []) => setIdea({ from, idea: text, steps, offers, off: new Set() });
+  const show = (text: string, steps: EditStep[], offers: MediaItem[] = []) => setIdea({ idea: text, steps, offers });
   const ask = (mode: 'first' | 'enhance') => run(mode, async () => {
     const offers = mode === 'first' ? await chosen() : [];
     const r = await call<{ idea: string; steps: EditStep[] }>('/reel-pro/edit', { body: { mode, wish, title, total, pieces, texts, moods, offers: offers.map(o => ({ name: o.name, secs: o.secs, best: o.clips?.slice(0, 8) })) } });
-    show('AI', r.idea, r.steps, offers);
+    show(r.idea, r.steps, offers);
   });
   const quick = () => run('quick', async () => {
     const offers = await chosen();
     const steps = quickCut(offers.map(o => ({ secs: o.secs, best: o.clips })));
     if (!steps.length) throw new Error('No saved videos yet. Add a trailer or your own video under Clips first.');
-    show('no AI', 'The best moments of your videos, taking turns.', steps, offers);
+    show('The best moments of your videos, taking turns.', steps, offers);
   });
-  const apply = () => run('apply', async () => {
-    const steps = idea!.steps.filter((_, i) => !idea!.off.has(i));
+  const apply = (steps: EditStep[], keep: boolean) => run('apply', async () => {
     const n = await onApply(steps, idea!.offers, keep);
     setIdea(null);
-    setDone(n === steps.length ? `${n} change${n === 1 ? '' : 's'} made. Change any of them on the timeline, or press Undo.` : `${n} of ${steps.length} changes made. The rest would have changed what you set yourself.`);
+    setDone(doneText(n, steps.length));
   });
-  const name = (id?: string) => { const i = pieces.findIndex(p => p.id === id); return i < 0 ? 'that piece' : `${i + 1}. ${pieces[i].label}`; };
 
   return (
     <div className="max-w-3xl space-y-4 text-xs text-slate-300">
@@ -80,26 +100,11 @@ export function ReelAi({ title, films, pieces, texts, total, moods, onApply }: {
       </section>
       <section className="space-y-1.5">
         <div className="font-semibold text-slate-200">Ready-made styles (no AI)</div>
-        <div className="flex flex-wrap gap-1.5">{STYLES.map(s => <button key={s.id} disabled={!!busy || !pieces.length} onClick={() => { setDone(null); setErr(null); show('no AI', `${s.label}: colour, transitions, movement and music in one go.`, styleSteps(s.id, pieces, moods)); }} className={btn}>{s.label}</button>)}</div>
+        <div className="flex flex-wrap gap-1.5">{STYLES.map(s => <button key={s.id} disabled={!!busy || !pieces.length} onClick={() => { setDone(null); setErr(null); show(`${s.label}: colour, transitions, movement and music in one go.`, styleSteps(s.id, pieces, moods)); }} className={btn}>{s.label}</button>)}</div>
       </section>
       {err && <p role="alert" className="rounded-md border border-amber-800/60 bg-amber-950/30 px-3 py-2 text-amber-200">{err}</p>}
       {done && <p role="status" className="rounded-md border border-emerald-900/60 bg-emerald-950/30 px-3 py-2 text-emerald-200">{done}</p>}
-      {idea && (
-        <section className="space-y-2 rounded-md border border-slate-700 p-3">
-          <p className="text-sm text-white">{idea.idea || 'Suggested changes'}</p>
-          <div className="space-y-1">
-            {idea.steps.map((s, i) => (
-              <label key={i} className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={!idea.off.has(i)} onChange={() => setIdea(v => { if (!v) return v; const off = new Set(v.off); if (!off.delete(i)) off.add(i); return { ...v, off }; })} />
-                <span><span className="text-slate-100">{stepText(s, name, n => idea.offers[n ?? -1]?.name || 'a video')}</span>{s.why && <span className="text-slate-400"> · {s.why}</span>}</span></label>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-3 pt-1">
-            <button onClick={apply} disabled={!!busy || idea.off.size === idea.steps.length} className="rounded-md bg-pink-600 px-3 py-1.5 font-semibold text-white hover:bg-pink-500 disabled:opacity-40">Do the ticked ones</button>
-            <button onClick={() => setIdea(null)} className={btn}>Forget it</button>
-            <label className="flex items-center gap-1.5"><input type="checkbox" checked={keep} onChange={e => setKeep(e.target.checked)} /> Keep what I set myself</label>
-          </div>
-        </section>
-      )}
+      {idea && <StepPick key={`${idea.steps.length}${idea.idea}`} idea={idea} pieces={pieces} busy={!!busy} onApply={apply} onClose={() => setIdea(null)} />}
     </div>
   );
 }

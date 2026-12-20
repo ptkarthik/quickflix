@@ -2,7 +2,7 @@
 /* eslint-disable @next/next/no-img-element -- YouTube thumbnails */
 import React, { useCallback, useEffect, useState } from 'react';
 import { Bookmark, BookmarkCheck, ExternalLink, Eye, Flame, Heart, Camera, Lightbulb, Loader2, MessageCircle, Play, RefreshCw, Trash2, X, MonitorPlay, Wand2, LayoutTemplate } from 'lucide-react';
-import { ReelTemplate, FORMAT_LABEL, templatesApi } from '@/lib/reelTemplates';
+import { ReelTemplate, FORMAT_LABEL, templatesApi, tplThumb } from '@/lib/reelTemplates';
 import { ReelTemplateView } from './ReelTemplateView';
 import { apiFetch } from '@/lib/api';
 import { Overlay } from '@/components/ott/Overlay';
@@ -35,7 +35,7 @@ const ytFromUrl = (url: string) => (url.match(/(?:youtube\.com\/(?:shorts\/|watc
  * Viral reels about a film, for inspiration: the most-watched YouTube Shorts (played right here), Instagram's hashtag
  * and search pages, and your own board of reels you liked — kept per film.
  */
-export function ViralReels({ title, year, extra = [] }: { title: string; year?: string | null; extra?: string[] }) {
+export function ViralReels({ title, year, extra = [], onUse }: { title: string; year?: string | null; extra?: string[]; /** opened from the Reel maker: take a Reel's editing to the timeline */ onUse?: (t: ReelTemplate) => void }) {
   const filmKey = `${title}|${year || ''}`.toLowerCase();
   const [q, setQ] = useState([title, ...extra].join(' '));
   const [sort, setSort] = useState<'views' | 'perDay' | 'recent'>('views');
@@ -58,7 +58,9 @@ export function ViralReels({ title, year, extra = [] }: { title: string; year?: 
   const hasTpl = (ytId: string) => templates.some(t => t.id === ytId);
   /** the AI watches the Short (1–3 min) and saves its template */
   const makeTemplate = async (v: { id: string; title?: string; channel?: string; views?: number; seconds?: number }) => {
-    if (hasTpl(v.id)) { setOpenTpl(v.id); setTab('templates'); return; }
+    const had = templates.find(t => t.id === v.id);
+    if (had && onUse) { onUse(had); return; }
+    if (had) { setOpenTpl(v.id); setTab('templates'); return; }
     setMaking(m => ({ ...m, [v.id]: true }));
     setErr(null);
     try {
@@ -71,7 +73,7 @@ export function ViralReels({ title, year, extra = [] }: { title: string; year?: 
   const tplButton = (v: { id: string; title?: string; channel?: string; views?: number; seconds?: number }) => (
     <button onClick={() => makeTemplate(v)} disabled={!!making[v.id]} title={hasTpl(v.id) ? 'Open its template' : 'The AI watches this Short and learns its cuts, fonts, hook, memes and sounds (1–3 min)'}
       className={`flex w-full items-center justify-center gap-1 rounded px-1.5 py-1 text-[10px] font-semibold disabled:opacity-60 ${hasTpl(v.id) ? 'bg-emerald-800/70 text-emerald-100 hover:bg-emerald-700' : 'bg-violet-700/80 text-white hover:bg-violet-600'}`}>
-      {making[v.id] ? <><Loader2 className="h-3 w-3 animate-spin" /> Watching… 1–3 min</> : hasTpl(v.id) ? <><LayoutTemplate className="h-3 w-3" /> Template ready</> : <><Wand2 className="h-3 w-3" /> Make template</>}
+      {making[v.id] ? <><Loader2 className="h-3 w-3 animate-spin" /> Watching… 1–3 min</> : hasTpl(v.id) ? <><LayoutTemplate className="h-3 w-3" /> {onUse ? 'Ready: use its editing' : 'Template ready'}</> : <><Wand2 className="h-3 w-3" /> {onUse ? 'Read its editing' : 'Make template'}</>}
     </button>
   );
 
@@ -247,7 +249,7 @@ export function ViralReels({ title, year, extra = [] }: { title: string; year?: 
               {templates.map(t => (
                 <li key={t.id}>
                   <button onClick={() => setOpenTpl(t.id)} className={`flex w-full gap-2 rounded-lg border p-1.5 text-left ${openTpl === t.id ? 'border-violet-500 bg-violet-950/40' : 'border-slate-800 bg-slate-900 hover:border-slate-600'}`}>
-                    <img src={`https://i.ytimg.com/vi/${t.id}/hqdefault.jpg`} alt="" className="h-16 w-10 shrink-0 rounded object-cover bg-black" />
+                    <img src={tplThumb(t)} alt="" className="h-16 w-10 shrink-0 rounded object-cover bg-black" />
                     <span className="min-w-0 space-y-0.5">
                       <span className="line-clamp-2 text-[11px] font-medium leading-snug">{t.title}</span>
                       <span className="block text-[10px] text-slate-400">{FORMAT_LABEL[t.format]} · {t.shots.length} shots · {Math.round(t.duration)}s</span>
@@ -260,9 +262,9 @@ export function ViralReels({ title, year, extra = [] }: { title: string; year?: 
             <div className="min-w-0 rounded-lg border border-slate-800 bg-slate-950/50 p-3">
               {(() => {
                 const t = templates.find(x => x.id === openTpl) || templates[0];
-                return <ReelTemplateView key={t.id} t={t} film={{ title, year }}
+                return <>{onUse && <button onClick={() => onUse(t)} className="mb-3 flex items-center gap-1.5 rounded-md bg-pink-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-pink-500"><Wand2 className="h-3.5 w-3.5" /> Use its editing on my timeline</button>}<ReelTemplateView key={t.id} t={t} film={{ title, year }}
                   onChanged={n => setTemplates(list => list.map(x => (x.id === n.id ? n : x)))}
-                  onRemoved={() => { setTemplates(list => list.filter(x => x.id !== t.id)); setOpenTpl(null); }} />;
+                  onRemoved={() => { setTemplates(list => list.filter(x => x.id !== t.id)); setOpenTpl(null); }} /></>;
               })()}
             </div>
           </div>
@@ -284,12 +286,12 @@ export function ViralReels({ title, year, extra = [] }: { title: string; year?: 
 }
 
 /** "💡 Viral reels" — opens the inspiration panel for a film over whatever you're doing. */
-export function ViralReelsButton({ title, year, extra, className }: { title: string; year?: string | null; extra?: string[]; className?: string }) {
+export function ViralReelsButton({ title, year, extra, className, onUse, label }: { title: string; year?: string | null; extra?: string[]; className?: string; onUse?: (t: ReelTemplate) => void; label?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} title={`Viral Shorts & Reels about ${title} — for ideas`} className={className || 'flex items-center gap-1 rounded-md bg-gradient-to-r from-orange-600 to-pink-600 px-2.5 py-1 text-xs font-semibold text-white hover:opacity-90'}>
-        <Flame className="h-3.5 w-3.5" /> Viral reels
+        <Flame className="h-3.5 w-3.5" /> {label || 'Viral reels'}
       </button>
       {open && (
         <Overlay onEscape={() => setOpen(false)}>
@@ -299,7 +301,7 @@ export function ViralReelsButton({ title, year, extra, className }: { title: str
                 <h2 className="flex items-center gap-2 text-lg font-semibold text-white"><Flame className="h-5 w-5 text-orange-400" /> Viral reels — {title}{year ? ` (${year})` : ''}{extra?.length ? ` · ${extra.join(', ')}` : ''}</h2>
                 <button onClick={() => setOpen(false)} className="ml-auto p-1 text-slate-400 hover:text-white"><X className="h-5 w-5" /></button>
               </div>
-              <ViralReels title={title} year={year} extra={extra} />
+              <ViralReels title={title} year={year} extra={extra} onUse={onUse && (t => { setOpen(false); onUse(t); })} />
             </div>
           </div>
         </Overlay>

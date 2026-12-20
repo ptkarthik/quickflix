@@ -1,15 +1,23 @@
+import { luminance, type ReelTemplate } from './reelTemplates';
+import type { TextStyle, WordMode } from './reelTimeline';
 import { EFFECT_LIST, ENTERS, LOOKS, MOVES, RAMPS, VOICES, transitionDef } from './pro-core';
 
 /* Small steps on the timeline, from the AI or from a ready-made style (backend: reels/pro-ai.util.ts). You tick which ones happen. */
 
 export interface EditStep {
-  do: 'transition' | 'look' | 'effect' | 'speed' | 'move' | 'text' | 'voice' | 'trim' | 'order' | 'remove' | 'add' | 'music';
+  do: 'transition' | 'look' | 'effect' | 'speed' | 'move' | 'text' | 'voice' | 'trim' | 'order' | 'remove' | 'add' | 'music' | 'chop' | 'textstyle' | 'over';
   /** the piece (its id), or 'all' */
   on?: string; value?: string; amount?: number; whoosh?: boolean;
   text?: string; at?: number; len?: number; order?: string[];
   item?: number; start?: number; end?: number; why: string;
+  /** chop: the lengths of the quick shots */
+  lens?: number[];
+  /** the design of a text */
+  style?: TextStyle; words?: WordMode; leave?: string; y?: number; size?: number;
+  /** suggested, but not ticked */
+  off?: boolean;
 }
-export interface AiPiece { id: string; label: string; secs: number; kind: 'video' | 'picture' | 'shot'; hasSound?: boolean; now?: string }
+export interface AiPiece { id: string; label: string; secs: number; kind: 'video' | 'picture' | 'shot'; hasSound?: boolean; now?: string; /** where it starts */ at?: number; /** covers and titles: they keep their place and length */ fixed?: boolean }
 
 const named = (l: Array<{ id: string; label: string }>, id?: string) => l.find(x => x.id === id)?.label || id || '';
 /** A step in plain words. */
@@ -28,6 +36,9 @@ export function stepText(s: EditStep, name: (id?: string) => string, offer: (i?:
     case 'order': return 'A new order of the pieces';
     case 'add': return `Add ${offer(s.item)}, ${s.start!.toFixed(1)} to ${s.end!.toFixed(1)} s`;
     case 'music': return `Music: ${s.value}`;
+    case 'chop': return `Cut ${on} into ${s.lens!.length} quick shots from all over the video`;
+    case 'textstyle': return 'Its text design on your texts';
+    case 'over': return `${offer(s.item)} at ${s.at!.toFixed(1)} s`;
   }
 }
 
@@ -62,4 +73,93 @@ export function quickCut(offers: Array<{ secs: number; best?: Array<{ start: num
   const out: EditStep[] = [];
   for (let k = 0; out.length < want && parts.some(p => p.list[k]); k++) for (const p of parts) { const b = p.list[k]; if (b && out.length < want) out.push({ do: 'add', item: p.item, start: b.start, end: Math.min(b.end, b.start + 4), why: 'a strong moment' }); }
   return out;
+}
+
+/* ───────────── the editing of a Reel you like, on yours ───────────── */
+
+export type TakePart = 'rhythm' | 'joins' | 'look' | 'effects' | 'moves' | 'speed' | 'text' | 'music';
+export const TAKE: Array<{ id: TakePart; label: string }> = [
+  { id: 'rhythm', label: 'Cut rhythm' }, { id: 'joins', label: 'Transitions' }, { id: 'look', label: 'Colour look' }, { id: 'effects', label: 'Effects' },
+  { id: 'moves', label: 'Camera moves' }, { id: 'speed', label: 'Slow and fast parts' }, { id: 'text', label: 'Text design' }, { id: 'music', label: 'Music mood' },
+];
+const r1 = (n: number) => Math.round(n * 10) / 10;
+/** Its on-screen text as a design for yours. */
+export function textDesign(t: ReelTemplate): Pick<EditStep, 'style' | 'words' | 'size' | 'y' | 'value' | 'leave'> {
+  const c = t.captions;
+  const light = luminance(c.color) > 0.45;
+  return {
+    style: { font: ({ slab: 'alfaslab', stencil: 'blackops', geist: 'poppins' } as Record<string, string>)[c.font] || c.font, color: c.color, bg: c.box ? (light ? '#111111' : '#ffffff') : '', strokeW: c.outline ? 12 : 0, stroke: '#000000', caps: c.case === 'upper', hi: c.highlight || undefined },
+    words: c.animation === 'typewriter' ? 'type' : c.animation === 'word-by-word' ? (c.highlight ? 'karaoke' : 'words') : undefined,
+    size: { small: 60, medium: 84, large: 116 }[c.size], y: { top: 0.1, middle: 0.4, bottom: 0.66 }[c.position],
+    value: t.edit?.enter || ({ pop: 'pop', slide: 'rise' } as Record<string, string>)[c.animation], leave: t.edit?.leave || undefined,
+  };
+}
+/** Everything that Reel does, worked out for your pieces (no AI needed here: the Reel was read once and saved). */
+export function reelSteps(t: ReelTemplate, pieces: AiPiece[], o: { total: number; moods: string[]; texts: number }, take: Set<TakePart>): EditStep[] {
+  const e = t.edit;
+  if (!pieces.length || !e) return [];
+  const out: EditStep[] = [];
+  const total = Math.max(0.1, o.total);
+  const at: number[] = [];
+  pieces.forEach((p, i) => at.push(p.at ?? (i ? at[i - 1] + pieces[i - 1].secs : 0)));
+  /** your piece at the same point of the Reel */
+  const pieceAt = (s: number) => { const x = Math.max(0, Math.min(0.999, s / t.duration)) * total; let k = 0; at.forEach((a, i) => { if (a <= x) k = i; }); return k; };
+  const when = (s: number) => `as at ${s.toFixed(1)} s there`;
+  if (take.has('look') && e.look) out.push({ do: 'look', on: 'all', value: e.look.id, amount: e.look.amt, why: 'its colours' });
+  if (take.has('effects')) e.effects.forEach(x => out.push({ do: 'effect', on: 'all', value: x.id, amount: x.k, why: 'on the whole picture, as there' }));
+  if (take.has('joins') && pieces.length > 1) {
+    const n = pieces.length - 1;
+    const put: Array<(typeof e.joins)[number] | null> = Array(n).fill(null);
+    // mostly transitions there: everywhere here, in their order. Else the same number, at the same points
+    if (e.joins.length && e.joins.length >= Math.max(1, t.cuts.length - 1) * 0.5) put.forEach((_, i) => { put[i] = e.joins[i % e.joins.length]; });
+    else for (const j of e.joins) {
+      const want = Math.min(n - 1, Math.max(0, pieceAt(j.at) - 1));
+      const free = put.map((x, i) => (x ? -1 : i)).filter(i => i >= 0).sort((a, b) => Math.abs(a - want) - Math.abs(b - want))[0];
+      if (free !== undefined) put[free] = j;
+    }
+    put.forEach((j, i) => out.push(j ? { do: 'transition', on: pieces[i].id, value: j.type, amount: j.d, whoosh: /^(whip|zoom|spin)/.test(j.type), why: when(j.at) } : { do: 'transition', on: pieces[i].id, value: 'cut', why: 'it cuts hard here' }));
+  }
+  if (take.has('moves')) {
+    const used = new Set<number>();
+    for (const m of e.moves) { const k = pieceAt(m.at); if (used.has(k)) continue; used.add(k); out.push({ do: 'move', on: pieces[k].id, value: m.id, amount: pieces[k].kind === 'picture' ? Math.min(30, m.k) : m.k, why: when(m.at) }); }
+  }
+  const mean = t.shots.length ? t.shots.reduce((a, b) => a + b, 0) / t.shots.length : 0;
+  const sped = new Set<string>();
+  if (take.has('speed')) {
+    const videos = pieces.map((p, k) => ({ p, k })).filter(x => x.p.kind !== 'picture');
+    for (const s of e.speeds) {
+      const want = pieceAt(s.at);
+      const near = videos.filter(v => !sped.has(v.p.id)).sort((a, b) => Math.abs(a.k - want) - Math.abs(b.k - want))[0];
+      if (!near) break;
+      sped.add(near.p.id);
+      out.push({ do: 'speed', on: near.p.id, ...(s.ramp ? { value: s.ramp } : { amount: s.x }), why: when(s.at) });
+    }
+  }
+  const chops: EditStep[] = [];
+  if (take.has('rhythm') && t.shots.length > 1) {
+    const free = pieces.filter(p => !p.fixed);
+    const room = free.reduce((a, p) => a + p.secs, 0);
+    // its shots shared out over your pieces, so a quick part stays quick
+    const edge = (i: number) => Math.floor((i * t.shots.length) / free.length);
+    const share = free.map((_, i) => t.shots.slice(edge(i), Math.max(edge(i) + 1, edge(i + 1))).reduce((a, b) => a + b, 0));
+    const sum = share.reduce((a, b) => a + b, 0) || 1;
+    let shot = 0;
+    free.forEach((p, i) => {
+      if (sped.has(p.id)) return;
+      if (p.kind !== 'picture' && p.secs > mean * 2.2) {
+        const lens: number[] = [];
+        let left = p.secs;
+        while (left > 0.05) { const want = Math.max(0.5, t.shots[shot++ % t.shots.length]); const len = left - want < 0.6 || lens.length === 7 ? left : want; lens.push(r1(len)); left -= len; }
+        if (lens.length > 1) { chops.push({ do: 'chop', on: p.id, lens, off: !!p.hasSound, why: `it cuts every ${mean.toFixed(1)} s${p.hasSound ? '. Tick this only if nobody is talking in it' : ''}` }); return; }
+      }
+      // pictures carry text: long enough to read
+      const pic = p.kind === 'picture';
+      const want = r1(Math.max(pic ? 2 : 0.6, Math.min(pic ? 6 : 15, (share[i] / sum) * room)));
+      if (Math.abs(want - p.secs) >= 0.3) out.push({ do: 'trim', on: p.id, amount: want, why: 'its rhythm' });
+    });
+  }
+  if (take.has('text') && o.texts) out.push({ do: 'textstyle', ...textDesign(t), why: t.captions.look });
+  if (take.has('music')) { const mood = { high: 'Action / epic', medium: 'Fun / comedy', low: 'Calm / emotional' }[t.music.energy]; if (t.music.kind !== 'none' && o.moods.includes(mood)) out.push({ do: 'music', value: mood, why: `${t.music.energy} energy there` }); }
+  // a chopped piece becomes several: last
+  return [...out, ...chops];
 }

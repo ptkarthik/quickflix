@@ -7,9 +7,10 @@ import { FxWrap, transitionView } from './ProView';
 import { Scaled, Shot, type FrameSize, type PreviewFrame } from './ReelPreview';
 
 /** A piece of the main track with the time it starts, its looks and the transition after it. */
-export type Placed = PreviewFrame & { at: number; fx?: Fx; join?: Join };
+/** sel = what a click selects (slides, shots, your clips, covers, the finale's title) */
+export type Placed = PreviewFrame & { at: number; fx?: Fx; join?: Join; sel?: string };
 /** A picture over the main track that isn't yours to move (the cover over the first seconds, the ending over the last). */
-export interface Over { key: string; label: string; at: number; secs: number; node: React.ReactNode }
+export interface Over { sel: string; fx?: Fx; key: string; label: string; at: number; secs: number; node: React.ReactNode }
 
 export const FONTS: Array<{ id: string; label: string; css: string }> = [
   ['poppins', 'Poppins'], ['anton', 'Anton'], ['bebas', 'Bebas'], ['oswald', 'Oswald'], ['teko', 'Teko'], ['archivo', 'Archivo'], ['russo', 'Russo'], ['righteous', 'Righteous'], ['alfaslab', 'Alfa Slab'], ['bungee', 'Bungee'], ['blackops', 'Black Ops'], ['orbitron', 'Orbitron'],
@@ -158,14 +159,24 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
     else if (on) picture.push(item(l));
   }
 
+  /** the cover or ending on top, else the piece under the white line; once more = nothing selected */
+  const pick = () => {
+    const o = overs.filter(x => clock.t >= x.at && clock.t < x.at + x.secs).pop();
+    const id = o?.sel || frames[i]?.sel || null;
+    onSelect(id === selected ? null : id);
+  };
+  const overNow = overs.find(o => o.sel === selected && onTop.split(' ').includes(o.key));
+  const ring = !!selected && (overNow ? true : !onTop && frames[i]?.sel === selected);
+
   return (
     <div ref={box} className="flex h-full min-h-0 w-full items-center justify-center">
-      <div style={{ width: w, height: h }} className="relative isolate overflow-hidden rounded-lg border border-slate-800 bg-black" onClick={() => onSelect(null)}>
+      <div style={{ width: w, height: h }} className="relative isolate overflow-hidden rounded-lg border border-slate-800 bg-black" onClick={pick} title="Click to select what's on screen">
         {!frames.length && !layers.length && <div className="flex h-full items-center justify-center px-5 text-center text-xs text-slate-500">{empty}</div>}
         <FxWrap fx={master} clock={clock} at={0} len={Math.max(0.1, total)} stage={stage} uid="master" lut={lutOf(master)}>{picture}</FxWrap>
         {layers.filter(l => l.kind === 'text' && live.includes(l.id)).map(item)}
         {master?.progress && <Progress clock={clock} total={total} color={master.progress} />}
-        {overs.filter(o => onTop.split(' ').includes(o.key)).map(o => <div key={o.key} className="pointer-events-none absolute inset-0"><Scaled width={w} size={size}>{o.node}</Scaled></div>)}
+        {overs.filter(o => onTop.split(' ').includes(o.key)).map(o => <div key={o.key} className="pointer-events-none absolute inset-0"><FxWrap fx={o.fx} clock={clock} at={o.at} len={o.secs} stage={stage} uid={o.sel} lut={lutOf(o.fx)}><Scaled width={w} size={size}>{o.node}</Scaled></FxWrap></div>)}
+        {ring && <div className="pointer-events-none absolute inset-0 z-[5] rounded-lg ring-2 ring-inset ring-pink-500" />}
         {layers.filter(l => live.includes(l.id) && l.kind === 'sound').map(l => <LayerSound key={l.id} l={l} clock={clock} n={n} playing={playing} />)}
         {music && musicOn && <MusicSound {...music} clock={clock} n={n} playing={playing} />}
         {guide && size.h > size.w && (

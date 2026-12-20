@@ -148,12 +148,12 @@ export function planPieces(items: PlanItem[]): number {
 export const picId = (r: PicRef) => (r.kind === 'post' ? `p${r.i}` : r.kind === 'extra' ? `x${r.k}` : r.kind === 'story' ? `s${r.film}-${r.j}` : r.kind === 'title' ? 'title' : r.kind === 'intro' ? `i-${r.part}` : r.kind === 'media' ? `m-${r.key}` : 'sig');
 
 /** The Reel's start when there are slides around the cover: pre-cover, cover, post-cover (whichever are on), then the rest. */
-export function withIntro(items: PlanItem[], intro: { pre: boolean; cover: boolean; post: boolean; secs: number; coverSecs: number } | null): PlanItem[] {
+export function withIntro(items: PlanItem[], intro: { pre: boolean; cover: boolean; post: boolean; secs: number; preSecs?: number; postSecs?: number; coverSecs: number } | null): PlanItem[] {
   if (!intro || !(intro.pre || intro.post)) return items;
   const start: PlanItem[] = [];
-  if (intro.pre) start.push({ pic: { kind: 'intro', part: 'pre' }, secs: intro.secs });
+  if (intro.pre) start.push({ pic: { kind: 'intro', part: 'pre' }, secs: intro.preSecs ?? intro.secs });
   if (intro.cover) start.push({ pic: { kind: 'intro', part: 'cover' }, secs: intro.coverSecs });
-  if (intro.post) start.push({ pic: { kind: 'intro', part: 'post' }, secs: intro.secs });
+  if (intro.post) start.push({ pic: { kind: 'intro', part: 'post' }, secs: intro.postSecs ?? intro.secs });
   return [...start, ...items];
 }
 

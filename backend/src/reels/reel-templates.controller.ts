@@ -15,6 +15,10 @@ export class ReelTemplatesController {
   @Post()
   make(@Body() body: Record<string, unknown>, @Query('force') force?: string) { return this.templates.make(body || {}, force === 'true'); }
 
+  /** POST /reels/templates/file {ref, title?} — the editing of a Reel you have as a video (from the tray next to the timeline). */
+  @Post('file')
+  fromFile(@Body() body: Record<string, unknown>) { return this.templates.fromFile(body || {}); }
+
   @Get(':id')
   get(@Param('id') id: string) { return this.templates.get(id); }
 

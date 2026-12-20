@@ -7,8 +7,16 @@ import { PLACES, type Layer, type MediaClip, type TextLook } from '@/lib/reelTim
 const sel = 'h-6 rounded border border-slate-700 bg-slate-900 px-1 text-[11px] text-slate-100';
 const lab = 'flex shrink-0 items-center gap-1.5 text-slate-300';
 
+/** A cover, the slides around it, or the ending. `lines` = its words, when they can be typed here. */
+export interface CardInfo { name: string; secs: number; lines: Array<{ label: string; value: string; max: number }> }
 /** Settings of the block you clicked, in one line above the rows. */
-export function ReelInspector({ layer, clip, frame, sizes, sizeDefault, onStart, onLayer, onClip, onSecs, onShotSize, onMore }: {
+export function ReelInspector({ layer, clip, frame, sizes, sizeDefault, card, onCardLine, onCardSecs, onCardOff, onStart, onLayer, onClip, onSecs, onShotSize, onMore, onWords }: {
+  card?: CardInfo | null;
+  onCardLine: (line: number, v: string) => void;
+  onCardSecs: (v: number) => void;
+  onCardOff: () => void;
+  /** where its words and design are changed */
+  onWords?: () => void;
   layer?: Layer;
   clip?: MediaClip;
   frame?: Placed;
@@ -56,6 +64,17 @@ export function ReelInspector({ layer, clip, frame, sizes, sizeDefault, onStart,
       </>
     );
   }
+  const words = onWords && <button onClick={onWords} className="flex h-6 shrink-0 items-center gap-1 rounded bg-slate-700 px-2 font-semibold text-white hover:bg-slate-600">{card ? 'Design and words' : 'Its words'}</button>;
+  if (card) return (
+    <>
+      {more}
+      {words}
+      {name(card.name)}
+      {card.lines.map((l, n) => <input key={l.label} aria-label={l.label} placeholder={l.label} value={l.value} maxLength={l.max} onFocus={onStart} onChange={e => onCardLine(n, e.target.value)} className={`${sel} w-56`} />)}
+      <label className={lab}>On screen <input type="number" min={1} max={8} step={0.5} value={Number(card.secs.toFixed(1))} onFocus={onStart} onChange={e => { const v = Number(e.target.value); if (v >= 1) onCardSecs(v); }} className={`${sel} w-14`} /> s</label>
+      {tick('In the Reel', true, onCardOff, 'Untick to leave it out')}
+    </>
+  );
   if (clip) return (
     <>
       {more}
@@ -71,7 +90,8 @@ export function ReelInspector({ layer, clip, frame, sizes, sizeDefault, onStart,
       {name(frame.label)}
       {frame.video
         ? <label className={lab}>Picture <select value={frame.video.size || ''} onChange={e => { onStart(); onShotSize(e.target.value); }} className={sel}><option value="">Same as all ({sizeDefault})</option>{sizes.map(x => <option key={x.id} value={x.id}>{x.short}</option>)}</select></label>
-        : <label className={lab}>On screen <input type="number" min={1} max={15} step={0.5} value={Number(frame.secs.toFixed(1))} onFocus={onStart} onChange={e => { const v = Number(e.target.value); if (v > 0) onSecs(v); }} className={`${sel} w-14`} /> s</label>}
+        : frame.id && <label className={lab}>On screen <input type="number" min={1} max={15} step={0.5} value={Number(frame.secs.toFixed(1))} onFocus={onStart} onChange={e => { const v = Number(e.target.value); if (v > 0) onSecs(v); }} className={`${sel} w-14`} /> s</label>}
+      {words}
     </>
   );
   return null;

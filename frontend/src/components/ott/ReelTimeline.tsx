@@ -1,7 +1,7 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- local pictures */
 import React, { useEffect, useRef, useState } from 'react';
-import { Blend, Copy, Film, Layers2, Magnet, Maximize, Minus, Music, Pause, Play, Plus, Redo2, Scissors, SkipBack, Sparkles, Trash2, Type, Undo2, User, Volume2, WandSparkles } from 'lucide-react';
+import { Blend, Check, Copy, Film, Layers2, Magnet, Maximize, Minus, Music, Pause, Play, Plus, Redo2, Scissors, SkipBack, Sparkles, Trash2, Type, Undo2, User, Volume2, WandSparkles } from 'lucide-react';
 import { Scaled, type FrameSize } from './ReelPreview';
 import type { Over, Placed } from './ReelStage';
 import { transitionDef } from '@/lib/pro-core';
@@ -21,7 +21,16 @@ type Grab = 'move' | 'l' | 'r';
  * The Reel's timeline: the main track (slides, story slides, trailer shots, your videos) and, over it, your face, texts and
  * sounds, each where you want it. Drag to move, drag an edge to trim, drop things from the tray on any row.
  */
-export function ReelTimeline({ clock, frames, overs, layers, total, size, music, selected, canSplit, undo, redo, onSelect, onStart, onMoveMain, onTrimMain, onMoveLayer, onDrop, onSplit, onDelete, onText, onAdjust, onDuplicate, beats, inspector, children }: {
+export function ReelTimeline({ clock, frames, overs, layers, total, size, music, selected, canSplit, undo, redo, onSelect, onStart, onMoveMain, onTrimMain, onMoveLayer, onDrop, onTrimCard, onMusic, musicOn, onSplit, onDelete, onText, onAdjust, onDuplicate, beats, inspector, rows: rowsView = 'open', tools, children }: {
+  /** a cover, ending or finale title: its length by an edge (secs = its length when the drag began) */
+  onTrimCard: (sel: string, secs: number, how: 'l' | 'r', dx: number) => void;
+  /** the music row was clicked */
+  onMusic: () => void;
+  musicOn: boolean;
+  /** min = the toolbar only; fill = as high as there is room */
+  rows?: 'open' | 'min' | 'fill';
+  /** minimise / maximise buttons */
+  tools?: React.ReactNode;
   clock: Clock;
   frames: Placed[];
   overs: Over[];
@@ -71,7 +80,7 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
   const playing = useClock(clock, c => c.playing);
 
   /* dragging */
-  const grab = useRef<{ how: Grab; x: number; frame?: Placed; layer?: Layer; started: boolean } | null>(null);
+  const grab = useRef<{ how: Grab; x: number; frame?: Placed; layer?: Layer; card?: { sel: string; secs: number }; started: boolean } | null>(null);
   /** where a dragged piece would land (place on the main track) */
   const [land, setLand] = useState<number | null>(null);
   const movable = frames.filter(f => f.id);
@@ -81,12 +90,12 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
     const k = movable.findIndex(f => t < f.at + f.secs / 2);
     return k < 0 ? movable.length : k;
   };
-  const down = (e: React.PointerEvent, how: Grab, what: { frame?: Placed; layer?: Layer }) => {
+  const down = (e: React.PointerEvent, how: Grab, what: { frame?: Placed; layer?: Layer; card?: { sel: string; secs: number } }) => {
     if (e.button !== 0) return;
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     grab.current = { how, x: e.clientX, ...what, started: false };
-    onSelect(what.layer?.id || what.frame?.id || null);
+    onSelect(what.layer?.id || what.card?.sel || what.frame?.sel || null);
   };
   /** near the white line, an edge of a piece or another block, or a beat: exactly there */
   const [magnet, setMagnet] = useState(true);
@@ -103,8 +112,9 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
     const g = grab.current;
     if (!g) return;
     const px = e.clientX - g.x;
-    if (!g.started) { if (Math.abs(px) < 4) return; g.started = true; onStart(); }
-    if (g.layer) onMoveLayer(g.layer, g.how, snap(g.layer, g.how, px / pps));
+    if (!g.started) { if (Math.abs(px) < 4 || (g.how === 'move' && !g.layer && !g.frame?.id)) return; g.started = true; onStart(); }
+    if (g.card) { if (g.how !== 'move') onTrimCard(g.card.sel, g.card.secs, g.how, px / pps); }
+    else if (g.layer) onMoveLayer(g.layer, g.how, snap(g.layer, g.how, px / pps));
     else if (g.frame && g.how !== 'move') onTrimMain(g.frame, g.how, px / pps);
     else if (g.frame?.id) setLand(placeAt(e.clientX));
   };
@@ -116,13 +126,13 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
       const to = placeAt(e.clientX);
       const at = to > from ? to - 1 : to;
       if (at !== from) onMoveMain(g.frame.id, at);
-    } else if (g && !g.started && g.frame) clock.seek(Math.max(g.frame.at, Math.min(g.frame.at + g.frame.secs - 0.02, timeAt(e.clientX))));
+    } else if (g && !g.started && g.frame && !g.card) clock.seek(Math.max(g.frame.at, Math.min(g.frame.at + g.frame.secs - 0.02, timeAt(e.clientX))));
     setLand(null);
   };
-  const edges = (what: { frame?: Placed; layer?: Layer }, left = true) => (
+  const edges = (what: { frame?: Placed; layer?: Layer; card?: { sel: string; secs: number } }, left = true, right = true) => (
     <>
       {left && <span onPointerDown={e => down(e, 'l', what)} onPointerMove={move} onPointerUp={up} className="absolute inset-y-0 left-0 z-10 w-2 cursor-ew-resize rounded-l bg-white/0 hover:bg-white/60" />}
-      <span onPointerDown={e => down(e, 'r', what)} onPointerMove={move} onPointerUp={up} className="absolute inset-y-0 right-0 z-10 w-2 cursor-ew-resize rounded-r bg-white/0 hover:bg-white/60" />
+      {right && <span onPointerDown={e => down(e, 'r', what)} onPointerMove={move} onPointerUp={up} className="absolute inset-y-0 right-0 z-10 w-2 cursor-ew-resize rounded-r bg-white/0 hover:bg-white/60" />}
     </>
   );
 
@@ -150,12 +160,12 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
     layers.filter(l => l.row === row).sort((a, b) => a.at - b.at).forEach(l => { let k = ends.findIndex(e => e <= l.at + 0.01); if (k < 0) k = ends.length; ends[k] = l.at + l.len; of[l.id] = k; });
     return { of, n: Math.max(1, ends.length) };
   };
-  const rows = { fx: lanes('fx'), over: lanes('over'), text: lanes('text'), sound: lanes('sound') };
+  const lane = { fx: lanes('fx'), over: lanes('over'), text: lanes('text'), sound: lanes('sound') };
   const layerRow = (row: Layer['row'], tone: string, hint: string) => (
-    <div {...(row === 'text' || row === 'fx' ? {} : drop(row))} style={{ height: ROW_H * rows[row].n }} className={`relative overflow-x-clip border-t border-slate-800/80 ${over === row ? 'bg-pink-500/15' : ''}`}>
+    <div {...(row === 'text' || row === 'fx' ? {} : drop(row))} style={{ height: ROW_H * lane[row].n }} className={`relative overflow-x-clip border-t border-slate-800/80 ${over === row ? 'bg-pink-500/15' : ''}`}>
       {!layers.some(l => l.row === row) && <span className="pointer-events-none absolute left-2 top-1.5 text-[10px] text-slate-600">{hint}</span>}
       {layers.filter(l => l.row === row).map(l => (
-        <div key={l.id} style={{ left: l.at * pps, width: Math.max(10, l.len * pps), top: rows[row].of[l.id] * ROW_H + 3, height: ROW_H - 6 }} title={`${l.name} · ${l.len.toFixed(1)} s`}
+        <div key={l.id} style={{ left: l.at * pps, width: Math.max(10, l.len * pps), top: lane[row].of[l.id] * ROW_H + 3, height: ROW_H - 6 }} title={`${l.name} · ${l.len.toFixed(1)} s`}
           className={`absolute flex items-center overflow-hidden rounded text-[10px] font-medium text-white ${tone} ${l.off ? 'opacity-35' : ''} ${selected === l.id ? 'ring-2 ring-white' : ''}`}>
           <span onPointerDown={e => down(e, 'move', { layer: l })} onPointerMove={move} onPointerUp={up} className="flex h-full min-w-0 flex-1 cursor-grab touch-none items-center gap-1 px-2">
             {l.kind === 'video' || l.kind === 'gif' ? <img src={itemThumb({ ref: l.ref!, kind: l.kind, secs: l.dur })} alt="" draggable={false} className="-ml-2 h-full w-7 shrink-0 object-cover" /> : null}
@@ -168,8 +178,8 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
   );
 
   return (
-    <div className="select-none text-[11px] text-slate-300">
-      <div className="flex flex-wrap items-center gap-1.5 px-3 py-1.5">
+    <div className={`select-none text-[11px] text-slate-300 ${rowsView === 'fill' ? 'flex h-full min-h-0 flex-col' : ''}`}>
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-3 py-1.5">
         <button onClick={clock.toggle} disabled={!total} className="flex h-7 w-[72px] items-center justify-center gap-1 rounded-md bg-pink-600 font-semibold text-white hover:bg-pink-500 disabled:opacity-40">{playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}{playing ? 'Pause' : 'Play'}</button>
         <button onClick={() => clock.seek(0)} aria-label="Back to the start" title="Back to the start" className={tool}><SkipBack className="h-3.5 w-3.5" /></button>
         <Now clock={clock} total={total} />
@@ -186,15 +196,15 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
         <button onClick={() => setZoom(z => Math.max(1, z / 1.5))} disabled={zoom <= 1} aria-label="Zoom out" title="Zoom out" className={tool}><Minus className="h-3.5 w-3.5" /></button>
         <button onClick={() => setZoom(z => Math.min(24, z * 1.5))} aria-label="Zoom in" title="Zoom in" className={tool}><Plus className="h-3.5 w-3.5" /></button>
         <button onClick={() => setZoom(1)} disabled={zoom === 1} aria-label="Show everything" title="Show everything" className={tool}><Maximize className="h-3.5 w-3.5" /></button>
-        <div className="ml-auto flex items-center gap-2">{children}</div>
+        <div className="ml-auto flex items-center gap-2">{children}{tools}</div>
       </div>
-      <div className="flex h-9 items-center gap-2 overflow-x-auto whitespace-nowrap border-y border-slate-800 bg-slate-950/50 px-3">
-        {inspector || <span className="text-slate-500">Click a block to change it. Drag to move, drag its edge to trim. Drop clips from the left onto any row.</span>}
+      <div className="flex h-9 shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap border-y border-slate-800 bg-slate-950/50 px-3">
+        {inspector ? <>{inspector}<button onClick={() => onSelect(null)} title="Finished with this block (Esc)" className="sticky right-0 ml-auto flex h-6 shrink-0 items-center gap-1 rounded bg-slate-700 px-2 font-semibold text-white shadow-[-12px_0_12px_#0b1220] hover:bg-slate-600"><Check className="h-3 w-3" /> Done</button></> : <span className="text-slate-500">Click a block to change it. Drag to move, drag its edge to trim. Drop clips from the left onto any row.</span>}
       </div>
-      <div className="flex max-h-[34vh] overflow-y-auto bg-slate-950">
+      <div className={`flex overflow-y-auto bg-slate-950 ${rowsView === 'min' ? 'hidden' : rowsView === 'fill' ? 'min-h-0 flex-1' : 'max-h-[34vh]'}`}>
         <div style={{ width: HEAD }} className="shrink-0 border-r border-slate-800 text-[10px] font-semibold text-slate-400">
           <div className="h-5" />
-          {([[Film, 'Main', MAIN_H], [Layers2, 'Adjust', ROW_H * rows.fx.n], [User, 'On top', ROW_H * rows.over.n], [Type, 'Text', ROW_H * rows.text.n], [Volume2, 'Sounds', ROW_H * rows.sound.n], [Music, 'Music', ROW_H]] as const).map(([Icon, l, h]) => <div key={l} style={{ height: h }} className="flex items-center gap-1.5 border-t border-slate-800/80 px-3"><Icon className="h-3 w-3" /> {l}</div>)}
+          {([[Film, 'Main', MAIN_H], [Layers2, 'Adjust', ROW_H * lane.fx.n], [User, 'On top', ROW_H * lane.over.n], [Type, 'Text', ROW_H * lane.text.n], [Volume2, 'Sounds', ROW_H * lane.sound.n], [Music, 'Music', ROW_H]] as const).map(([Icon, l, h]) => <div key={l} style={{ height: h }} className="flex items-center gap-1.5 border-t border-slate-800/80 px-3"><Icon className="h-3 w-3" /> {l}</div>)}
         </div>
         <div ref={setView} data-scroll className="relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden">
           <div style={{ width }} className="relative" onPointerDown={() => onSelect(null)}>
@@ -206,14 +216,14 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
                 const tone = f.mediaKey ? 'bg-emerald-800' : f.video ? 'bg-sky-800' : f.id ? 'bg-indigo-800' : 'bg-slate-700';
                 return (
                   <div key={f.key} style={{ left: f.at * pps, width: Math.max(6, px - 1) }} title={`${f.label} · ${f.secs.toFixed(1)} s`}
-                    className={`absolute inset-y-1 flex overflow-hidden rounded text-white ${tone} ${selected && selected === f.id ? 'ring-2 ring-white' : ''}`}>
+                    className={`absolute inset-y-1 flex overflow-hidden rounded text-white ${tone} ${selected && selected === f.sel ? 'ring-2 ring-white' : ''}`}>
                     <div onPointerDown={e => down(e, 'move', { frame: f })} onPointerMove={move} onPointerUp={up} className={`flex h-full min-w-0 flex-1 touch-none items-center ${f.id ? 'cursor-grab' : 'cursor-pointer'}`}>
                       {px > 18 && (f.video
                         ? f.thumb && <img src={f.thumb} alt="" draggable={false} className="h-full w-auto max-w-[70%] shrink-0 object-cover" />
                         : <div className="pointer-events-none shrink-0"><Scaled width={Math.round(((MAIN_H - 8) * size.w) / size.h)} size={size}>{f.node}</Scaled></div>)}
                       {px > 74 && <span className="min-w-0 px-1.5 text-[10px] leading-tight"><span className="line-clamp-2">{f.label}</span><span className="flex items-center gap-1 text-white/70">{f.secs.toFixed(1)} s{f.fx && <WandSparkles aria-label="has effects" className="h-2.5 w-2.5" />}</span></span>}
                     </div>
-                    {f.id && edges({ frame: f }, !!f.video)}
+                    {f.id ? edges({ frame: f }, !!f.video) : f.sel && /^[ic]-/.test(f.sel) ? edges({ card: { sel: f.sel, secs: f.secs } }, false) : null}
                   </div>
                 );
               })}
@@ -227,7 +237,10 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
                     style={{ left: (b.at + d / 2) * pps }} className={`absolute top-1/2 z-20 flex h-[18px] w-[18px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[4px] border ${selected === id ? 'border-white bg-pink-600 text-white' : d ? 'border-slate-900 bg-white text-slate-900' : 'border-slate-600 bg-slate-800 text-slate-400 hover:text-white'}`}><Blend className="h-3 w-3" /></button>
                 );
               })}
-              {overs.map(o => <div key={o.key} title={`${o.label} · ${o.secs.toFixed(1)} s`} style={{ left: o.at * pps, width: Math.max(6, o.secs * pps - 1) }} className="pointer-events-none absolute top-0 flex h-3.5 items-center gap-0.5 overflow-hidden whitespace-nowrap rounded-sm bg-amber-500 px-1 text-[9px] font-semibold text-black"><Sparkles className="h-2.5 w-2.5 shrink-0" />{o.label}</div>)}
+              {overs.map(o => <div key={o.key} title={`${o.label} · ${o.secs.toFixed(1)} s`} style={{ left: o.at * pps, width: Math.max(6, o.secs * pps - 1) }} className={`absolute top-0 z-10 flex h-4 overflow-hidden whitespace-nowrap rounded-sm bg-amber-500 text-[9px] font-semibold text-black ${selected === o.sel ? 'ring-2 ring-white' : ''}`}>
+                <span onPointerDown={e => { down(e, 'move', { card: o }); clock.seek(Math.max(o.at, Math.min(o.at + o.secs - 0.02, timeAt(e.clientX)))); }} onPointerUp={up} className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-0.5 px-1"><Sparkles className="h-2.5 w-2.5 shrink-0" /><span className="truncate">{o.label}</span>{o.fx && <WandSparkles aria-label="has effects" className="h-2.5 w-2.5 shrink-0" />}</span>
+                {edges({ card: o }, o.key === 'end', o.key === 'cover')}
+              </div>)}
               {landX !== null && <div style={{ left: landX * pps }} className="pointer-events-none absolute inset-y-0 z-20 w-1 -translate-x-1/2 rounded bg-pink-400" />}
             </div>
             {layerRow('fx', 'bg-violet-700', 'Looks and effects over everything: press Adjustment')}
@@ -235,8 +248,8 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
             {layerRow('text', 'bg-amber-700', 'Texts')}
             {layerRow('sound', 'bg-teal-800', 'Sound effects')}
             <div style={{ height: ROW_H }} className="relative border-t border-slate-800/80">
-              {music ? <div style={{ width: Math.max(0, total * pps - 1) }} className="absolute inset-y-[3px] flex items-center truncate rounded bg-slate-700 px-2 text-[10px] text-slate-200">{music}</div>
-                : <span className="absolute left-2 top-1.5 text-[10px] text-slate-600">No music. Choose it under Sound.</span>}
+              {music ? <div style={{ width: Math.max(0, total * pps - 1) }} onPointerDown={e => { e.stopPropagation(); onMusic(); }} title="Click to change the music" className={`absolute inset-y-[3px] flex cursor-pointer items-center truncate rounded bg-slate-700 px-2 text-[10px] text-slate-200 hover:bg-slate-600 ${musicOn ? 'ring-2 ring-white' : ''}`}>{music}</div>
+                : <button onPointerDown={e => { e.stopPropagation(); onMusic(); }} className="absolute left-2 top-1 text-[10px] text-slate-400 underline underline-offset-2 hover:text-white">No music. Choose it.</button>}
             </div>
             {beats.length > 0 && <div className="pointer-events-none absolute bottom-0 left-0 h-[10px]">{beats.map(b => <span key={b} style={{ left: b * pps }} className="absolute bottom-1 h-1.5 w-px bg-amber-300" />)}</div>}
             <Line clock={clock} pps={pps} />

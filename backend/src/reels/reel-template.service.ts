@@ -3,12 +3,16 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { spawn } from 'node:child_process';
+import * as crypto from 'node:crypto';
+import { analysisArgs, parseAnalysis } from './auto-cut.util';
+import { MediaService } from './media.service';
+import { lookOfFrames, measuredEdit, plainEdit } from './reel-edit.util';
 import { OttAiService } from '../ott/ott-ai.service';
 import { FunService } from './fun.service';
 import { FunRender, Mood } from './fun.util';
 import { probeFromStderr } from './trailer-reel.util';
 import { panelSpot, templateReelArgs } from './template-reel.util';
-import { FilmBrief, ReelTemplate, SCRIPT_PROMPT, ScriptLang, TEMPLATE_PROMPT, planReel, plainScript, readScript, readTemplate, rhythmFor, youtubeId, layoutOf, FACE_SPOTS, LAYOUT_MODES, FaceSpot, LayoutMode } from './reel-template.util';
+import { FilmBrief, ReelTemplate, SCRIPT_PROMPT, ScriptLang, TEMPLATE_PROMPT, planReel, plainScript, readScript, readTemplate, rhythmFor, youtubeId, layoutOf, shotsFrom, FACE_SPOTS, LAYOUT_MODES, FaceSpot, LayoutMode } from './reel-template.util';
 
 const DIR = path.join(process.cwd(), 'data', 'reel-templates');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -18,26 +22,29 @@ const clean = (t: string) => t.replace(/^```(?:json)?\s*|\s*```$/g, '');
 const FILLER = new Set('the and man men woman guy girl boy meme memes gif gifs sound sounds effect reaction reactions clip video funny face with from that this'.split(' '));
 const words = (s: string) => new Set(s.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2 && !FILLER.has(w)));
 
+/** Older templates: their editing worked out from what was written down then. */
+const withEdit = (t: ReelTemplate): ReelTemplate => ({ ...t, edit: t.edit || plainEdit(t) });
+
 /** Templates learnt from viral Shorts (saved in backend/data/reel-templates, one file per Short). */
 @Injectable()
 export class ReelTemplateService {
   private readonly logger = new Logger(ReelTemplateService.name);
   private inFlight = new Map<string, Promise<ReelTemplate>>();
 
-  constructor(private readonly ai: OttAiService, private readonly fun: FunService) {}
+  constructor(private readonly ai: OttAiService, private readonly fun: FunService, private readonly media: MediaService) {}
 
   private file = (id: string) => path.join(DIR, `${id.replace(/[^\w-]/g, '')}.json`);
 
   list(): ReelTemplate[] {
     let names: string[] = [];
     try { names = fs.readdirSync(DIR).filter(n => n.endsWith('.json')); } catch { return []; }
-    return names.map(n => { try { return JSON.parse(fs.readFileSync(path.join(DIR, n), 'utf8')) as ReelTemplate; } catch { return null; } })
+    return names.map(n => { try { return withEdit(JSON.parse(fs.readFileSync(path.join(DIR, n), 'utf8')) as ReelTemplate); } catch { return null; } })
       .filter((t): t is ReelTemplate => !!t)
       .sort((a, b) => Date.parse(b.madeAt) - Date.parse(a.madeAt));
   }
 
   get(id: string): ReelTemplate {
-    try { return JSON.parse(fs.readFileSync(this.file(id), 'utf8')); } catch { throw new NotFoundException('That template isn’t saved'); }
+    try { return withEdit(JSON.parse(fs.readFileSync(this.file(id), 'utf8')) as ReelTemplate); } catch { throw new NotFoundException('That template isn’t saved'); }
   }
 
   remove(id: string) {
@@ -74,7 +81,7 @@ export class ReelTemplateService {
       };
       const t0 = Date.now();
       const p = this.ai.generateParts([{ fileData: { fileUri: url } }, { text: TEMPLATE_PROMPT() }], {
-        json: true, maxTokens: 9000, temperature: 0.2, timeoutMs: 300000,
+        json: true, maxTokens: 14000, temperature: 0.2, timeoutMs: 300000,
         prefer: ['gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-3.7-flash', 'gemini-3.6-flash'],
         accept: x => { try { return !!readTemplate(JSON.parse(clean(x)), { ...meta, model: '' }); } catch { return false; } },
       }).then(({ text, model }) => {
@@ -94,6 +101,69 @@ export class ReelTemplateService {
       this.inFlight.set(id, p);
     }
     return this.inFlight.get(id)!;
+  }
+
+  /**
+   * A Reel you have as a video (an Instagram one saved on your phone, say). Its cuts, black moments and colours are measured
+   * here, always; when Gemini can watch a small copy of it, it adds the rest (texts, effects, moves, why it works).
+   */
+  async fromFile(body: { ref?: unknown; title?: unknown }): Promise<ReelTemplate & { note?: string }> {
+    const ref = String(body?.ref || '');
+    const f = await this.media.resolve(ref);
+    if (!f) throw new NotFoundException('That video is gone. Pick another.');
+    if (f.duration > 600) throw new BadRequestException('That video is longer than 10 minutes. Pick a Reel or a short clip.');
+    const kept = (await this.media.use(ref)).ref; // phone files expire: the saved style keeps a copy for its picture
+    const id = `file-${crypto.createHash('sha1').update(kept).digest('hex').slice(0, 12)}`;
+    const title = (typeof body?.title === 'string' && body.title.trim().slice(0, 120)) || f.name;
+    const m = parseAnalysis((await this.ff(analysisArgs(f.path, f.hasAudio))).err);
+    const { cuts, shots } = shotsFrom(m.cuts, f.duration);
+    const frames = await this.ff(['-hide_banner', '-loglevel', 'error', '-i', f.path, '-vf', `fps=${(14 / Math.max(1, f.duration)).toFixed(4)},scale=32:32`, '-frames:v', '14', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
+    const edit = measuredEdit(m, lookOfFrames(frames.out), f.duration);
+    const loud = m.loudness.map(x => x.db).sort((a, b) => a - b);
+    const mean = f.duration / Math.max(1, shots.length);
+    const plain: ReelTemplate = {
+      id, url: '', ref: kept, title, channel: null, views: null, film: null, madeAt: new Date().toISOString(), model: '', format: 'other', duration: Math.round(f.duration * 10) / 10, cuts, shots, beats: [],
+      hook: { text: '', pattern: '' }, texts: [], fun: [], transitions: edit.joins.length ? ['dip to black', 'hard cut'] : ['hard cut'],
+      captions: { font: 'poppins', look: '', weight: 'bold', case: 'sentence', color: '#FFFFFF', highlight: null, outline: true, box: false, position: 'bottom', size: 'medium', wordsPerCaption: 5, animation: 'none' },
+      music: { kind: loud.length && loud[Math.floor(loud.length / 2)] > -45 ? 'score' : 'none', name: null, energy: mean < 1.6 ? 'high' : mean < 3.2 ? 'medium' : 'low', drops: [] },
+      pace: `A cut every ${mean.toFixed(1)} seconds.`, why: [], tips: [], edit,
+    };
+    let t = plain;
+    let note: string | undefined;
+    const small = path.join(os.tmpdir(), `cineai-watch-${crypto.randomBytes(6).toString('hex')}.mp4`);
+    try {
+      if (!process.env.GEMINI_API_KEY) throw new Error('no Gemini key');
+      await this.ff(['-hide_banner', '-loglevel', 'error', '-y', '-i', f.path, '-vf', 'scale=-2:480,fps=12', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '1', '-b:a', '48k', small]);
+      if (fs.statSync(small).size > 14e6) throw new Error('too big to send');
+      const meta = { id, url: '', title, channel: null, views: null, film: null, seconds: f.duration };
+      const { text, model } = await this.ai.generateParts([{ inlineData: { mimeType: 'video/mp4', data: fs.readFileSync(small).toString('base64') } }, { text: TEMPLATE_PROMPT().replace('YouTube Short', 'Reel') }], {
+        json: true, maxTokens: 14000, temperature: 0.2, timeoutMs: 300000, prefer: ['gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-3.7-flash', 'gemini-3.6-flash'],
+        accept: x => { try { return !!readTemplate(JSON.parse(clean(x)), { ...meta, model: '' }); } catch { return false; } },
+      });
+      const seen = /gemini/i.test(model) ? readTemplate(JSON.parse(clean(text)), { ...meta, model }) : null;
+      if (!seen) throw new Error('no Gemini answer');
+      // what was measured is exact; the rest is what the AI saw
+      t = { ...seen, ref: kept, duration: plain.duration, cuts: cuts.length > 1 ? cuts : seen.cuts, shots: cuts.length > 1 ? shots : seen.shots, edit: seen.edit || edit };
+    } catch (e) {
+      this.logger.warn(`[Templates] ${id}: measured only (${(e as Error).message.slice(0, 160)})`);
+      note = 'The AI couldn’t watch this one now, so its cuts, rhythm, black moments and colours were measured. Read it again later for its effects and texts.';
+    } finally { fs.rmSync(small, { force: true }); }
+    fs.mkdirSync(DIR, { recursive: true });
+    fs.writeFileSync(this.file(id), JSON.stringify(t, null, 1));
+    return { ...t, ...(note ? { note } : {}) };
+  }
+  private ff(args: string[]) {
+    return new Promise<{ out: Buffer; err: string }>((ok, no) => {
+      if (!FFMPEG) { no(new ServiceUnavailableException('ffmpeg is not installed')); return; }
+      const p = spawn(FFMPEG, args, { windowsHide: true });
+      const out: Buffer[] = [];
+      let err = '';
+      p.stdout.on('data', (d: Buffer) => out.push(d));
+      p.stderr.on('data', d => (err += String(d)));
+      const timer = setTimeout(() => p.kill('SIGKILL'), 240000);
+      p.on('error', e => { clearTimeout(timer); no(e); });
+      p.on('close', c => { clearTimeout(timer); if (c === 0) ok({ out: Buffer.concat(out), err }); else no(new BadRequestException('That video couldn’t be read.')); });
+    });
   }
 
   /** Title, year, genres, tagline, story, lead cast and director of YOUR film (TMDB) — what the captions may say. */

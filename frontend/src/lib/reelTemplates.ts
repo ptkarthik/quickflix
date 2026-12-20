@@ -1,5 +1,5 @@
 import type React from 'react';
-import { apiFetch } from './api';
+import { API_BASE, apiFetch } from './api';
 import { LIB_FONTS } from './themeLibrary';
 
 /** A Reel template learnt from a viral Short (the backend's ReelTemplate). */
@@ -21,6 +21,23 @@ export interface ReelTemplate {
   transitions: string[]; pace: string; why: string[]; tips: string[];
   /** where the creator's face / the film footage sit over time (older templates have none) */
   layout?: LayoutSeg[];
+  /** its editing, in the timeline's own tools (older ones: worked out from what was written down) */
+  edit?: ReelEdit;
+  /** read from a video of yours (its ref) instead of a link */
+  ref?: string;
+}
+/** at = seconds in that Reel */
+export interface ReelEdit {
+  /** 'ai' = watched for its editing, 'plain' = measured or worked out */
+  by: 'ai' | 'plain';
+  look: { id: string; amt: number } | null;
+  effects: Array<{ id: string; k: number }>;
+  joins: Array<{ at: number; type: string; d: number }>;
+  moves: Array<{ at: number; id: string; k: number }>;
+  speeds: Array<{ at: number; x?: number; ramp?: string }>;
+  enter: string | null; leave: string | null;
+  /** clever things in it, in words */
+  tricks: string[];
 }
 /** full = only the person, film = only footage, split = person in one half, pip = person in a small window */
 export interface LayoutSeg { from: number; to: number; mode: 'full' | 'film' | 'split' | 'pip'; face: 'top' | 'bottom' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'; round: boolean }
@@ -85,9 +102,16 @@ export const templatesApi = {
   /** Gemini watches the Short (~1–3 min the first time; saved afterwards). */
   make: (b: { url: string; title?: string; channel?: string; views?: number; seconds?: number; film?: string }, force = false) =>
     apiFetch(`/reels/templates${force ? '?force=true' : ''}`, post(b), 0).then(r => json<ReelTemplate>(r)),
+  /** a Reel you have as a video: its cuts and colours are measured, and the AI watches it when it can */
+  fromFile: (b: { ref: string; title?: string }) => apiFetch('/reels/templates/file', post(b), 0).then(r => json<ReelTemplate & { note?: string }>(r)),
+  /** texts for your film in its style, and sounds / GIFs at its moments */
+  plan: (id: string, b: { film: { title: string; year?: string }; lang: string; seconds: number }) => apiFetch(`/reels/templates/${id}/reel`, post(b), 0).then(r => json<ReelPlanT>(r)),
   rhythm: (id: string, seconds?: number) => apiFetch(`/reels/templates/${id}/rhythm${seconds ? `?seconds=${seconds}` : ''}`).then(r => json<{ lengths: number[]; from: number; duration: number }>(r)),
   fun: (id: string) => apiFetch(`/reels/templates/${id}/fun`, undefined, 0).then(r => json<{ moments: FunMoment[] }>(r)),
   remove: (id: string) => apiFetch(`/reels/templates/${id}`, { method: 'DELETE' }).then(r => json<{ ok: boolean }>(r)),
   /** a GIPHY GIF into your Fun library (then it can go into any Reel) */
   addGif: (id: string, mood?: string) => apiFetch('/reels/fun/giphy', post({ id, mood }), 0).then(r => json<{ id: string }>(r)),
 };
+
+export interface ReelPlanT { ai: boolean; message: string | null; captions: Array<{ start: number; end: number; text: string }>; fun: Array<{ at: number; kind: 'sound' | 'gif'; what: string; id: string | null; name: string | null }> }
+export const tplThumb = (t: Pick<ReelTemplate, 'id' | 'ref'>) => (t.ref ? `${API_BASE}/reel-media/thumb?ref=${encodeURIComponent(t.ref)}&t=1` : `https://i.ytimg.com/vi/${t.id}/hqdefault.jpg`);

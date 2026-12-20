@@ -42,9 +42,9 @@ export function ReelTemplateView({ t, film, onChanged, onRemoved }: { t: ReelTem
         <span className="rounded bg-pink-700/70 px-2 py-0.5 font-semibold text-white">{FORMAT_LABEL[t.format]}</span>
         <span className="text-slate-400">{t1(t.duration)} · {t.shots.length} shots · avg {avg(t.shots).toFixed(1)}s{hookShots.length ? ` · hook ${avg(hookShots).toFixed(1)}s shots` : ''}</span>
         {t.views != null && <span className="text-slate-500">{Intl.NumberFormat('en', { notation: 'compact' }).format(t.views)} views</span>}
-        <a href={t.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-indigo-300 hover:text-white">Open the Short <ExternalLink className="h-3 w-3" /></a>
+        {t.url && <a href={t.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-indigo-300 hover:text-white">Open the Short <ExternalLink className="h-3 w-3" /></a>}
         <span className="ml-auto flex items-center gap-2">
-          <button onClick={watchAgain} disabled={again} title="Let the AI watch it again (a fresh read)" className="flex items-center gap-1 text-slate-400 hover:text-white disabled:opacity-50">{again ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />} {again ? 'Watching… (1–3 min)' : 'Watch again'}</button>
+          {t.url && <button onClick={watchAgain} disabled={again} title="Let the AI watch it again (a fresh read)" className="flex items-center gap-1 text-slate-400 hover:text-white disabled:opacity-50">{again ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />} {again ? 'Watching… (1–3 min)' : 'Watch again'}</button>}
           {onRemoved && <button onClick={async () => { if (window.confirm('Delete this template?')) { await templatesApi.remove(t.id); onRemoved(); } }} className="text-slate-500 hover:text-red-400" title="Delete template"><Trash2 className="h-3.5 w-3.5" /></button>}
         </span>
       </div>

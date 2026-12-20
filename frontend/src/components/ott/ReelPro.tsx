@@ -13,7 +13,8 @@ export type ProTab = 'transition' | 'looks' | 'colour' | 'effects' | 'speed' | '
 export interface Lut { id: string; name: string; matrix: number[] }
 /** What the panel changes: a transition, a piece of the main track, something on top, or the whole Reel. */
 export interface ProTarget {
-  kind: 'join' | 'piece' | 'layer' | 'reel';
+  /** card = a cover or ending lying over the Reel */
+  kind: 'join' | 'piece' | 'layer' | 'card' | 'reel';
   name: string;
   fx?: Fx;
   /** where it is in the Reel */
@@ -32,6 +33,7 @@ export function proTabs(t: ProTarget): ProTab[] {
   if (t.kind === 'join') return ['transition'];
   if (t.kind === 'reel') return ['looks', 'colour', 'effects', 'animate', 'text'];
   if (t.kind === 'piece') return ['looks', 'colour', 'effects', ...(t.isVideo ? ['speed' as const] : []), 'animate', ...(t.hasAudio ? ['sound' as const] : []), ...(t.afterId ? ['transition' as const] : [])];
+  if (t.kind === 'card') return ['looks', 'colour', 'effects', 'animate'];
   const l = t.layer!;
   if (l.kind === 'sound') return ['sound'];
   if (l.kind === 'text') return ['text', 'animate', 'cutout'];
@@ -319,7 +321,7 @@ function Speed({ t, set, onStart, onFx, onFreeze, onTrimTo }: { t: ProTarget; se
 const REST = { x: 0, y: 0, s: 1, r: 0, o: 1 };
 function Animate({ t, clock, set, onStart, onFx }: { t: ProTarget; clock: Clock; set: (p: Partial<Fx>) => void; onStart: () => void; onFx: (p: Partial<Fx>) => void }) {
   const fx = t.fx || {};
-  const onTop = t.kind === 'layer' && t.layer?.kind !== 'adjust';
+  const onTop = t.kind === 'card' || (t.kind === 'layer' && t.layer?.kind !== 'adjust');
   const at = useClock(clock, c => Math.round(Math.max(0, Math.min(t.len, c.t - t.at)) * 20) / 20);
   const keys = fx.keys || [];
   const here = keys.find(k => Math.abs(k.t - at) < 0.06);
