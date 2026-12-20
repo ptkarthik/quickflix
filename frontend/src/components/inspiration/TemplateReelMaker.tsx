@@ -8,6 +8,11 @@ import { Clapperboard, Download, Film, Loader2, Mic, Sparkles, Trash2, Upload, U
 import { apiFetch } from '@/lib/api';
 import { CaptionStyle, LayoutSeg, ReelTemplate, captionCss, templatesApi } from '@/lib/reelTemplates';
 import { ReelBookends, type BookendControl } from '@/components/ott/ReelBookends';
+import { ReelMaker } from '@/components/ott/ReelMaker';
+import { addFilmTrailer } from '@/components/ott/FilmTrailersReel';
+import { call } from '@/lib/library';
+import { PLACES, clipFrom, layerFrom, textLayer, type Layer, type MediaClip, type MediaItem, type Tracks } from '@/lib/reelTimeline';
+import { uploadWithProgress } from '@/lib/upload';
 import { usePersistentState } from '@/components/ott/PostBuilder';
 import type { SlideBrand } from '@/components/ott/OttSlides';
 
@@ -151,6 +156,55 @@ export function TemplateReelMaker({ t, film }: { t: ReelTemplate; film?: { title
     const clips: Array<{ start: number; end: number }> = aj.clips || [];
     if (!clips.length) throw new Error('Couldn’t find moments in that trailer — try another file.');
     return clips;
+  };
+
+  /** the Reel window with everything from the template already on its timeline */
+  const [studio, setStudio] = useState<Tracks | null>(null);
+  const openTimeline = async () => {
+    if (!plan || (!file && !talk)) return;
+    setErr(null);
+    try {
+      const p = await fitted(plan, reelSecs);
+      if (p !== plan) setPlan(p);
+      let media: MediaClip[] = [];
+      const layers: Layer[] = [];
+      if (file) {
+        setBusy('Cutting the trailer to the template’s rhythm…');
+        const parts = await cutTrailer(p.lengths);
+        const saved = await addFilmTrailer({ file, film: p.film.title || title }, { count: 6, length: 2.5, style: 'balanced' });
+        const item: MediaItem = { ref: `trl:${saved.id}`, from: 'trailer', kind: 'video', name: p.film.title || title, group: '', secs: saved.duration, hasAudio: !!saved.hasAudio };
+        media = parts.map(c => ({ ...clipFrom(item, c), size: 'fill', duck: false, volume: talk ? 0.4 : 1 }));
+      }
+      const limit = media.length ? media.reduce((a, m) => a + m.end - m.start, 0) : reelSecs;
+      if (talk) {
+        setBusy('Adding your video…');
+        const fd = new FormData();
+        fd.append('video', talk.file, talk.file.name);
+        const r = await uploadWithProgress('/reel-media/mine', fd);
+        const me = (await r.json().catch(() => ({}))) as MediaItem & { message?: string };
+        if (!r.ok) throw new Error(me.message || `Failed (${r.status})`);
+        if (!media.length) media = [clipFrom(me, { start: 0, end: Math.min(me.secs, reelSecs) })];
+        else {
+          // your face where the template (or you) put it, part by part; your voice all the way through
+          const end = Math.min(me.secs, limit);
+          for (const s of shownLayout.length ? shownLayout : [{ from: 0, to: end, mode: 'pip', face: 'top-right', round: true } as LayoutSeg]) {
+            const to = Math.min(s.to, end);
+            if (to - s.from < 0.2) continue;
+            const l = layerFrom(me, s.from, { start: s.from, end: to });
+            const place = s.mode === 'full' ? PLACES[0] : s.mode === 'split' ? PLACES[s.face === 'top' ? 2 : 1] : PLACES[s.round ? 3 : 4];
+            const box = s.mode !== 'pip' ? place.box : { ...place.box, x: s.face.endsWith('left') ? 0.05 : place.box.x, y: s.face.startsWith('bottom') ? 0.6 : place.box.y };
+            layers.push(s.mode === 'film' ? { ...l, row: 'sound', kind: 'sound' } : { ...l, box, round: !!place.round });
+          }
+        }
+      }
+      for (const c of p.captions) if (c.start < limit) layers.push({ ...textLayer(c.start, c.text), len: Math.round((Math.min(c.end, limit) - c.start) * 100) / 100, textSize: 72 });
+      setBusy('Adding the GIFs and sounds…');
+      for (const f of p.fun) if (f.id && f.at < limit) {
+        const x = await call<MediaItem>('/reel-media/use', { body: { ref: `lib:${f.id}` } }).catch(() => null);
+        if (x) { const l = layerFrom(x, f.at); layers.push({ ...l, len: Math.min(l.len, x.kind === 'gif' ? 1.8 : 4, limit - f.at) }); }
+      }
+      setStudio({ media, layers: layers.filter(l => l.len >= 0.2) });
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(null); }
   };
 
   const make = async () => {
@@ -317,10 +371,14 @@ export function TemplateReelMaker({ t, film }: { t: ReelTemplate; film?: { title
             </div>
           )}
           <ReelBookends films={[{ title: plan.film.title || title, year: plan.film.year || year || undefined }]} handle={brand.handle} accent={brand.accent} controlRef={bookends} />
-          <button onClick={make} disabled={!!busy || (!file && !talk)} title={file || talk ? '' : 'Add your talking video or the trailer first'}
-            className="flex items-center gap-1.5 rounded-md bg-gradient-to-r from-pink-600 to-fuchsia-600 px-4 py-2 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-50">
-            {busy && plan ? <Loader2 className="h-4 w-4 animate-spin" /> : <Clapperboard className="h-4 w-4" />} 2 · Make the video{file || talk ? '' : ' (add your video / the trailer)'}
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button onClick={openTimeline} disabled={!!busy || (!file && !talk)} title={file || talk ? '' : 'Add your talking video or the trailer first'}
+              className="flex items-center gap-1.5 rounded-md bg-pink-600 px-4 py-2 text-sm font-semibold text-white hover:bg-pink-500 disabled:opacity-50">
+              {busy && plan ? <Loader2 className="h-4 w-4 animate-spin" /> : <Clapperboard className="h-4 w-4" />} 2 · Open on the timeline{file || talk ? '' : ' (add your video / the trailer)'}
+            </button>
+            {(file || talk) && <button onClick={make} disabled={!!busy} title="Without the timeline: captions in the template’s own style, with its zooms" className="text-xs text-slate-300 underline underline-offset-2 hover:text-white disabled:opacity-50">or make it in one go, in the template’s caption style</button>}
+          </div>
+          {studio && <ReelMaker initial={studio} renderImages={async () => []} caption={plan.film.title || title} slug={name.replace(/-reel\.mp4$/, '')} slideCount={0} slideLabels={[plan.film.title || title]} films={[{ title: plan.film.title || title, year: plan.film.year || year || undefined }]} title={plan.film.title || title} kind="template" handle={brand.handle} accent={brand.accent} onClose={() => setStudio(null)} />}
         </div>
       )}
 

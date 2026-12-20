@@ -10,7 +10,7 @@ interface Inbox { urls: string[]; qr: string | null; files: InboxFile[] }
 const CUTTABLE = /\.(mp4|mov|m4v|webm|mkv|3gp|avi|mp3|m4a|aac|wav|ogg|opus|flac)$/i;
 
 /** Bring files from the phone: scan once, send anything (videos, sounds, GIFs, pictures, ZIPs), then add it to the library or cut it. */
-export function PhoneImport({ onClose, onAdded, onCut }: { onClose: () => void; onAdded: () => void; onCut: (name: string) => void }) {
+export function PhoneImport({ onClose, onAdded, onCut, use }: { onClose: () => void; onAdded: () => void; onCut: (name: string) => void; /** opened from the Reel window: put a video straight on the timeline */ use?: { label: string; run: (name: string) => Promise<void> } }) {
   const [inbox, setInbox] = useState<Inbox | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [added, setAdded] = useState<string[]>([]);
@@ -40,7 +40,7 @@ export function PhoneImport({ onClose, onAdded, onCut }: { onClose: () => void; 
 
   return (
     <Overlay onEscape={onClose}>
-      <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
+      <div className={`fixed inset-0 ${use ? 'z-[96]' : 'z-[80]'} flex items-center justify-center bg-black/70 p-4`} onClick={onClose}>
         <div role="dialog" aria-label="Import from my phone" className="max-h-[92vh] w-full max-w-xl space-y-3 overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-4 text-sm text-slate-200" onClick={e => e.stopPropagation()}>
           <div className="flex items-center gap-2">
             <Smartphone className="h-5 w-5 text-pink-400" />
@@ -71,6 +71,7 @@ export function PhoneImport({ onClose, onAdded, onCut }: { onClose: () => void; 
                 <div key={f.name} className="flex items-center gap-2 rounded-md border border-slate-800 bg-slate-950/60 px-2 py-1.5">
                   <span className="min-w-0 flex-1 truncate" title={f.label}>{f.label}</span>
                   <span className="shrink-0 text-slate-500">{fileSize(f.size)}</span>
+                  {use && f.video && <button disabled={busy} onClick={async () => { setBusy(true); setErr(null); try { await use.run(f.name); } catch (e) { setErr(errorText(e)); setBusy(false); } }} className="rounded bg-pink-600 px-2 py-1 font-semibold text-white hover:bg-pink-500 disabled:opacity-50">{use.label}</button>}
                   {CUTTABLE.test(f.name) && <button onClick={() => onCut(f.name)} className="flex items-center gap-1 rounded bg-slate-800 px-2 py-1 hover:bg-slate-700"><Scissors className="h-3 w-3" /> Cut</button>}
                   {added.includes(f.name) ? <span className="px-2 text-emerald-300">Added ✓</span>
                     : <button disabled={busy} onClick={() => add([f.name])} className="rounded bg-emerald-700 px-2 py-1 font-semibold text-white hover:bg-emerald-600 disabled:opacity-50">Add</button>}

@@ -15,7 +15,9 @@ export type PicRef = { kind: 'post'; i: number } | { kind: 'extra'; k: number } 
   /** the finale's title card (the film of the last shot, on black) */
   | { kind: 'title'; film: number }
   /** the start: the slide before the cover, the cover, the slide after it */
-  | { kind: 'intro'; part: 'pre' | 'cover' | 'post' };
+  | { kind: 'intro'; part: 'pre' | 'cover' | 'post' }
+  /** a video you put on the timeline */
+  | { kind: 'media'; key: string };
 export type PlanPic = { pic: PicRef; secs: number };
 export type PlanShots = { film: number; shots: number[] };
 export type PlanItem = PlanPic | PlanShots;
@@ -143,7 +145,7 @@ export function planPieces(items: PlanItem[]): number {
 }
 
 /** A piece's id in the timeline: p3 (post slide 4), x0 (your picture 1), s0-2 (film 1's story slide 3), sig, f1-0 (film 2's shot 1). */
-export const picId = (r: PicRef) => (r.kind === 'post' ? `p${r.i}` : r.kind === 'extra' ? `x${r.k}` : r.kind === 'story' ? `s${r.film}-${r.j}` : r.kind === 'title' ? 'title' : r.kind === 'intro' ? `i-${r.part}` : 'sig');
+export const picId = (r: PicRef) => (r.kind === 'post' ? `p${r.i}` : r.kind === 'extra' ? `x${r.k}` : r.kind === 'story' ? `s${r.film}-${r.j}` : r.kind === 'title' ? 'title' : r.kind === 'intro' ? `i-${r.part}` : r.kind === 'media' ? `m-${r.key}` : 'sig');
 
 /** The Reel's start when there are slides around the cover: pre-cover, cover, post-cover (whichever are on), then the rest. */
 export function withIntro(items: PlanItem[], intro: { pre: boolean; cover: boolean; post: boolean; secs: number; coverSecs: number } | null): PlanItem[] {
@@ -216,7 +218,7 @@ export const shotId = (film: number, k: number) => `f${film}-${k}`;
 
 /** Your changes on top of the planned order: a new order, pieces left out, seconds per picture, pieces moved to the end. */
 export interface PlanEdits {
-  /** the pieces in your order (ids); pieces not in it stay where the plan puts them */
+  /** the pieces in your order (ids); pieces not in it follow the piece before them in the plan */
   order: string[] | null;
   removed: string[];
   secs: Record<string, number>;
@@ -253,11 +255,14 @@ export function editPlan(items: PlanItem[], e: PlanEdits): PlanItem[] {
     if (tail) list.push(tail);
   }
   if (e.order?.length) {
-    // your order fills the places of the pieces you ordered; new pieces stay where the plan put them
+    // your order; a new piece goes right after the piece it follows in the plan
     const pos = new Map(e.order.map((id, i) => [id, i]));
-    const known = list.filter(p => pos.has(p.id)).sort((a, b) => pos.get(a.id)! - pos.get(b.id)!);
-    let k = 0;
-    list = list.map(p => (pos.has(p.id) ? known[k++] : p));
+    const sorted = list.filter(p => pos.has(p.id)).sort((a, b) => pos.get(a.id)! - pos.get(b.id)!);
+    list.forEach((p, i) => {
+      if (pos.has(p.id)) return;
+      sorted.splice(i ? sorted.indexOf(list[i - 1]) + 1 : 0, 0, p);
+    });
+    list = sorted;
   }
   const gone = new Set(e.removed);
   const out: PlanItem[] = [];

@@ -7,7 +7,10 @@ import * as path from 'node:path';
 import { AutoStyle, TrailerAnalysis, analysisArgs, parseAnalysis, pickClips } from './auto-cut.util';
 import { sizeOf } from './shape.util';
 import { Bars, isClarity, parseBars } from './multi-trailer.util';
-import { CardMotion, JoinStyle, Seg, finaleJoins, freezeArgs, isJoinStyle, joinArgs, multiSeconds, planJoins, segArgs, soundBeds, stillClips, stillsArgs } from './multi-trailer.util';
+import { Fx, playLen, readFx, transitionDef } from './pro-core';
+import { FxFiles, changesPicture, changesSound, changesTime, pieceArgs, readJoin, timeSteps } from './pro-ffmpeg';
+import { lutFile } from './lut.util';
+import { CardMotion, Join, JoinStyle, Seg, finaleJoins, freezeArgs, isJoinStyle, joinArgs, multiSeconds, planJoins, segArgs, soundBeds, stillClips, stillsArgs } from './multi-trailer.util';
 import { ReelsService } from './reels.service';
 import { OttAiService } from '../ott/ott-ai.service';
 import { parseBingImages } from '../ott/ott-media.service';
@@ -17,14 +20,24 @@ import { probeFromStderr } from './trailer-reel.util';
 import { HOOK_PROMPT, STORY_PROMPT, readHookCtx, readHookFilms, readHooks, readStory } from './hooks.util';
 import { CAPTION_LANGUAGES, CAPTION_PROMPT, mergeCaption, readLines, splitCaption } from './caption.util';
 import { Upload, placeUpload } from './upload.util';
+import { layerArgs, placeLayers, readLayers, type ReadyLayer } from './layers.util';
+import { filmFromFile } from './media.util';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const FFMPEG: string | null = (() => { try { return require('ffmpeg-static'); } catch { return null; } })();
 const KEEP_MS = 6 * 3600_000;
 const MAX_SECONDS = 90;
+/** trailers you add and your own videos stay here until you remove them (never in git) */
+const SAVED = path.join(process.cwd(), 'data', 'library', 'trailers');
+/** pieces copied for one Reel (from a cut, from the phone) are cleared after this long */
+const COPY_MS = 30 * 24 * 3600_000;
+/** a file the timeline points at */
+export interface MediaFile { path: string; name: string; duration: number; hasAudio: boolean; size?: { w: number; h: number }; bars?: Bars | null; credit?: string }
+export type ResolveMedia = (ref: string) => Promise<MediaFile | null>;
 const VIDEO_EXT = ['.mp4', '.mov', '.m4v', '.webm', '.mkv'];
 
-interface Stored { id: string; dir: string; file: string; name: string; duration: number; hasAudio: boolean; analysis: TrailerAnalysis; created: number; /** made from film stills: how many, seconds each */ stills?: { n: number; len: number }; /** the film's checked pictures (for matching to your talk) */ pool?: PoolPic[]; film?: string; /** the picture inside its black bars (letterbox), if it has them */ bars?: Bars | null; /** its size (pixels) */ size?: { w: number; h: number } }
+interface Stored { id: string; dir: string; file: string; name: string; duration: number; hasAudio: boolean; analysis: TrailerAnalysis; created: number; /** made from film stills: how many, seconds each */ stills?: { n: number; len: number }; /** the film's checked pictures (for matching to your talk) */ pool?: PoolPic[]; film?: string; /** the picture inside its black bars (letterbox), if it has them */ bars?: Bars | null; /** its size (pixels) */ size?: { w: number; h: number };
+  /** saved: 'trailer' of a film, 'mine' = your own video (or a piece copied from a cut / the phone) */ keep?: 'trailer' | 'mine'; /** the shots picked from it */ clips?: Array<{ start: number; end: number }>; /** where a copy came from (added twice = the same one) */ origin?: string; credit?: string; license?: string; /** a copy browsers can play */ preview?: string }
 interface PoolPic { file: string; desc: string; mood: string; web: boolean }
 const WEB_UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36', 'Accept-Language': 'en-IN,en;q=0.9' };
 const STILL_SECONDS = 2.4;
@@ -41,16 +54,103 @@ export class FilmTrailersService {
   private store = new Map<string, Stored>();
   private busy = 0;
 
-  constructor(private readonly reels: ReelsService, private readonly ai: OttAiService) {}
+  constructor(private readonly reels: ReelsService, private readonly ai: OttAiService) {
+    fs.mkdirSync(SAVED, { recursive: true });
+    for (const id of fs.readdirSync(SAVED)) {
+      const dir = path.join(SAVED, id);
+      try {
+        const m = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')) as Stored;
+        const s = { ...m, id, dir, file: path.join(dir, path.basename(m.file)) };
+        if (fs.existsSync(s.file)) this.store.set(id, s);
+      } catch { if (/^[a-f0-9]{20}$/.test(id)) fs.rmSync(dir, { recursive: true, force: true }); /* half-added when the app stopped */ }
+    }
+  }
+
+  private save(s: Stored) { if (s.keep) fs.writeFileSync(path.join(s.dir, 'meta.json'), JSON.stringify({ ...s, dir: undefined, file: path.basename(s.file) })); }
+
+  /** Everything saved, newest first. */
+  saved() { this.sweep(); return [...this.store.values()].filter(s => s.keep).sort((a, b) => b.created - a.created); }
+
+  /** Your shots, its film or its name. */
+  update(id: string, b: { clips?: unknown; film?: unknown; name?: unknown }) {
+    const s = this.store.get(id);
+    if (!s) throw new NotFoundException('TRAILER_GONE');
+    if (Array.isArray(b.clips)) s.clips = (b.clips as Array<{ start?: unknown; end?: unknown }>).slice(0, 40).map(c => ({ start: clamp(c?.start, 0, s.duration, 0), end: clamp(c?.end, 0, s.duration, 0) })).filter(c => c.end - c.start >= 0.2);
+    if (typeof b.film === 'string') s.film = b.film.trim().slice(0, 120) || undefined;
+    if (typeof b.name === 'string' && b.name.trim()) s.name = b.name.trim().slice(0, 120);
+    this.save(s);
+    return this.summary(s);
+  }
+
+  remove(id: string) {
+    const s = this.store.get(id);
+    if (!s?.keep) throw new NotFoundException('That video isn’t saved here any more.');
+    this.store.delete(id);
+    fs.rmSync(s.dir, { recursive: true, force: true });
+    return { deleted: true };
+  }
+
+  private summary(s: Stored) {
+    return { id: s.id, name: s.name, film: s.film, keep: s.keep, duration: s.duration, hasAudio: s.hasAudio, clips: s.clips || [], bars: s.bars && s.size ? { ...s.bars, srcW: s.size.w, srcH: s.size.h } : null, credit: s.credit, license: s.license };
+  }
+
+  /** Your own video for the timeline (webcam, phone, this computer, a finished cut): kept as it is, not cut. */
+  async addMine(file: Upload, o: { name?: string; film?: string; origin?: string; credit?: string; license?: string } = {}) {
+    if (!FFMPEG) throw new ServiceUnavailableException('ffmpeg is not installed (npm i ffmpeg-static in backend).');
+    const before = o.origin ? [...this.store.values()].find(s => s.origin === o.origin) : undefined;
+    if (before) { before.created = Date.now(); this.save(before); if (file.path) fs.rm(file.path, { force: true }, () => null); return this.summary(before); }
+    const id = crypto.randomBytes(10).toString('hex');
+    const dir = path.join(SAVED, id);
+    fs.mkdirSync(dir, { recursive: true });
+    try {
+      const ext = path.extname(file.originalname || '').toLowerCase() || path.extname(file.path || '').toLowerCase();
+      let dest = path.join(dir, `video${VIDEO_EXT.includes(ext) ? ext : '.mp4'}`);
+      placeUpload(file, dest);
+      let info = await this.probe(dest);
+      if (!info.hasVideo) throw new BadRequestException('That isn’t a video ffmpeg can read — try an MP4.');
+      if (!info.duration) {
+        // a browser recording carries no length: written once more, properly
+        const fixed = path.join(dir, 'recorded.mp4');
+        await this.ffmpeg(['-hide_banner', '-loglevel', 'error', '-y', '-fflags', '+genpts', '-i', dest, '-r', '30', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', fixed], 900000, 'Reading the recording');
+        fs.rmSync(dest, { force: true });
+        dest = fixed;
+        info = await this.probe(dest);
+      }
+      if (!info.duration) throw new BadRequestException('That video’s length couldn’t be read.');
+      const s: Stored = { id, dir, file: dest, name: (o.name || file.originalname || 'My video').replace(/\.(mp4|mov|m4v|webm|mkv)$/i, '').slice(0, 120), film: o.film, duration: info.duration, hasAudio: info.hasAudio, analysis: { cuts: [], black: [], loudness: [] }, created: Date.now(), keep: 'mine', clips: [{ start: 0, end: info.duration }], size: info.size, origin: o.origin, credit: o.credit, license: o.license };
+      await this.playable(s);
+      this.store.set(id, s);
+      this.save(s);
+      return this.summary(s);
+    } catch (e) { fs.rm(dir, { recursive: true, force: true }, () => null); throw e; }
+  }
+
+  /** Browsers can't play MKV / AVI: those get a small copy to look at (the Reel is still made from the original). */
+  private async playable(s: Stored) {
+    if (['.mp4', '.mov', '.m4v', '.webm'].includes(path.extname(s.file).toLowerCase())) return;
+    await this.ffmpeg(['-hide_banner', '-loglevel', 'error', '-y', '-i', s.file, '-map', '0:v:0', '-map', '0:a:0?', '-vf', "scale='min(854,iw)':-2,format=yuv420p", '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '27', '-c:a', 'aac', '-ac', '2', '-movflags', '+faststart', path.join(s.dir, 'preview.mp4')], Math.max(300000, s.duration * 4000), 'Making a copy to watch');
+    s.preview = 'preview.mp4';
+  }
+
+  /** What the browser plays. */
+  watch(id: string) { const s = this.get(id); return s ? (s.preview ? path.join(s.dir, s.preview) : s.file) : null; }
 
   private sweep() {
     const now = Date.now();
-    for (const [k, s] of this.store) if (now - s.created > KEEP_MS) { fs.rm(s.dir, { recursive: true, force: true }, () => null); this.store.delete(k); }
+    for (const [k, s] of this.store) if (now - s.created > (s.keep === 'trailer' ? Infinity : s.keep ? (s.origin ? COPY_MS : Infinity) : KEEP_MS)) { fs.rm(s.dir, { recursive: true, force: true }, () => null); this.store.delete(k); }
   }
 
-  private ffmpeg(args: string[], timeoutMs: number, what: string) {
+  /** `cwd` = the work folder: colour tables are found there, and a very long filter goes into a file (Windows allows 32 000 letters) */
+  private ffmpeg(list: string[], timeoutMs: number, what: string, cwd?: string) {
+    const args = [...list];
+    const at = args.indexOf('-filter_complex');
+    if (cwd && at >= 0 && args[at + 1].length > 4000) {
+      const name = `graph-${Math.random().toString(36).slice(2, 9)}.txt`;
+      fs.writeFileSync(path.join(cwd, name), args[at + 1]);
+      args.splice(at, 2, '-filter_complex_script', name);
+    }
     return new Promise<string>((resolve, reject) => {
-      const p = spawn(FFMPEG!, args, { windowsHide: true });
+      const p = spawn(FFMPEG!, args, { windowsHide: true, cwd });
       const err: string[] = [];
       p.stderr.on('data', d => err.push(d.toString()));
       const timer = setTimeout(() => { p.kill('SIGKILL'); reject(new ServiceUnavailableException(`${what} took too long.`)); }, timeoutMs);
@@ -103,10 +203,12 @@ export class FilmTrailersService {
   }
 
   /** Add a trailer (file upload or link) → read it → its best shots. */
-  async add(input: { file?: Upload; url?: string }, opts: CutOptions) {
+  async add(input: { file?: Upload; url?: string; /** the film it belongs to (else read from the file's name) */ film?: string; origin?: string; credit?: string; license?: string }, opts: CutOptions) {
     if (!FFMPEG) throw new ServiceUnavailableException('ffmpeg is not installed (npm i ffmpeg-static in backend).');
     this.sweep();
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ftr-'));
+    const id = crypto.randomBytes(10).toString('hex');
+    const dir = path.join(SAVED, id);
+    fs.mkdirSync(dir, { recursive: true });
     try {
       let file: string;
       let name: string;
@@ -122,17 +224,30 @@ export class FilmTrailersService {
         got.cleanup();
         name = got.name;
       } else throw new BadRequestException('Choose a trailer file or paste a link.');
+      // the same file added again (another post, another day): the saved one is used
+      const size = fs.statSync(file).size;
+      const twin = [...this.store.values()].find(t => t.keep === 'trailer' && t.name === name && fs.existsSync(t.file) && fs.statSync(t.file).size === size);
+      if (twin) {
+        fs.rm(dir, { recursive: true, force: true }, () => null);
+        if (input.film?.trim()) twin.film = input.film.trim().slice(0, 120);
+        twin.clips = this.cut(twin, opts);
+        this.save(twin);
+        return this.summary(twin);
+      }
       const info = await this.probe(file);
       if (!info.hasVideo || !info.duration) throw new BadRequestException('That isn’t a video ffmpeg can read — try an MP4.');
       if (info.duration > 20 * 60) throw new BadRequestException('That’s longer than 20 minutes — use the trailer, not the film.');
       this.busy++;
       let stderr: string;
       try { stderr = await this.ffmpeg(analysisArgs(file, info.hasAudio), Math.max(120000, info.duration * 3000), 'Reading the trailer'); } finally { this.busy--; }
-      const s: Stored = { id: crypto.randomBytes(10).toString('hex'), dir, file, name, duration: info.duration, hasAudio: info.hasAudio, analysis: parseAnalysis(stderr), created: Date.now() };
+      const s: Stored = { id, dir, file, name, film: input.film?.trim().slice(0, 120) || filmFromFile(name), duration: info.duration, hasAudio: info.hasAudio, analysis: parseAnalysis(stderr), created: Date.now(), keep: 'trailer', origin: input.origin, credit: input.credit, license: input.license };
       s.bars = await this.findBars(file, info.duration, info.size);
       s.size = info.size;
-      this.store.set(s.id, s);
+      await this.playable(s);
       const clips = this.cut(s, opts);
+      s.clips = clips;
+      this.store.set(s.id, s);
+      this.save(s);
       this.logger.log(`[Trailers] ${name}: ${info.duration.toFixed(0)} s, ${s.analysis.cuts.length} shot changes → ${clips.length} shots`);
       return { id: s.id, name, duration: info.duration, hasAudio: info.hasAudio, clips, bars: s.bars && info.size ? { ...s.bars, srcW: info.size.w, srcH: info.size.h } : null };
     } catch (e) {
@@ -504,7 +619,9 @@ export class FilmTrailersService {
   recut(id: string, opts: CutOptions) {
     const s = this.store.get(id);
     if (!s) throw new NotFoundException('TRAILER_GONE');
-    return { id, clips: this.cut(s, opts) };
+    s.clips = this.cut(s, opts);
+    this.save(s);
+    return { id, clips: s.clips };
   }
 
   /** For the smart edit / previews. */
@@ -514,7 +631,7 @@ export class FilmTrailersService {
   }
 
   /** The Reel: per film (in order) an optional title card (its slide) + its shots, joined with the chosen transitions. */
-  async render(input: { cards: Buffer[]; outro?: Buffer | null; options: Record<string, unknown>; /** your music file */ audio?: { buffer: Buffer; name: string } | null; /** title & handle over the shots (PNG) */ overlay?: Buffer | null }): Promise<{ mp4: Buffer; seconds: number; credit: string | null; coverAt: number | null }> {
+  async render(input: { cards: Buffer[]; outro?: Buffer | null; options: Record<string, unknown>; /** your music file */ audio?: { buffer: Buffer; name: string } | null; /** title & handle over the shots (PNG) */ overlay?: Buffer | null; /** pictures of texts laid over the Reel */ pics?: Buffer[]; /** finds the files the timeline points at */ media?: ResolveMedia }): Promise<{ mp4: Buffer; seconds: number; credit: string | null; coverAt: number | null }> {
     if (!FFMPEG) throw new ServiceUnavailableException('ffmpeg is not installed.');
     if (this.busy >= 1) throw new ServiceUnavailableException('A trailer Reel is already being made — try again in a moment.');
     const o = input.options || {};
@@ -531,7 +648,14 @@ export class FilmTrailersService {
     const audio = ['trailer', 'music', 'mix', 'none'].includes(o.audio as string) ? (o.audio as string) : 'trailer';
     const trailerVolume = audio === 'music' || audio === 'none' ? 0 : clamp(o.trailerVolume, 0, 1.5, audio === 'mix' ? 0.5 : 0.8);
     const films = (Array.isArray(o.films) ? o.films : []).slice(0, 12) as Array<Record<string, unknown>>;
-    const segs: Array<Seg & { buf?: Buffer }> = []; // cards carry their picture until it's written to disk
+    const segs: Array<Seg & { buf?: Buffer; /** a video you placed yourself: its own volume, whatever the trailers do */ own?: number; /** the music gets quieter under it */ duck?: boolean; /** its colour, effects, speed, movement and sound */ fx?: Fx | null; /** what the timeline put after it */ after?: Join; end?: number }> = [];
+    const credits = new Set<string>();
+    const find = async (ref: unknown) => {
+      const m = typeof ref === 'string' && input.media ? await input.media(ref) : null;
+      if (!m) throw new BadRequestException('A video on the timeline is gone (deleted, or its cut expired) — remove it or add it again.');
+      if (m.credit) credits.add(m.credit);
+      return m;
+    }; // cards carry their picture until it's written to disk
     /** a film's shots — all of them, or only some (by index: one film's shots spread between several slides) */
     const shotsOf = (f: Record<string, unknown>, fi: number, only?: number[]) => {
       const s = typeof f?.trailerId === 'string' ? this.store.get(f.trailerId) : undefined;
@@ -552,14 +676,25 @@ export class FilmTrailersService {
     };
     // "sequence": the post's slides in your order, each film's shots where you want them (post slides + trailers,
     // or slides only); without it: each film's slide (optional) + its shots, as before
-    const sequence = (Array.isArray(o.sequence) ? o.sequence : []).slice(0, 60) as Array<Record<string, unknown>>;
+    const sequence = (Array.isArray(o.sequence) ? o.sequence : []).slice(0, 120) as Array<Record<string, unknown>>;
     if (sequence.length) {
       for (const x of sequence) {
+        const before = segs.length;
+        const fx = readFx(x?.fx);
         if (Number.isInteger(x?.card) && input.cards[x.card as number]) segs.push({ kind: 'card', file: '', len: clamp(x.secs, 1, 15, cardSeconds), film: -1, buf: input.cards[x.card as number], finale: x.finale === true });
-        else if (Number.isInteger(x?.film) && films[x.film as number]) {
+        else if (typeof x?.media === 'string') {
+          const m = await find(x.media);
+          const start = clamp(x.start, 0, m.duration, 0);
+          const end = clamp(x.end, 0, m.duration, m.duration);
+          if (end - start < 0.1) continue;
+          const own = x.size === 'fill' ? 'fill' : clamp(x.size, 1, 3, 1);
+          segs.push({ kind: 'clip', file: m.path, start, len: playLen(start, end, fx), end, hasAudio: m.hasAudio && !fx?.still, film: -10 - segs.length, size: own, bars: m.bars, src: m.size, own: clamp(x.volume, 0, 2, 1), duck: x.duck === true && m.hasAudio && x.volume !== 0 });
+        } else if (Number.isInteger(x?.film) && films[x.film as number]) {
           const only = Array.isArray(x.shots) ? (x.shots as unknown[]).filter((k): k is number => Number.isInteger(k)) : undefined;
           shotsOf(films[x.film as number], x.film as number, only);
         }
+        // its look, and the transition after it (a shot's own freeze frame is cut to directly)
+        for (let k = before; k < segs.length; k++) { segs[k].fx = fx; if (x?.join) segs[k].after = k === segs.length - 1 ? readJoin(x.join, t => !!transitionDef(t)) : { type: 'cut', d: 0 }; }
       }
     } else {
       films.forEach((f, fi) => {
@@ -568,26 +703,36 @@ export class FilmTrailersService {
         shotsOf(f, fi);
       });
     }
-    const slidesOnly = sequence.length > 0 && sequence.every(x => !Number.isInteger(x?.film));
+    const slidesOnly = sequence.length > 0 && sequence.every(x => !Number.isInteger(x?.film) && typeof x?.media !== 'string');
     if (slidesOnly && !segs.length) throw new BadRequestException('Choose at least one slide.');
     if (!slidesOnly && !segs.some(s => s.kind === 'clip')) {
       if (films.some(f => typeof f?.trailerId === 'string' && !this.store.has(f.trailerId as string))) throw new BadRequestException('TRAILER_GONE');
       throw new BadRequestException('Add at least one trailer with shots.');
     }
     if (input.outro) segs.push({ kind: 'card', file: '', len: 2.5, film: films.length, buf: input.outro });
-    const joins = finaleJoins(segs, planJoins(segs, style));
+    const joins = finaleJoins(segs, planJoins(segs, style, o.cleanCuts !== false)).map((j, i): Join => segs[i].after || j);
+    const master = readFx(o.master);
     const seconds = multiSeconds(segs.map(s => s.len), joins);
     if (seconds > MAX_SECONDS) throw new BadRequestException(`That’s ${Math.round(seconds)} s — Reels posted from here can be up to ${MAX_SECONDS} s. Use fewer or shorter shots.`);
 
+    // what lies on top (your video, GIFs, texts, sounds): files looked up now, so a missing one is said before the work starts
+    const layers: ReadyLayer[] = [];
+    for (const l of readLayers(o.layers)) {
+      if (l.pic !== undefined) { if (input.pics?.[l.pic]) layers.push({ ...l, file: '', hasAudio: false }); continue; }
+      if (l.kind === 'adjust') { layers.push({ ...l, file: '', hasAudio: false }); continue; }
+      const m = await find(l.ref);
+      layers.push({ ...l, file: m.path, hasAudio: m.hasAudio });
+    }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ftrr-'));
     this.busy++;
     try {
       const files: string[] = [];
+      const fxFiles = new FxFiles(dir, lutFile);
       let overlay: string | null = null;
       if (input.overlay?.length) { overlay = path.join(dir, 'overlay.png'); fs.writeFileSync(overlay, input.overlay); }
       let cardNo = 0;
       // slides between shots keep the trailer's sound going (unless you turned it off)
-      const beds = o.carrySound === false ? segs.map(() => null) : soundBeds(segs);
+      const beds = o.carrySound === false ? segs.map(() => null) : soundBeds(segs.map(s => (s.own === undefined ? s : { ...s, hasAudio: false }))); // your own video never talks on under the next slide
       for (let i = 0; i < segs.length; i++) {
         const s = segs[i];
         const out = path.join(dir, `s${String(i).padStart(3, '0')}.mp4`);
@@ -601,10 +746,20 @@ export class FilmTrailersService {
         }
         if (s.kind === 'card') { s.file = path.join(dir, `card${i}.jpg`); fs.writeFileSync(s.file, s.buf!); }
         const own = s.kind === 'clip' ? s.size : undefined;
-        await this.ffmpeg(segArgs(s, own === 'fill' ? 'fill' : own ? 'fit' : framing, trailerVolume, out, { overlay, motion: s.kind === 'card' ? cardMotion(cardNo++) : undefined, bed: beds[i], size, zoom: typeof own === 'number' ? own : clamp(o.shotZoom, 1, 3, 1), trimBars: o.trimBars !== false, subs: clamp(o.subs, 0, 0.3, 0), clarity: isClarity(o.clarity) ? o.clarity : 'off' }), 180000, s.kind === 'card' ? `Title card ${i + 1}` : `Shot ${i + 1}`);
-        files.push(out);
+        if (s.kind === 'clip' && s.own !== undefined && s.fx && changesTime(s.fx)) {
+          // faster, slower, backwards or frozen: that part of the file made first, then used like any clip
+          const t = timeSteps(s.file, s.start, s.end ?? s.start + s.len, s.hasAudio, s.fx, dir, `t${i}`);
+          for (const a of t.steps) await this.ffmpeg(a, 600000, `Speed of clip ${i + 1}`, dir);
+          Object.assign(s, { file: t.file, start: 0, hasAudio: t.hasAudio });
+        }
+        await this.ffmpeg(segArgs(s, own === 'fill' ? 'fill' : own ? 'fit' : framing, s.own ?? trailerVolume, out, { overlay: s.own === undefined ? overlay : null, motion: s.kind === 'card' ? cardMotion(cardNo++) : undefined, bed: beds[i], size, zoom: typeof own === 'number' ? own : clamp(o.shotZoom, 1, 3, 1), trimBars: o.trimBars !== false, subs: s.own !== undefined ? 0 : clamp(o.subs, 0, 0.3, 0), clarity: isClarity(o.clarity) ? o.clarity : 'off' }), 180000, s.kind === 'card' ? `Title card ${i + 1}` : `Shot ${i + 1}`);
+        if (s.fx && (changesPicture(s.fx) || changesSound(s.fx))) {
+          const styled = path.join(dir, `x${String(i).padStart(3, '0')}.mp4`);
+          await this.ffmpeg(pieceArgs(out, s.len, s.fx, fxFiles, size, styled), Math.max(240000, s.len * 60000), `The look of piece ${i + 1}`, dir);
+          files.push(styled);
+        } else files.push(out);
       }
-      let music: { path: string; start: number; volume: number; fadeOut: number } | null = null;
+      let music: { path: string; start: number; volume: number; fadeOut: number; duck?: Array<[number, number]> } | null = null;
       let credit: string | null = null;
       const musicLook = { start: clamp(o.audioStart, 0, 600, 0), volume: clamp(o.musicVolume, 0, 1.5, audio === 'mix' ? 0.25 : 0.6), fadeOut: clamp(o.fadeOut, 0, 5, 1.5) };
       if ((audio === 'music' || audio === 'mix') && input.audio?.buffer.length) {
@@ -618,18 +773,47 @@ export class FilmTrailersService {
         credit = this.reels.tracks().find(t => t.id === o.trackId)?.credit || null;
       }
       const out = path.join(dir, 'trailers-reel.mp4');
+      let joinsUsed = joins;
+      let reelSeconds = seconds;
+      if (music) {
+        let t = 0;
+        music.duck = segs.flatMap((s, i): Array<[number, number]> => { const at = t; t = Math.round((t + s.len - (joins[i]?.d || 0)) * 1000) / 1000; return s.duck ? [[at, Math.round((at + s.len) * 1000) / 1000]] : []; });
+      }
       try {
-        await this.ffmpeg(joinArgs(files, segs.map(s => s.len), joins, music, out, { effect, fadeOut: musicLook.fadeOut, size }), Math.max(240000, seconds * 8000), 'Joining the shots');
+        await this.ffmpeg(joinArgs(files, segs.map(s => s.len), joins, music, out, { effect, fadeOut: musicLook.fadeOut, size, draft: layers.length > 0 || !!master }), Math.max(240000, seconds * 12000), 'Joining the shots', dir);
       } catch (e) {
         // the transitions couldn't be joined: the same Reel with plain cuts rather than no Reel
         this.logger.warn(`[Trailers] joining with transitions failed — trying plain cuts: ${(e as Error).message}`);
-        await this.ffmpeg(joinArgs(files, segs.map(s => s.len), joins.map(() => ({ type: 'cut', d: 0 })), music, out, { effect, fadeOut: musicLook.fadeOut, size }), Math.max(240000, seconds * 8000), 'Joining the shots');
+        joinsUsed = joins.map(() => ({ type: 'cut', d: 0 }));
+        reelSeconds = multiSeconds(segs.map(s => s.len), joinsUsed);
+        await this.ffmpeg(joinArgs(files, segs.map(s => s.len), joinsUsed, music, out, { effect, fadeOut: musicLook.fadeOut, size, draft: layers.length > 0 || !!master }), Math.max(240000, seconds * 12000), 'Joining the shots', dir);
       }
-      const mp4 = fs.readFileSync(out);
+      let final = out;
+      const placed = placeLayers(layers, segs.map(s => s.len), joinsUsed.map((j, i) => (o.timebase === 'reel' ? (joins[i].d ? j.d - joins[i].d : 0) : j.d)), reelSeconds);
+      if (placed.length || master) {
+        placed.forEach((l, i) => { if (l.pic !== undefined) { l.file = path.join(dir, `layer${i}.png`); fs.writeFileSync(l.file, input.pics![l.pic]); } });
+        for (const [i, l] of placed.entries()) {
+          if (l.kind !== 'video' && l.kind !== 'sound') continue;
+          if (!l.fx || !changesTime(l.fx)) continue;
+          const isSound = l.kind === 'sound';
+          // a layer lasts `len` in the Reel: as much of its file as that takes at its speed
+          const src = l.fx.still ? 0.2 : l.len / (playLen(0, 1, l.fx) || 1);
+          if (isSound) { l.fx = { ...l.fx, speed: undefined, ramp: undefined, reverse: undefined, still: undefined }; continue; }
+          const t = timeSteps(l.file, l.start, l.start + src, l.hasAudio, l.fx.still ? { ...l.fx, still: l.len } : l.fx, dir, `lt${i}`);
+          for (const a of t.steps) await this.ffmpeg(a, 600000, `Speed of “on top” ${i + 1}`, dir);
+          Object.assign(l, { file: t.file, start: 0, hasAudio: t.hasAudio });
+        }
+        final = path.join(dir, 'with-layers.mp4');
+        // texts last (over the Reel's look), everything else in your order
+        const order = [...placed.filter(l => l.pic === undefined), ...placed.filter(l => l.pic !== undefined)];
+        await this.ffmpeg(layerArgs(out, order, size, reelSeconds, final, { files: fxFiles, master }), Math.max(300000, reelSeconds * 30000), 'Adding what lies on top', dir);
+      }
+      const mp4 = fs.readFileSync(final);
+      if (credits.size) credit = [credit, ...credits].filter(Boolean).join('\n');
       this.logger.log(`[Trailers] Reel: ${films.length} film(s), ${segs.filter(s => s.kind === 'clip').length} shots, ${style}, ${seconds.toFixed(1)} s, ${(mp4.length / 1e6).toFixed(1)} MB`);
       // the Reel's cover on Instagram: the middle of the first slide (the post's cover) when the Reel starts with one
       const coverAt = segs[0]?.kind === 'card' ? Math.round((segs[0].len / 2) * 100) / 100 : null;
-      return { mp4, seconds, credit, coverAt };
+      return { mp4, seconds: reelSeconds, credit, coverAt };
     } finally {
       this.busy--;
       fs.rm(dir, { recursive: true, force: true }, () => null);

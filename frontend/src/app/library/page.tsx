@@ -1,12 +1,16 @@
 'use client';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Globe, Library, Scissors, Smartphone } from 'lucide-react';
+import { Clapperboard, Globe, Library, Scissors, Smartphone } from 'lucide-react';
 import { FunCatalog, MOODS, isOwn, loadFun } from '@/lib/fun';
 import { CutView, call, errorText } from '@/lib/library';
 import { FunLibrary } from '@/components/ott/FunLibrary';
 import { CutStudio } from '@/components/library/CutStudio';
 import { FreeFinder } from '@/components/library/FreeFinder';
 import { PhoneImport } from '@/components/library/PhoneImport';
+import { ReelMaker } from '@/components/ott/ReelMaker';
+import { usePersistentState } from '@/components/ott/PostBuilder';
+import type { SlideBrand } from '@/components/ott/OttSlides';
+import { clipFrom, type MediaItem, type Tracks } from '@/lib/reelTimeline';
 
 type View = 'mine' | 'cut' | 'free';
 const KEEP = 'library.cut';
@@ -22,6 +26,9 @@ export default function LibraryPage() {
   const [cutId, setCutId] = useState<string | null>(null);
   const [phone, setPhone] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  /** the Reel window, empty or with what you just cut */
+  const [reel, setReel] = useState<{ initial?: Tracks } | null>(null);
+  const [brand] = usePersistentState<SlideBrand>('ott.brand', { handle: '@yourhandle', accent: '#FACC15' });
   const reload = useCallback(() => { loadFun().then(setCat).catch(() => null); }, []);
   // the file you were cutting is still there after a refresh
   useEffect(() => { const t = setTimeout(() => { reload(); try { setCutId(localStorage.getItem(KEEP)); } catch { /* private window */ } }, 0); return () => clearTimeout(t); }, [reload]);
@@ -54,6 +61,7 @@ export default function LibraryPage() {
           <h1 className="text-2xl font-bold text-white">Library</h1>
           <p className="mt-1 text-sm text-slate-400">Your videos, sounds and GIFs for Reels and memes.</p>
         </div>
+        <button onClick={() => setReel({})} className="flex items-center gap-2 rounded-lg bg-sky-600 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-500"><Clapperboard className="h-4 w-4" /> Make a Reel</button>
         <button onClick={() => setPhone(true)} className="flex items-center gap-2 rounded-lg bg-pink-600 px-3 py-2 text-sm font-semibold text-white hover:bg-pink-500"><Smartphone className="h-4 w-4" /> Import from phone</button>
       </div>
       <div role="tablist" className="flex flex-wrap border-b border-slate-800">
@@ -72,8 +80,10 @@ export default function LibraryPage() {
           <FunLibrary page cat={cat} kind="clip" onChanged={reload} onCut={item => cutOrSay({ item })} />
         </>
       )}
-      {view === 'cut' && <CutStudio id={cutId} onId={keepCut} onKept={reload} onPhone={() => setPhone(true)} />}
+      {view === 'cut' && <CutStudio id={cutId} onId={keepCut} onKept={reload} onPhone={() => setPhone(true)}
+        reel={{ label: 'Make a Reel', run: async refs => { const media = []; for (const ref of refs) media.push({ ...clipFrom(await call<MediaItem>('/reel-media/use', { body: { ref } })), size: '1' }); setReel({ initial: { media, layers: [] } }); } }} />}
       {view === 'free' && <FreeFinder onAdded={reload} onCut={found => cutFrom({ found })} />}
+      {reel && <ReelMaker key={reel.initial ? 'cut' : 'new'} initial={reel.initial} renderImages={async () => []} caption="" slug="library-reel" slideCount={0} slideLabels={[]} films={[]} title="My Reel" kind="library" handle={brand.handle} accent={brand.accent} onClose={() => setReel(null)} />}
       {phone && <PhoneImport onClose={() => setPhone(false)} onAdded={() => { reload(); setView('mine'); }} onCut={name => { setPhone(false); cutOrSay({ phone: name }); }} />}
     </div>
   );

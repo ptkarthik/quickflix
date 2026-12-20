@@ -7,6 +7,8 @@
  * This is the "mix" engine of the one Reel maker: any pictures (post slides, story slides, your pictures, the
  * signature card) and any trailer shots, in any order.
  */
+import { transitionDef } from './pro-core';
+import { transitionLook, whooshGraph } from './pro-ffmpeg';
 import { TRANSITIONS, Transition, transitionAt } from './reels.util';
 import { REEL, Size, fitOnBlur } from './shape.util';
 
@@ -17,7 +19,7 @@ export type MultiStyle = 'smooth' | 'punchy' | 'cinematic' | 'dynamic' | 'cuts';
 export const MULTI_STYLES: MultiStyle[] = ['smooth', 'punchy', 'cinematic', 'dynamic', 'cuts'];
 
 /** A transition between two segments: an ffmpeg xfade name + seconds (0 = hard cut). */
-export interface Join { type: string; d: number }
+export interface Join { type: string; d: number; whoosh?: boolean }
 const DYNAMIC = ['slideleft', 'zoomin', 'circleopen', 'wipeleft', 'smoothleft', 'radial'];
 
 /** `film` = the next segment starts a new film (or its card); otherwise it's another shot of the same film. */
@@ -96,7 +98,7 @@ const NORM = 'fps=30,format=yuv420p,setsar=1,settb=AVTB';
 /** pieces in between: near-lossless (only the final join loses anything) */
 const ENC = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-r', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '256k', '-ar', '48000', '-ac', '2'];
 /** the finished Reel: high quality for Instagram (same as the smart edit) */
-export const FINAL = ['-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-maxrate', '16M', '-bufsize', '32M', '-profile:v', 'high', '-level', '4.2', '-r', '30', '-pix_fmt', 'yuv420p',
+export const FINAL = ['-c:v', 'libx264', '-preset', 'fast', '-crf', '17', '-maxrate', '16M', '-bufsize', '32M', '-profile:v', 'high', '-level', '4.2', '-r', '30', '-pix_fmt', 'yuv420p',
   '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2'];
 
 /** How a picture (card) moves: push in (default), pull out, slow pan, or still. */
@@ -254,9 +256,12 @@ export function freezeArgs(frame: string, len: number, size: Size, out: string, 
     '-filter_complex', f.join(';'), '-map', '[v]', '-map', '[a]', '-t', L, ...ENC, out];
 }
 
-export function planJoins(segs: Seg[], style: JoinStyle): Join[] {
+/** `cleanCuts`: two of your own clips next to each other are simply cut (a split stays invisible, nothing is lost to a fade). */
+export function planJoins(segs: Array<Seg & { own?: number }>, style: JoinStyle, cleanCuts = true): Join[] {
+  const mine = (s: Seg & { own?: number }) => s.kind === 'clip' && s.own !== undefined;
   const joins: Join[] = [];
   for (let i = 0; i + 1 < segs.length; i++) {
+    if (cleanCuts && mine(segs[i]) && mine(segs[i + 1])) { joins.push({ type: 'cut', d: 0 }); continue; }
     const big = segs[i + 1].film !== segs[i].film || segs[i + 1].kind === 'card' || segs[i].kind === 'card';
     const j: Join = MULTI_STYLES.includes(style as MultiStyle)
       ? joinFor(style as MultiStyle, big, i)
@@ -268,7 +273,7 @@ export function planJoins(segs: Seg[], style: JoinStyle): Join[] {
 }
 
 /** Step 2: join the intermediate files; optional quiet music under everything; 1.5 s fade-out at the end. */
-export function joinArgs(files: string[], lens: number[], joins: Join[], music: { path: string; start: number; volume: number; fadeOut?: number } | null, out: string, look: { effect?: string | null; /** fade at the end when there's no music */ fadeOut?: number; /** the video's size: every piece is made exactly this (and the same pixels / colours / sound) before joining */ size?: Size } = {}): string[] {
+export function joinArgs(files: string[], lens: number[], joins: Join[], music: { path: string; start: number; volume: number; fadeOut?: number; /** quieter between these seconds (you're talking) */ duck?: Array<[number, number]> } | null, out: string, look: { effect?: string | null; /** something still goes over it: a quick, nearly lossless copy */ draft?: boolean; /** fade at the end when there's no music */ fadeOut?: number; /** the video's size: every piece is made exactly this (and the same pixels / colours / sound) before joining */ size?: Size } = {}): string[] {
   const z = look.size || REEL;
   const args = ['-hide_banner', '-loglevel', 'error', '-y'];
   files.forEach(f => args.push('-i', f));
@@ -280,29 +285,33 @@ export function joinArgs(files: string[], lens: number[], joins: Join[], music: 
   let v = '[s0]';
   let a = '[n0]';
   let acc = lens[0];
+  const swish: string[] = [];
   for (let i = 1; i < files.length; i++) {
     const j = joins[i - 1];
     if (j.d > 0) {
-      f.push(`${v}[s${i}]xfade=transition=${j.type}:duration=${j.d}:offset=${r3(acc - j.d)}[v${i}]`);
+      const pro = transitionLook(j.type, r3(acc - j.d), j.d);
+      f.push(`${v}[s${i}]xfade=transition=${transitionDef(j.type)?.base || j.type}:duration=${j.d}:offset=${r3(acc - j.d)}${pro ? `,${pro},format=yuv420p,settb=AVTB` : ''}[v${i}]`);
       f.push(`${a}[n${i}]acrossfade=d=${j.d}[a${i}]`);
       acc += lens[i] - j.d;
     } else {
       f.push(`${v}${a}[s${i}][n${i}]concat=n=2:v=1:a=1[cv${i}][a${i}]`, `[cv${i}]settb=AVTB[v${i}]`);
       acc += lens[i];
     }
+    if (j.whoosh) { swish.push(`[w${i}]`); f.push(whooshGraph(j.d, r3(acc - lens[i]), `[w${i}]`)); }
     v = `[v${i}]`;
     a = `[a${i}]`;
   }
+  if (swish.length) { f.push(`${a}${swish.join('')}amix=inputs=${swish.length + 1}:duration=first:normalize=0[sw]`); a = '[sw]'; }
   const total = r3(acc);
   const fd = Math.min(5, Math.max(0, music?.fadeOut ?? look.fadeOut ?? 1.5));
   const fade = fd > 0 ? `afade=t=out:st=${Math.max(0, total - fd).toFixed(2)}:d=${fd}` : 'anull';
   f.push(`${v}${look.effect ? `${look.effect},` : ''}format=yuv420p[vout]`);
   if (music) {
     args.push('-stream_loop', '-1', '-ss', String(music.start), '-i', music.path);
-    f.push(`[${files.length}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${music.volume.toFixed(2)},atrim=0:${total}[mu]`);
+    f.push(`[${files.length}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${music.volume.toFixed(2)}${(music.duck || []).map(([x, y]) => `,volume=0.3:enable='between(t,${x},${y})'`).join('')},atrim=0:${total}[mu]`);
     f.push(`${a}[mu]amix=inputs=2:duration=first:normalize=0,${fade}[aout]`);
   } else f.push(`${a}${fade}[aout]`);
-  args.push('-filter_complex', f.join(';'), '-map', '[vout]', '-map', '[aout]', '-t', String(total), ...FINAL, '-movflags', '+faststart', out);
+  args.push('-filter_complex', f.join(';'), '-map', '[vout]', '-map', '[aout]', '-t', String(total), ...(look.draft ? ENC : FINAL), '-movflags', '+faststart', out);
   return args;
 }
 

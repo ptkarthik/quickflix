@@ -6,13 +6,15 @@ import { ReelsService } from './reels.service';
 import { TalkService } from './talk.service';
 import { FunService } from './fun.service';
 import { FilmTrailersService } from './film-trailers.service';
+import { MediaService } from './media.service';
+import { sendFile } from '../handoff/send-file';
 import { HandoffService } from '../handoff/handoff.service';
 import { BIG_UPLOAD, dropUploads, readUpload, toDisk } from './upload.util';
 import type { FunRender } from './fun.util';
 
 @Controller('reels')
 export class ReelsController {
-  constructor(private readonly reels: ReelsService, private readonly talk: TalkService, private readonly fun: FunService, private readonly filmTrailers: FilmTrailersService, private readonly handoff: HandoffService) {}
+  constructor(private readonly reels: ReelsService, private readonly talk: TalkService, private readonly fun: FunService, private readonly filmTrailers: FilmTrailersService, private readonly handoff: HandoffService, private readonly media: MediaService) {}
 
   /**
    * POST /reels/film-trailers (multipart): video = a film's trailer file, OR url = a Drive / Dropbox / press-kit link;
@@ -23,7 +25,7 @@ export class ReelsController {
   filmTrailerAdd(@UploadedFiles() files: { video?: Express.Multer.File[] }, @Body('url') url: string, @Body('options') options: string) {
     let o: Record<string, unknown> = {};
     try { o = JSON.parse(options || '{}'); } catch {}
-    return this.filmTrailers.add({ file: files?.video?.[0], url: url || undefined }, FilmTrailersService.cutOptions(o)).catch(e => { dropUploads(files); throw e; });
+    return this.filmTrailers.add({ file: files?.video?.[0], url: url || undefined, film: typeof o.film === 'string' ? o.film : undefined }, FilmTrailersService.cutOptions(o)).catch(e => { dropUploads(files); throw e; });
   }
 
   /** POST /reels/film-trailers/stills {title, year?, count, length} — no trailer file: official TMDB stills become a moving clip. */
@@ -48,28 +50,18 @@ export class ReelsController {
   filmTrailerFile(@Param('id') id: string, @Req() req: Request, @Res() res: Response) {
     const s = this.filmTrailers.get(id);
     if (!s) { res.status(404).json({ message: 'TRAILER_GONE' }); return; }
-    const size = fs.statSync(s.file).size;
-    const type = s.file.endsWith('.webm') ? 'video/webm' : s.file.endsWith('.mov') ? 'video/quicktime' : 'video/mp4';
-    const m = /bytes=(\d*)-(\d*)/.exec(String(req.headers.range || ''));
-    if (m) {
-      const start = m[1] ? Number(m[1]) : 0;
-      const end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
-      res.status(206).set({ 'Content-Range': `bytes ${start}-${end}/${size}`, 'Accept-Ranges': 'bytes', 'Content-Length': String(end - start + 1), 'Content-Type': type });
-      fs.createReadStream(s.file, { start, end }).pipe(res);
-    } else {
-      res.set({ 'Content-Length': String(size), 'Content-Type': type, 'Accept-Ranges': 'bytes' });
-      fs.createReadStream(s.file).pipe(res);
-    }
+    const f = this.filmTrailers.watch(id)!; // a copy browsers can play, when the original isn't
+    sendFile(req, res, f, f.endsWith('.webm') ? 'video/webm' : f.endsWith('.mov') ? 'video/quicktime' : 'video/mp4');
   }
 
   /** POST /reels/film-trailers/render (multipart): cards[] (the post's slides), outro (JPEG); options = JSON {films:[{trailerId, clips, card}], style, …}. */
   @Post('film-trailers/render')
-  @UseInterceptors(FileFieldsInterceptor([{ name: 'cards', maxCount: 40 }, { name: 'outro', maxCount: 1 }, { name: 'audio', maxCount: 1 }, { name: 'overlay', maxCount: 1 }], { limits: { fileSize: 30 * 1024 * 1024 } }))
+  @UseInterceptors(FileFieldsInterceptor([{ name: 'cards', maxCount: 40 }, { name: 'outro', maxCount: 1 }, { name: 'audio', maxCount: 1 }, { name: 'overlay', maxCount: 1 }, { name: 'pics', maxCount: 160 }], { limits: { fileSize: 30 * 1024 * 1024 } }))
   async filmTrailerRender(@UploadedFiles() files: Record<string, Express.Multer.File[] | undefined>, @Body('options') options: string, @Res({ passthrough: true }) res: Response) {
     let o: Record<string, unknown> = {};
     try { o = JSON.parse(options || '{}'); } catch {}
     const a = files?.audio?.[0];
-    const r = await this.filmTrailers.render({ cards: (files?.cards || []).map(f => f.buffer), outro: files?.outro?.[0]?.buffer || null, options: o, audio: a ? { buffer: a.buffer, name: a.originalname } : null, overlay: files?.overlay?.[0]?.buffer || null });
+    const r = await this.filmTrailers.render({ cards: (files?.cards || []).map(f => f.buffer), outro: files?.outro?.[0]?.buffer || null, options: o, audio: a ? { buffer: a.buffer, name: a.originalname } : null, overlay: files?.overlay?.[0]?.buffer || null, pics: (files?.pics || []).map(f => f.buffer), media: this.media.resolve });
     res.set({
       'Content-Type': 'video/mp4', 'Content-Disposition': 'attachment; filename="trailers-reel.mp4"',
       'X-Reel-Seconds': r.seconds.toFixed(1), 'X-Reel-Credit': r.credit ? encodeURIComponent(r.credit) : '',

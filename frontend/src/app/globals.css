@@ -128,3 +128,6 @@
     @apply font-sans;
   }
 }
+/* the Reel preview's film grain and light leak */
+@keyframes pro-grain { 0% { transform: translate(0, 0); } 25% { transform: translate(-6%, 4%); } 50% { transform: translate(5%, -7%); } 75% { transform: translate(-3%, -4%); } 100% { transform: translate(4%, 6%); } }
+@keyframes pro-leak { from { background-position: 0 0; } to { background-position: 100% 0; } }

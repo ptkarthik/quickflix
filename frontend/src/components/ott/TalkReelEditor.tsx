@@ -99,7 +99,7 @@ const TRANSITIONS = [
  * pauses and retakes are cut, the post's slide (or a clip from your trailer file) is shown while you talk about a film,
  * captions and a hook are added. Every decision is shown and can be changed before the Reel is made.
  */
-export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClips, filmTrailers: filmTrailersProp = {}, onFilmTrailers, tracks, accent = '#FACC15', handle, onResult, previewSlot }: {
+export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClips, filmTrailers: filmTrailersProp = {}, onFilmTrailers, tracks, accent = '#FACC15', handle, onResult, previewSlot, timelineSlot }: {
   renderImages: () => Promise<Blob[]>;
   /** one label per slide: the film's title on title slides, '' on others */
   slideLabels: string[];
@@ -115,6 +115,8 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
   onResult: (r: TalkResult) => void;
   /** where the live preview of the edit is drawn (the Reel maker's preview column) */
   previewSlot?: HTMLElement | null;
+  /** the dock at the bottom of the Reel window: the timeline is always there */
+  timelineSlot?: HTMLElement | null;
 }) {
   const [video, setVideo] = useState<File | null>(null);
   const videoUrl = useMemo(() => (video ? URL.createObjectURL(video) : null), [video]);
@@ -648,8 +650,14 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
     : capStyle === 'outline' ? { color: '#fff', WebkitTextStroke: '3px #000', paintOrder: 'stroke fill', textShadow: '0 4px 14px rgba(0,0,0,0.6)' }
     : { color: accent, textShadow: '0 4px 0 #000, 0 0 24px rgba(0,0,0,0.85)' };
 
+  const timeline = (
+    <TalkTimeline clips={tlClips} items={tlItems} music={tracks.find(t => t.id === trackId)?.title || ''} playhead={playhead} selected={selected}
+              onSeek={seekTo} onSelect={setSelected} onMove={onTlMove} onTrimClip={onTlTrim} />
+  );
+
   return (
     <section className="space-y-3">
+      {timelineSlot && createPortal(timeline, timelineSlot)}
       {previewSlot && createPortal(
         <TalkPreview videoUrl={videoUrl} pieces={previewPieces} captions={usedCaps} capCss={capStyleCss()} hook={hookOn ? hook : ''} moments={previewMoments}
           filmOnTop={filmOnTop} ratio={ratio} mirror={mirror} accent={accent} progress={progressOn} analysed={!!an}
@@ -838,8 +846,7 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
                 title={manual ? 'Press Analyse (not “Edit by hand”) to let the AI arrange' : 'Let the AI arrange film pictures, captions, hook and reactions again (your cuts stay)'}><Wand2 className="h-3 w-3" /> AI arrange</button>
               <button onClick={clearAll} className="rounded bg-slate-800 px-2 py-1 hover:bg-slate-700" title="Remove all film pictures, reactions and texts — arrange by hand">🧹 Clear</button>
             </div>
-            <TalkTimeline clips={tlClips} items={tlItems} music={tracks.find(t => t.id === trackId)?.title || ''} playhead={playhead} selected={selected}
-              onSeek={seekTo} onSelect={setSelected} onMove={onTlMove} onTrimClip={onTlTrim} />
+            {!timelineSlot && timeline}
 
             {/* the selected block */}
             {selClip >= 0 && segs[selClip] && (

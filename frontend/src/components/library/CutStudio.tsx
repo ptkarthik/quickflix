@@ -1,6 +1,6 @@
 'use client';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Combine, Download, FolderPlus, Loader2, Pause, Play, Scissors, Smartphone, Trash2, Upload, UserSearch, X } from 'lucide-react';
+import { Check, Clapperboard, Combine, Download, FolderPlus, Loader2, Pause, Play, Scissors, Smartphone, Trash2, Upload, UserSearch, X } from 'lucide-react';
 import { uploadLabel, uploadWithProgress } from '@/lib/upload';
 import { CutMethod, CutPerson, CutResult, CutView, OutKind, OutShape, PhonePack, call, clock, cutUrl, downloadPost, downloadUrl, errorText, fileSize } from '@/lib/library';
 import { PersonalCover } from '@/components/covers/PersonalCover';
@@ -33,7 +33,10 @@ const field = 'rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-sl
 const soft = 'flex items-center gap-1 rounded-md bg-slate-800 px-2.5 py-1.5 hover:bg-slate-700 disabled:opacity-40';
 
 /** Cut one long video or sound into pieces: choose how, check and adjust them, then scan, keep or download. */
-export function CutStudio({ id, onId, onKept, onPhone }: { id: string | null; onId: (id: string | null) => void; onKept: () => void; onPhone: () => void }) {
+/** What to do with finished videos on a Reel's timeline (refs as the timeline knows them). */
+export interface ToReel { label: string; run: (refs: string[]) => Promise<void> }
+
+export function CutStudio({ id, onId, onKept, onPhone, reel }: { id: string | null; onId: (id: string | null) => void; onKept: () => void; onPhone: () => void; reel?: ToReel }) {
   const [view, setView] = useState<CutView | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
   const [drag, setDrag] = useState(false);
@@ -96,7 +99,7 @@ export function CutStudio({ id, onId, onKept, onPhone }: { id: string | null; on
   if (view.state === 'error') {
     return <div className="space-y-3 rounded-xl border border-amber-800/60 bg-amber-950/20 p-5 text-sm text-amber-200"><p>{view.error}</p><button onClick={close} className={soft}>Choose another file</button></div>;
   }
-  return <Editor key={view.id} view={view} setView={setView} refresh={() => poll(view.id)} onClose={close} onKept={onKept} />;
+  return <Editor key={view.id} view={view} setView={setView} refresh={() => poll(view.id)} onClose={close} onKept={onKept} reel={reel} />;
 }
 
 function Working({ text, progress, note }: { text: string; progress: number; note?: string }) {
@@ -109,7 +112,7 @@ function Working({ text, progress, note }: { text: string; progress: number; not
   );
 }
 
-function Editor({ view, setView, refresh, onClose, onKept }: { view: CutView; setView: (v: CutView) => void; refresh: () => Promise<CutView>; onClose: () => void; onKept: () => void }) {
+function Editor({ view, setView, refresh, onClose, onKept, reel }: { view: CutView; setView: (v: CutView) => void; refresh: () => Promise<CutView>; onClose: () => void; onKept: () => void; reel?: ToReel }) {
   const [saved] = useState(() => readSaved(view.id));
   const [o, setO] = useState<Options>(() => saved?.o || ({ ...START, method: view.hasAudio || !view.hasVideo ? 'smart' : 'scenes', min: view.hasVideo ? 1 : 0.2 }));
   const [pieces, setPieces] = useState<P[]>([]);
@@ -356,7 +359,7 @@ function Editor({ view, setView, refresh, onClose, onKept }: { view: CutView; se
         {view.state === 'cutting' && <Working text={view.step} progress={view.progress} />}
         {view.state === 'ready' && view.step && <p className="text-xs text-amber-300">{view.step}</p>}
         {auto && facesReady && !planning && !noPeople && !on.length && <p className="text-xs text-amber-300">No moments with these settings. Lower the shortest length, or choose other moments.</p>}
-        {(view.state === 'ready' || join) && view.results.length > 0 && !(auto && facesReady && noPeople) && <Results view={view} refresh={refresh} onKept={onKept} />}
+        {(view.state === 'ready' || join) && view.results.length > 0 && !(auto && facesReady && noPeople) && <Results view={view} refresh={refresh} onKept={onKept} reel={reel} />}
       </div>
 
       {byPerson && pieces.length > 0 && (
@@ -450,7 +453,7 @@ const Wave = React.memo(function Wave({ wave }: { wave: number[] }) {
   return <svg viewBox={`0 0 ${Math.max(1, wave.length)} 100`} preserveAspectRatio="none" aria-hidden className="absolute inset-0 h-full w-full"><path d={path} stroke="#64748b" strokeWidth="0.8" /></svg>;
 });
 
-function Results({ view, refresh, onKept }: { view: CutView; refresh: () => Promise<CutView>; onKept: () => void }) {
+function Results({ view, refresh, onKept, reel }: { view: CutView; refresh: () => Promise<CutView>; onKept: () => void; reel?: ToReel }) {
   // new files start ticked
   const [off, setOff] = useState<Set<string>>(() => new Set());
   const keyOf = (r: CutResult) => r.faces?.join() || r.name;
@@ -460,6 +463,7 @@ function Results({ view, refresh, onKept }: { view: CutView; refresh: () => Prom
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const names = view.results.filter(picked).map(r => r.name);
+  const clips = view.results.filter(r => picked(r) && r.kind === 'video').map(r => `cut:${view.id}/${r.name}`);
   const act = async (what: string, f: () => Promise<void>) => { setBusy(what); setNote(null); try { await f(); } catch (e) { setNote({ ok: false, text: errorText(e) }); } finally { setBusy(null); } };
   const phone = (list: string[]) => act('phone', async () => setPack(await call<PhonePack>(`/library/cut/${view.id}/phone`, { body: { names: list } })));
   const keep = () => act('keep', async () => {
@@ -484,6 +488,7 @@ function Results({ view, refresh, onKept }: { view: CutView; refresh: () => Prom
         <span className="text-xs text-slate-400">{fileSize(total)} · {names.length} ticked</span>
         <button onClick={() => setOff(names.length === view.results.length ? new Set(view.results.map(keyOf)) : new Set())} className="text-xs text-slate-300 underline-offset-2 hover:underline">{names.length === view.results.length ? 'Untick all' : 'Tick all'}</button>
         <div className="ml-auto flex flex-wrap gap-2 text-sm font-semibold">
+          {reel && clips.length > 0 && <button onClick={() => act('reel', () => reel.run(clips))} disabled={!!busy} className="flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 text-white hover:bg-sky-500 disabled:opacity-50">{icon('reel', Clapperboard)} {reel.label}</button>}
           <button onClick={() => phone(names)} disabled={!names.length || !!busy} className="flex items-center gap-1.5 rounded-lg bg-pink-600 px-3 py-2 text-white hover:bg-pink-500 disabled:opacity-50">{icon('phone', Smartphone)} Scan to phone</button>
           <button onClick={keep} disabled={!names.length || !!busy} className="flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-white hover:bg-emerald-600 disabled:opacity-50">{icon('keep', FolderPlus)} Add to library</button>
           <button onClick={zip} disabled={!names.length || !!busy} className="flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-2 hover:bg-slate-700 disabled:opacity-50">{icon('zip', Download)} Download</button>

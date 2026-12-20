@@ -52,6 +52,10 @@ describe('mix engine: the one Reel maker\'s options', () => {
   it('takes the slide Reel\'s transitions too (one type, mixed, or plain cuts)', () => {
     expect(planJoins([card(-1), clip(0), clip(0)], 'slideleft').map(j => j.type)).toEqual(['slideleft', 'slideleft']);
     expect(planJoins([card(-1), clip(0)], 'none')[0]).toEqual({ type: 'cut', d: 0 });
+    // your own clips side by side: a plain cut, unless you want transitions there too
+    const own = { ...clip(0), own: 1 } as unknown as Seg;
+    expect(planJoins([card(-1), own, own], 'fade').map(j => j.type)).toEqual(['fade', 'cut']);
+    expect(planJoins([own, own], 'fade', false)[0].type).toBe('fade');
     expect(new Set(planJoins([clip(0), clip(0), clip(0), clip(0)], 'mixed').map(j => j.type)).size).toBeGreaterThan(1);
   });
   it('cards move as chosen; the title overlay goes on shots only', () => {

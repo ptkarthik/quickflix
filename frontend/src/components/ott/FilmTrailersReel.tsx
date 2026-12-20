@@ -10,10 +10,10 @@ import type { ImageResults } from '@/lib/postDomain';
 /** where "Find pictures" searches: one entry per title of the post (TMDB / official trailers / web — same as the post's photo picker) */
 export type PictureSource = { label: string; load: (q?: string) => Promise<ImageResults> };
 
-/** A trailer you added for one film of the post (kept by the backend for a few hours). */
+/** A trailer you added for one film of the post (files and links stay saved; film pictures a few hours). */
 export interface FilmTrailer { id: string; name: string; duration: number; clips: Clip[]; src: TrailerSrc; /** the trailer has its own sound (film pictures don't) */ hasAudio?: boolean; /** its black bars (letterbox): the picture inside them, and the trailer's size */ bars?: { w: number; h: number; x: number; y: number; srcW: number; srcH: number } | null }
 /** where a film's visuals come from: your trailer file, a link, or official stills of the film (fetched from TMDB by its title) */
-export type TrailerSrc = { file?: File; url?: string; stills?: string };
+export type TrailerSrc = { file?: File; url?: string; stills?: string; /** the film it's saved under */ film?: string };
 export type FilmTrailers = Record<string, FilmTrailer>;
 export type CutSettings = { count: number; length: number; style: string };
 
@@ -36,7 +36,7 @@ export async function addFilmTrailer(src: TrailerSrc, cut: CutSettings, onStatus
   const fd = new FormData();
   if (src.file) fd.append('video', src.file, src.file.name);
   if (src.url) fd.append('url', src.url);
-  fd.append('options', JSON.stringify(cut));
+  fd.append('options', JSON.stringify({ ...cut, film: src.film }));
   const r = await uploadWithProgress('/reels/film-trailers', fd, (f, l, t) => onStatus?.(f >= 1 ? 'Finding the best shots…' : uploadLabel(f, l, t)));
   const b = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error((b as { message?: string }).message || `Failed (${r.status})`);
@@ -72,7 +72,7 @@ export function FilmShots({ films, value, onChange, cut, onCut, trailerTitles = 
     setRowErr(e => ({ ...e, [label]: '' }));
     setLoading(l => ({ ...l, [label]: src.stills ? 'Getting the film’s stills…' : src.file ? `Uploading ${(src.file.size / 1e6).toFixed(0)} MB and finding the best shots…` : 'Downloading from the link and finding the best shots…' }));
     try {
-      const t = await addFilmTrailer(src, cut, msg => setLoading(l => ({ ...l, [label]: msg })));
+      const t = await addFilmTrailer({ ...src, film: label }, cut, msg => setLoading(l => ({ ...l, [label]: msg })));
       onChange(v => ({ ...v, [label]: t }));
     } catch (e) {
       setRowErr(x => ({ ...x, [label]: (e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message }));

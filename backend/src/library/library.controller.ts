@@ -9,6 +9,7 @@ import { HandoffService } from '../handoff/handoff.service';
 import { inboxFile } from '../handoff/inbox.store';
 import { sendFile } from '../handoff/send-file';
 import { FunService } from '../reels/fun.service';
+import { MediaService } from '../reels/media.service';
 import { BIG_UPLOAD, Upload, dropUploads, toDisk } from '../reels/upload.util';
 import { exportFolder, writeZip } from '../reels/zip.util';
 import { CutService } from './cut.service';
@@ -26,7 +27,7 @@ function fromInbox(name: string): Upload {
 /** The Library's own tools: cut a long file into pieces, and find free-to-use sounds, GIFs and videos. */
 @Controller('library')
 export class LibraryController {
-  constructor(private readonly cuts: CutService, private readonly finder: FinderService, private readonly handoff: HandoffService, private readonly fun: FunService, private readonly cutouts: CutoutService) {}
+  constructor(private readonly cuts: CutService, private readonly finder: FinderService, private readonly handoff: HandoffService, private readonly fun: FunService, private readonly cutouts: CutoutService, private readonly media: MediaService) {}
 
   /** POST /library/cutout (multipart: photo) → the mask of the person in it, as a PNG. */
   @Post('cutout')
@@ -35,15 +36,16 @@ export class LibraryController {
 
   /* ── cut a file ── */
 
-  /** POST /library/cut — file (multipart), or {item} from the library, {phone} from the phone inbox, {found} from the finder. */
+  /** POST /library/cut — file (multipart), or {item} from the library, {phone} from the phone inbox, {found} from the finder, {ref} from the Reel's tray. */
   @Post('cut')
   @UseInterceptors(FileFieldsInterceptor([{ name: 'file', maxCount: 1 }], { storage: toDisk, limits: { fileSize: BIG_UPLOAD } }))
-  async cut(@UploadedFiles() files: { file?: Express.Multer.File[] } | undefined, @Body() body: { item?: string; phone?: string; found?: string }) {
+  async cut(@UploadedFiles() files: { file?: Express.Multer.File[] } | undefined, @Body() body: { item?: string; phone?: string; found?: string; ref?: string }) {
     const f = files?.file?.[0];
     try {
       if (f) return this.cuts.create(f);
       if (body?.phone) return this.cuts.create(fromInbox(String(body.phone)));
       if (body?.found) return await this.finder.toCutter(body.found);
+      if (body?.ref) { const x = await this.media.forCutter(body.ref); return this.cuts.create(x.file, x.about); }
       if (body?.item) {
         const r = await this.fun.forRender(String(body.item));
         if (!r || r.item.kind === 'sticker') throw new BadRequestException('Only videos and sounds can be cut.');
