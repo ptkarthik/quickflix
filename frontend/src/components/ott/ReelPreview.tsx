@@ -19,7 +19,7 @@ export interface PreviewFrame {
   mediaKey?: string;
   shot?: { film: string; k: number };
   /** a trailer shot */
-  video?: { src: string; /** 0–2 */ volume?: number; start: number; end: number; fill: boolean; zoom?: number; /** for its own size */ sizeKey?: string; /** its own size ('' = the Reel's) */ size?: string; /** slow motion */ rate?: number; /** a frozen frame (never plays) */ still?: boolean;
+  video?: { src: string; /** full screen following a face: [file seconds, 0–1 across] */ follow?: Array<[number, number]>; /** 0–2 */ volume?: number; start: number; end: number; fill: boolean; zoom?: number; /** for its own size */ sizeKey?: string; /** its own size ('' = the Reel's) */ size?: string; /** slow motion */ rate?: number; /** a frozen frame (never plays) */ still?: boolean;
     /** cleaned up: what is cut off each side (fractions of the trailer: black bars, the subtitle strip), clarity */
     crop?: { t: number; b: number; l: number; r: number }; clarity?: string };
 }
@@ -93,6 +93,27 @@ export function Shot({ v, width, playing, sync, size = REEL, blurred }: { v: Non
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the functions read the clock themselves
   }, [playing, n, sync?.back, !!sync?.speed]);
+  // full screen following a face: the visible part slides along with it
+  useEffect(() => {
+    const el = ref.current;
+    const p = v.fill ? v.follow : undefined;
+    if (!el || !p?.length) { if (el) el.style.objectPosition = ''; return; }
+    const place = () => {
+      const t = el.currentTime;
+      let x = p[p.length - 1][1];
+      for (let i = 0; i < p.length - 1; i++) if (t < p[i + 1][0]) { const k = Math.max(0, Math.min(1, (t - p[i][0]) / Math.max(0.01, p[i + 1][0] - p[i][0]))); x = p[i][1] + (p[i + 1][1] - p[i][1]) * k; break; }
+      // object-position: 0% = left edge shown … 100% = right edge; keep the face in the middle where it can be
+      const vw = el.videoWidth, vh = el.videoHeight;
+      if (!vw || !vh) return;
+      const shown = (size.w / size.h) * vh / vw;
+      const left = Math.max(0, Math.min(1 - shown, x - shown / 2));
+      el.style.objectPosition = `${shown >= 1 ? 50 : (left / (1 - shown)) * 100}% 50%`;
+    };
+    const id = setInterval(place, 50);
+    el.addEventListener('seeked', place);
+    place();
+    return () => { clearInterval(id); el.removeEventListener('seeked', place); };
+  }, [v.fill, v.follow, width, size.w, size.h]);
   const h = (size.h * width) / size.w;
   // the trailer's own shape (once its size is known) — needed to show the cleaned-up picture: black bars trimmed, the
   // subtitle strip cut off (as the made Reel does)

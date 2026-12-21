@@ -18,6 +18,10 @@ export class MediaController {
   @Get('file')
   async file(@Query('ref') ref: string, @Req() req: Request, @Res() res: Response) { const f = await this.media.file(ref); sendFile(req, res, f.path, f.type); }
 
+  /** GET /reel-media/wave?ref=&start=&end=&n= — how loud it is along the way (0–1), for the timeline's sound waves. */
+  @Get('wave')
+  wave(@Query() q: Record<string, string>) { return this.media.wave(q.ref || '', Number(q.start) || 0, Number(q.end) || 0, Number(q.n) || 100); }
+
   @Get('thumb')
   async thumb(@Query('ref') ref: string, @Query('t') t: string, @Req() req: Request, @Res() res: Response) { sendFile(req, res, await this.media.thumb(ref, Number(t)), 'image/jpeg'); }
 

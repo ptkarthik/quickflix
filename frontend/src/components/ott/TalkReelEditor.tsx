@@ -1188,7 +1188,7 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
           </label>
           <button onClick={make} disabled={!!busy || !kept.length || keptSeconds > 120}
             className="flex items-center gap-2 rounded-lg bg-pink-600 hover:bg-pink-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold text-white">
-            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />} Make / export the Reel
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />} Put it on the timeline
           </button>
         </>
       )}

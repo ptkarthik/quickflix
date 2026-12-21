@@ -1,6 +1,6 @@
 'use client';
 import React, { useEffect, useMemo, useState } from 'react';
-import { LOOKS, gradeOf, moves, poseAt, stagesOf, type EffectUse, type Fx, type Grade } from '@/lib/pro-core';
+import { LOOKS, bandMatrix, gradeOf, moves, poseAt, stagesOf, type EffectUse, type Fx, type Grade } from '@/lib/pro-core';
 import { useClock, type Clock } from '@/lib/reelTimeline';
 
 /* The editing tools as the preview shows them: the same numbers the video is made with (lib/pro-core). */
@@ -8,11 +8,12 @@ import { useClock, type Clock } from '@/lib/reelTimeline';
 /** An SVG filter with exactly the colours of the finished video: curves, matrix, curves. */
 export function GradeFilter({ id, g, lut }: { id: string; g: Grade | null; /** your colour table's nearest matrix */ lut?: number[] | null }) {
   const s = useMemo(() => (g ? stagesOf(g) : null), [g]);
+  const bm = useMemo(() => bandMatrix(g?.bands), [g]);
   const row = (t: number[]) => t.map(v => v.toFixed(4)).join(' ');
   const curves = (t: number[][]) => <feComponentTransfer><feFuncR type="table" tableValues={row(t[0])} /><feFuncG type="table" tableValues={row(t[1])} /><feFuncB type="table" tableValues={row(t[2])} /></feComponentTransfer>;
   return (
     <filter id={id} colorInterpolationFilters="sRGB" x="0" y="0" width="100%" height="100%">
-      {s && <>{curves(s.pre)}<feColorMatrix type="matrix" values={[0, 1, 2].map(r => `${s.matrix.slice(r * 3, r * 3 + 3).map(v => v.toFixed(4)).join(' ')} 0 0`).join(' ') + ' 0 0 0 1 0'} />{curves(s.post)}</>}
+      {s && <>{curves(s.pre)}<feColorMatrix type="matrix" values={[0, 1, 2].map(r => `${s.matrix.slice(r * 3, r * 3 + 3).map(v => v.toFixed(4)).join(' ')} 0 0`).join(' ') + ' 0 0 0 1 0'} />{curves(s.post)}{bm && <feColorMatrix type="matrix" values={[0, 1, 2].map(r => `${bm.slice(r * 4, r * 4 + 3).join(' ')} 0 ${bm[r * 4 + 3]}`).join(' ') + ' 0 0 0 1 0'} />}</>}
       {lut && <feColorMatrix type="matrix" values={[0, 1, 2].map(r => `${lut.slice(r * 4, r * 4 + 3).join(' ')} 0 ${lut[r * 4 + 3]}`).join(' ') + ' 0 0 0 1 0'} />}
       {!s && !lut && <feOffset />}
     </filter>

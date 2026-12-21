@@ -1,7 +1,7 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- local pictures */
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { BLENDS, SHAPES, sourceAt, type Fx, type Join } from '@/lib/pro-core';
+import { BLENDS, shapeCss, sourceAt, type Fx, type Join } from '@/lib/pro-core';
 import { boxOf, itemThumb, layerSource, mediaUrl, textStates, useClock, type Clock, type Layer, type TextState } from '@/lib/reelTimeline';
 import { FxWrap, transitionView } from './ProView';
 import { Scaled, Shot, type FrameSize, type PreviewFrame } from './ReelPreview';
@@ -107,7 +107,7 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
   const item = (l: Layer) => {
     const b = boxOf(l, size);
     const whole = l.kind === 'text';
-    const clip = SHAPES.find(s => s.id === (l.round ? 'circle' : l.fx?.shape))?.css;
+    const clip = shapeCss(l.round ? 'circle' : l.fx?.shape, l.fx?.draw);
     const bd = l.fx?.border && !l.fx.chroma && l.kind === 'video' ? (l.fx.border * w) / 1080 : 0;
     return (
       <div key={l.id} onClick={e => e.stopPropagation()}

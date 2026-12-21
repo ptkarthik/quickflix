@@ -72,6 +72,8 @@ function effect(e: EffectUse, a: string, b: string, u: string, { w, h }: Size): 
   switch (e.id) {
     case 'blur': return one(`gblur=sigma=${r3(1 + 34 * k * (w / 1080))}`);
     case 'sharpen': return one(`unsharp=5:5:${r3(2.2 * k)}:5:5:0`);
+    // steadier: follows the shake and moves the other way, a little bigger so the edges stay hidden
+    case 'steady': { const z = 1 + 0.08 * k; const r = 16 * Math.max(1, Math.min(4, Math.round(1 + 3 * k))); return one(`deshake=rx=${r}:ry=${r}:edge=clamp:blocksize=16:contrast=100,scale=${even(w * z)}:${even(h * z)},crop=${w}:${h}`); }
     case 'denoise': return one(`hqdn3d=${r3(8 * k)}:${r3(6 * k)}:${r3(10 * k)}:${r3(8 * k)}`);
     case 'glow': return mix(`gblur=sigma=${px(50)}`, 'screen', 0.75 * k);
     case 'dream': return mix(`gblur=sigma=${px(36)}`, 'lighten', 0.9 * k);
@@ -122,14 +124,26 @@ export function lookGraph(fx: Fx | null | undefined, a: string, b: string, files
   return out;
 }
 export const changesPicture = (fx?: Fx | null) => !!fx && !!(fx.flipH || fx.flipV || fx.lut || fx.effects?.length || gradeOf(fx) || moves(fx) || (fx.opacity ?? 1) < 1);
-export const changesSound = (fx?: Fx | null) => !!fx && !!(fx.voice || fx.fadeIn || fx.fadeOut || fx.pan);
+export const changesSound = (fx?: Fx | null) => !!fx && !!(fx.voice || fx.fadeIn || fx.fadeOut || fx.pan || fx.eq || fx.comp || fx.reverb || fx.pitch);
 
 /** Voice, left / right and fades for a sound that lasts `len` (starts with a comma, or is empty). */
+/** the sound studio: equalizer, compressor, pitch (the length stays), room */
+export function studioChain(fx: Fx): string {
+  const out: string[] = [];
+  const [lo, mid, hi] = fx.eq || [0, 0, 0];
+  if (lo) out.push(`equalizer=f=110:t=q:w=0.8:g=${lo}`);
+  if (mid) out.push(`equalizer=f=1400:t=q:w=1:g=${mid}`);
+  if (hi) out.push(`equalizer=f=7500:t=q:w=0.8:g=${hi}`);
+  if (fx.comp) { const k = fx.comp / 100; out.push(`acompressor=threshold=${r3(-8 - 22 * k)}dB:ratio=${r3(1.5 + 6.5 * k)}:attack=8:release=140:makeup=${r3(1 + 2.5 * k)}`); }
+  if (fx.pitch) out.push(`rubberband=pitch=${Math.pow(2, fx.pitch / 12).toFixed(4)}:formant=preserved`);
+  if (fx.reverb) { const k = fx.reverb / 100; out.push(`aecho=0.85:${r3(0.9 - 0.25 * k)}:${[43, 71, 109, 157, 211].join('|')}:${[0.5, 0.42, 0.35, 0.27, 0.2].map(d => r3(d * k)).join('|')}`); }
+  return out.length ? `${out.join(',')},aresample=48000` : '';
+}
 export function soundChain(fx: Fx | null | undefined, len: number): string {
   if (!fx) return '';
   const v = VOICES.find(x => x.id === fx.voice)?.af;
   const p = fx.pan || 0;
-  return [v && `${v},aresample=48000`, p && `pan=stereo|c0=${r3(Math.min(1, 1 - p))}*c0|c1=${r3(Math.min(1, 1 + p))}*c1`,
+  return [v && `${v},aresample=48000`, studioChain(fx), p && `pan=stereo|c0=${r3(Math.min(1, 1 - p))}*c0|c1=${r3(Math.min(1, 1 + p))}*c1`,
     fx.fadeIn && `afade=t=in:d=${r3(Math.min(fx.fadeIn, len))}`, fx.fadeOut && `afade=t=out:st=${r3(Math.max(0, len - fx.fadeOut))}:d=${r3(Math.min(fx.fadeOut, len))}`].filter(Boolean).map(x => `,${x as string}`).join('');
 }
 
@@ -173,9 +187,9 @@ export function poseGraph(fx: Fx | null | undefined, a: string, base: string, b:
 }
 
 /** White where the shape is (a still mask, w×h, `len` seconds). null = the whole picture. */
-export function maskGraph(shape: string | undefined, b: string, w: number, h: number, len: number): string | null {
+export function maskGraph(shape: string | undefined, b: string, w: number, h: number, len: number, draw?: Array<[number, number]>): string | null {
   if (!shape || !SHAPES.some(s => s.id === shape)) return null;
-  const poly = polygonOf(shape);
+  const poly = shape === 'drawn' && draw && draw.length >= 3 ? draw : polygonOf(shape);
   const inside = shape === 'circle' ? 'lte(pow((X-W/2)/(W/2),2)+pow((Y-H/2)/(H/2),2),1)'
     : shape === 'round' ? 'lte(hypot(max(0,abs(X-W/2)-0.38*W)/(0.12*W),max(0,abs(Y-H/2)-0.38*H)/(0.12*H)),1)'
       : `mod(${poly.map(([x0, y0], i) => { const [x1, y1] = poly[(i + 1) % poly.length]; return Math.abs(y1 - y0) < 1e-6 ? '0' : `not(eq(gt(${r4(y0)}*H,Y),gt(${r4(y1)}*H,Y)))*lt(X,((${r4((x1 - x0) / (y1 - y0))})*(Y/H-${r4(y0)})+${r4(x0)})*W)`; }).join('+')},2)`;

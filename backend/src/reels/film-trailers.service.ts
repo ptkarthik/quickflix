@@ -22,10 +22,16 @@ import { CAPTION_LANGUAGES, CAPTION_PROMPT, mergeCaption, readLines, splitCaptio
 import { Upload, placeUpload } from './upload.util';
 import { layerArgs, placeLayers, readLayers, type ReadyLayer } from './layers.util';
 import { filmFromFile } from './media.util';
+import { Make, Stop, firstThatWorks, fpsOf, inParallel, sideBySide, versions } from './encode.util';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const FFMPEG: string | null = (() => { try { return require('ffmpeg-static'); } catch { return null; } })();
 const KEEP_MS = 6 * 3600_000;
+/** a face path for a clip ([file seconds, 0–1]) → seconds into the clip */
+const readFollow = (v: unknown, start: number): Array<[number, number]> | undefined => {
+  const p = (Array.isArray(v) ? v : []).slice(0, 400).filter((x): x is [number, number] => Array.isArray(x) && Number.isFinite(x[0]) && Number.isFinite(x[1])).map(([t, x]): [number, number] => [Math.max(0, t - start), Math.min(1, Math.max(0, x))]);
+  return p.length ? p : undefined;
+};
 const MAX_SECONDS = 90;
 /** trailers you add and your own videos stay here until you remove them (never in git) */
 const SAVED = path.join(process.cwd(), 'data', 'library', 'trailers');
@@ -53,6 +59,10 @@ export class FilmTrailersService {
   private readonly logger = new Logger(FilmTrailersService.name);
   private store = new Map<string, Stored>();
   private busy = 0;
+  /** the Reel being made waits for this one before it */
+  private turn: Promise<void> = Promise.resolve();
+  private readonly waiting = new Set<Stop>();
+  private now: { step: string; done: number; total: number } | null = null;
 
   constructor(private readonly reels: ReelsService, private readonly ai: OttAiService) {
     fs.mkdirSync(SAVED, { recursive: true });
@@ -141,7 +151,14 @@ export class FilmTrailersService {
   }
 
   /** `cwd` = the work folder: colour tables are found there, and a very long filter goes into a file (Windows allows 32 000 letters) */
-  private ffmpeg(list: string[], timeoutMs: number, what: string, cwd?: string) {
+  /** `make`: the Reel's size, frame rate and stop button — the command then runs on the graphics card when it can */
+  private async ffmpeg(list: string[], timeoutMs: number, what: string, cwd?: string, make?: Make) {
+    if (!make) return this.ffmpegOnce(list, timeoutMs, what, cwd);
+    const v = versions(FFMPEG!, list, timeoutMs, make);
+    return firstThatWorks(v.list, make.stop, a => this.ffmpegOnce(a, v.limit, what, cwd, make.stop));
+  }
+
+  private ffmpegOnce(list: string[], timeoutMs: number, what: string, cwd?: string, stop?: Stop) {
     const args = [...list];
     const at = args.indexOf('-filter_complex');
     if (cwd && at >= 0 && args[at + 1].length > 4000) {
@@ -150,7 +167,10 @@ export class FilmTrailersService {
       args.splice(at, 2, '-filter_complex_script', name);
     }
     return new Promise<string>((resolve, reject) => {
+      if (stop?.stopped) { reject(new ServiceUnavailableException('Stopped.')); return; }
       const p = spawn(FFMPEG!, args, { windowsHide: true, cwd });
+      const off = stop?.add(() => p.kill('SIGKILL'));
+      p.on('close', () => off?.());
       const err: string[] = [];
       p.stderr.on('data', d => err.push(d.toString()));
       const timer = setTimeout(() => { p.kill('SIGKILL'); reject(new ServiceUnavailableException(`${what} took too long.`)); }, timeoutMs);
@@ -159,6 +179,7 @@ export class FilmTrailersService {
         clearTimeout(timer);
         const out = err.join('');
         if (code === 0) return resolve(out);
+        if (stop?.stopped) return reject(new ServiceUnavailableException('Stopped.'));
         this.logger.warn(`[Trailers] ffmpeg failed (${what}): ${out.slice(-700)}`);
         const lines = out.split(/\r?\n/).filter(Boolean);
         const why = [...lines].reverse().find(l => !/^(Error while |Conversion failed|Error (re)?initializing filters|Failed to inject frame)/i.test(l.trim()) && /(do not match|invalid|error|failed|not found|unable|cannot|too big|no such)/i.test(l)) || lines.pop() || String(code);
@@ -631,9 +652,30 @@ export class FilmTrailersService {
   }
 
   /** The Reel: per film (in order) an optional title card (its slide) + its shots, joined with the chosen transitions. */
-  async render(input: { cards: Buffer[]; outro?: Buffer | null; options: Record<string, unknown>; /** your music file */ audio?: { buffer: Buffer; name: string } | null; /** title & handle over the shots (PNG) */ overlay?: Buffer | null; /** pictures of texts laid over the Reel */ pics?: Buffer[]; /** finds the files the timeline points at */ media?: ResolveMedia }): Promise<{ mp4: Buffer; seconds: number; credit: string | null; coverAt: number | null }> {
+  async render(input: { cards: Buffer[]; outro?: Buffer | null; options: Record<string, unknown>; /** your music file */ audio?: { buffer: Buffer; name: string } | null; /** title & handle over the shots (PNG) */ overlay?: Buffer | null; /** pictures of texts laid over the Reel */ pics?: Buffer[]; /** finds the files the timeline points at */ media?: ResolveMedia; /** a stop button of its own (the render queue) */ stop?: Stop }): Promise<{ mp4: Buffer; seconds: number; credit: string | null; coverAt: number | null }> {
     if (!FFMPEG) throw new ServiceUnavailableException('ffmpeg is not installed.');
-    if (this.busy >= 1) throw new ServiceUnavailableException('A trailer Reel is already being made — try again in a moment.');
+    // one Reel at a time (they use the whole computer): the next waits its turn
+    const turn = this.turn;
+    let free!: () => void;
+    this.turn = new Promise<void>(ok => (free = ok));
+    const stop = input.stop || new Stop();
+    this.waiting.add(stop);
+    try {
+      await turn;
+      if (stop.stopped) throw new ServiceUnavailableException('Stopped.');
+      return await this.renderNow(input, stop);
+    } finally { this.waiting.delete(stop); free(); }
+  }
+
+  /** a music library track's file (for its sound wave) */
+  trackFile(id: string) { return this.reels.trackFile(id); }
+
+  /** Stop every Reel being made or waiting (the Reel maker's Stop button). */
+  stopAll() { const n = this.waiting.size; this.waiting.forEach(s => s.stop()); return { stopped: n }; }
+  /** what's being made right now, for the Reel maker's progress line */
+  progress() { return this.now; }
+
+  private async renderNow(input: Parameters<FilmTrailersService['render']>[0], stop: Stop): Promise<{ mp4: Buffer; seconds: number; credit: string | null; coverAt: number | null }> {
     const o = input.options || {};
     // a style preset (smooth / punchy / …) or any of the slide Reel's transitions (fade, slideleft, mixed, none…)
     const style: JoinStyle = isJoinStyle(o.transition) ? o.transition : isJoinStyle(o.style) ? o.style : 'smooth';
@@ -644,6 +686,7 @@ export class FilmTrailersService {
     const framing = o.framing === 'fill' ? 'fill' : 'fit';
     /** the video's shape (9:16 Reel unless you chose another) */
     const size = sizeOf(o.shape);
+    const make: Make = { size, fps: fpsOf(o.fps), stop };
     const cardSeconds = clamp(o.cardSeconds, 1, 15, 1.6);
     const audio = ['trailer', 'music', 'mix', 'none'].includes(o.audio as string) ? (o.audio as string) : 'trailer';
     const trailerVolume = audio === 'music' || audio === 'none' ? 0 : clamp(o.trailerVolume, 0, 1.5, audio === 'mix' ? 0.5 : 0.8);
@@ -688,7 +731,7 @@ export class FilmTrailersService {
           const end = clamp(x.end, 0, m.duration, m.duration);
           if (end - start < 0.1) continue;
           const own = x.size === 'fill' ? 'fill' : clamp(x.size, 1, 3, 1);
-          segs.push({ kind: 'clip', file: m.path, start, len: playLen(start, end, fx), end, hasAudio: m.hasAudio && !fx?.still, film: -10 - segs.length, size: own, bars: m.bars, src: m.size, own: clamp(x.volume, 0, 2, 1), duck: x.duck === true && m.hasAudio && x.volume !== 0 });
+          segs.push({ kind: 'clip', file: m.path, start, len: playLen(start, end, fx), end, hasAudio: m.hasAudio && !fx?.still, film: -10 - segs.length, size: own, bars: m.bars, src: m.size, own: clamp(x.volume, 0, 2, 1), duck: x.duck === true && m.hasAudio && x.volume !== 0, follow: own === 'fill' && !changesTime(fx) ? readFollow(x.follow, start) : undefined });
         } else if (Number.isInteger(x?.film) && films[x.film as number]) {
           const only = Array.isArray(x.shots) ? (x.shots as unknown[]).filter((k): k is number => Number.isInteger(k)) : undefined;
           shotsOf(films[x.film as number], x.film as number, only);
@@ -726,39 +769,49 @@ export class FilmTrailersService {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ftrr-'));
     this.busy++;
     try {
-      const files: string[] = [];
       const fxFiles = new FxFiles(dir, lutFile);
       let overlay: string | null = null;
       if (input.overlay?.length) { overlay = path.join(dir, 'overlay.png'); fs.writeFileSync(overlay, input.overlay); }
       let cardNo = 0;
+      const motionOf = segs.map(s => (s.kind === 'card' && s.freezeOf === undefined ? cardMotion(cardNo++) : undefined));
+      const files: string[] = [];
+      let done = 0;
+      const step = (what: string) => { this.now = { step: what, done, total: segs.length + 2 }; };
+      step('Making the pieces');
       // slides between shots keep the trailer's sound going (unless you turned it off)
       const beds = o.carrySound === false ? segs.map(() => null) : soundBeds(segs.map(s => (s.own === undefined ? s : { ...s, hasAudio: false }))); // your own video never talks on under the next slide
-      for (let i = 0; i < segs.length; i++) {
+      // every piece is its own job: several at a time (freeze frames need the shot before them, so they come after)
+      const piece = async (i: number) => {
         const s = segs[i];
         const out = path.join(dir, `s${String(i).padStart(3, '0')}.mp4`);
         if (s.kind === 'card' && s.freezeOf !== undefined && files[s.freezeOf]) {
           // the finale's freeze frame: the last frame of the shot before it (already framed), pushed in, with a hit
           const frame = path.join(dir, `freeze${i}.jpg`);
-          await this.ffmpeg(['-hide_banner', '-loglevel', 'error', '-y', '-sseof', '-0.1', '-i', files[s.freezeOf], '-frames:v', '1', '-q:v', '2', '-update', '1', frame], 60000, 'Freeze frame');
-          await this.ffmpeg(freezeArgs(frame, s.len, size, out, audio === 'none' ? 0 : 0.7), 120000, 'Freeze frame');
-          files.push(out);
-          continue;
+          await this.ffmpeg(['-hide_banner', '-loglevel', 'error', '-y', '-sseof', '-0.1', '-i', files[s.freezeOf], '-frames:v', '1', '-q:v', '2', '-update', '1', frame], 60000, 'Freeze frame', undefined, { stop });
+          await this.ffmpeg(freezeArgs(frame, s.len, size, out, audio === 'none' ? 0 : 0.7), 120000, 'Freeze frame', undefined, make);
+          files[i] = out;
+          return;
         }
         if (s.kind === 'card') { s.file = path.join(dir, `card${i}.jpg`); fs.writeFileSync(s.file, s.buf!); }
         const own = s.kind === 'clip' ? s.size : undefined;
         if (s.kind === 'clip' && s.own !== undefined && s.fx && changesTime(s.fx)) {
           // faster, slower, backwards or frozen: that part of the file made first, then used like any clip
           const t = timeSteps(s.file, s.start, s.end ?? s.start + s.len, s.hasAudio, s.fx, dir, `t${i}`);
-          for (const a of t.steps) await this.ffmpeg(a, 600000, `Speed of clip ${i + 1}`, dir);
+          for (const a of t.steps) await this.ffmpeg(a, 600000, `Speed of clip ${i + 1}`, dir, make);
           Object.assign(s, { file: t.file, start: 0, hasAudio: t.hasAudio });
         }
-        await this.ffmpeg(segArgs(s, own === 'fill' ? 'fill' : own ? 'fit' : framing, s.own ?? trailerVolume, out, { overlay: s.own === undefined ? overlay : null, motion: s.kind === 'card' ? cardMotion(cardNo++) : undefined, bed: beds[i], size, zoom: typeof own === 'number' ? own : clamp(o.shotZoom, 1, 3, 1), trimBars: o.trimBars !== false, subs: s.own !== undefined ? 0 : clamp(o.subs, 0, 0.3, 0), clarity: isClarity(o.clarity) ? o.clarity : 'off' }), 180000, s.kind === 'card' ? `Title card ${i + 1}` : `Shot ${i + 1}`);
+        await this.ffmpeg(segArgs(s, own === 'fill' ? 'fill' : own ? 'fit' : framing, s.own ?? trailerVolume, out, { overlay: s.own === undefined ? overlay : null, motion: motionOf[i], bed: beds[i], size, zoom: typeof own === 'number' ? own : clamp(o.shotZoom, 1, 3, 1), trimBars: o.trimBars !== false, subs: s.own !== undefined ? 0 : clamp(o.subs, 0, 0.3, 0), clarity: isClarity(o.clarity) ? o.clarity : 'off' }), 180000, s.kind === 'card' ? `Title card ${i + 1}` : `Shot ${i + 1}`);
         if (s.fx && (changesPicture(s.fx) || changesSound(s.fx))) {
           const styled = path.join(dir, `x${String(i).padStart(3, '0')}.mp4`);
-          await this.ffmpeg(pieceArgs(out, s.len, s.fx, fxFiles, size, styled), Math.max(240000, s.len * 60000), `The look of piece ${i + 1}`, dir);
-          files.push(styled);
-        } else files.push(out);
-      }
+          await this.ffmpeg(pieceArgs(out, s.len, s.fx, fxFiles, size, styled), Math.max(240000, s.len * 60000), `The look of piece ${i + 1}`, dir, make);
+          files[i] = styled;
+        } else files[i] = out;
+        done++;
+        step(`Made ${done} of ${segs.length} pieces`);
+      };
+      const later = segs.map((s, i) => i).filter(i => segs[i].kind === 'card' && segs[i].freezeOf !== undefined);
+      await inParallel(segs.map((_, i) => i).filter(i => !later.includes(i)), sideBySide(), piece);
+      for (const i of later) await piece(i);
       let music: { path: string; start: number; volume: number; fadeOut: number; duck?: Array<[number, number]> } | null = null;
       let credit: string | null = null;
       const musicLook = { start: clamp(o.audioStart, 0, 600, 0), volume: clamp(o.musicVolume, 0, 1.5, audio === 'mix' ? 0.25 : 0.6), fadeOut: clamp(o.fadeOut, 0, 5, 1.5) };
@@ -779,14 +832,15 @@ export class FilmTrailersService {
         let t = 0;
         music.duck = segs.flatMap((s, i): Array<[number, number]> => { const at = t; t = Math.round((t + s.len - (joins[i]?.d || 0)) * 1000) / 1000; return s.duck ? [[at, Math.round((at + s.len) * 1000) / 1000]] : []; });
       }
+      step('Joining the pieces');
       try {
-        await this.ffmpeg(joinArgs(files, segs.map(s => s.len), joins, music, out, { effect, fadeOut: musicLook.fadeOut, size, draft: layers.length > 0 || !!master }), Math.max(240000, seconds * 12000), 'Joining the shots', dir);
+        await this.ffmpeg(joinArgs(files, segs.map(s => s.len), joins, music, out, { effect, fadeOut: musicLook.fadeOut, size, draft: layers.length > 0 || !!master }), Math.max(240000, seconds * 12000), 'Joining the shots', dir, make);
       } catch (e) {
         // the transitions couldn't be joined: the same Reel with plain cuts rather than no Reel
         this.logger.warn(`[Trailers] joining with transitions failed — trying plain cuts: ${(e as Error).message}`);
         joinsUsed = joins.map(() => ({ type: 'cut', d: 0 }));
         reelSeconds = multiSeconds(segs.map(s => s.len), joinsUsed);
-        await this.ffmpeg(joinArgs(files, segs.map(s => s.len), joinsUsed, music, out, { effect, fadeOut: musicLook.fadeOut, size, draft: layers.length > 0 || !!master }), Math.max(240000, seconds * 12000), 'Joining the shots', dir);
+        await this.ffmpeg(joinArgs(files, segs.map(s => s.len), joinsUsed, music, out, { effect, fadeOut: musicLook.fadeOut, size, draft: layers.length > 0 || !!master }), Math.max(240000, seconds * 12000), 'Joining the shots', dir, make);
       }
       let final = out;
       const placed = placeLayers(layers, segs.map(s => s.len), joinsUsed.map((j, i) => (o.timebase === 'reel' ? (joins[i].d ? j.d - joins[i].d : 0) : j.d)), reelSeconds);
@@ -800,13 +854,14 @@ export class FilmTrailersService {
           const src = l.fx.still ? 0.2 : l.len / (playLen(0, 1, l.fx) || 1);
           if (isSound) { l.fx = { ...l.fx, speed: undefined, ramp: undefined, reverse: undefined, still: undefined }; continue; }
           const t = timeSteps(l.file, l.start, l.start + src, l.hasAudio, l.fx.still ? { ...l.fx, still: l.len } : l.fx, dir, `lt${i}`);
-          for (const a of t.steps) await this.ffmpeg(a, 600000, `Speed of “on top” ${i + 1}`, dir);
+          for (const a of t.steps) await this.ffmpeg(a, 600000, `Speed of “on top” ${i + 1}`, dir, make);
           Object.assign(l, { file: t.file, start: 0, hasAudio: t.hasAudio });
         }
+        step('Adding what lies on top');
         final = path.join(dir, 'with-layers.mp4');
         // texts last (over the Reel's look), everything else in your order
         const order = [...placed.filter(l => l.pic === undefined), ...placed.filter(l => l.pic !== undefined)];
-        await this.ffmpeg(layerArgs(out, order, size, reelSeconds, final, { files: fxFiles, master }), Math.max(300000, reelSeconds * 30000), 'Adding what lies on top', dir);
+        await this.ffmpeg(layerArgs(out, order, size, reelSeconds, final, { files: fxFiles, master }), Math.max(300000, reelSeconds * 30000), 'Adding what lies on top', dir, make);
       }
       const mp4 = fs.readFileSync(final);
       if (credits.size) credit = [credit, ...credits].filter(Boolean).join('\n');
@@ -816,6 +871,7 @@ export class FilmTrailersService {
       return { mp4, seconds: reelSeconds, credit, coverAt };
     } finally {
       this.busy--;
+      this.now = null;
       fs.rm(dir, { recursive: true, force: true }, () => null);
     }
   }

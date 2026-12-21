@@ -1,6 +1,7 @@
 'use client';
 import React, { useState } from 'react';
 import { Loader2, Sparkles, WandSparkles, X } from 'lucide-react';
+import { ToolBtn } from './ReelTool';
 import { call, errorText } from '@/lib/library';
 import { sameFilm, type MediaItem, type MediaList } from '@/lib/reelTimeline';
 import { STYLES, quickCut, stepText, styleSteps, type AiPiece, type EditStep } from '@/lib/reelAi';
@@ -32,7 +33,7 @@ export function StepPick({ idea, pieces, busy, onApply, onClose }: { idea: Idea;
 export const doneText = (n: number, of: number) => (n === of ? `${n} change${n === 1 ? '' : 's'} made. Change any of them on the timeline, or press Undo.` : `${n} of ${of} changes made. The rest would have changed what you set yourself, or had nothing to work on.`);
 
 /** The AI (or a ready-made style) suggests; you tick; it lands on the timeline as normal blocks you can change. */
-export function ReelAi({ title, films, pieces, texts, total, moods, onApply }: {
+export function ReelAi({ title, films, pieces, texts, total, moods, onApply, hasMusic, onVoice }: {
   title: string;
   films: string[];
   pieces: AiPiece[];
@@ -40,8 +41,16 @@ export function ReelAi({ title, films, pieces, texts, total, moods, onApply }: {
   total: number;
   moods: string[];
   /** `keep` = what you set yourself stays; gives back how many steps were done */
-  onApply: (steps: EditStep[], offers: MediaItem[], keep: boolean) => Promise<number> | number;
+  onApply: (steps: EditStep[], offers: MediaItem[], keep: boolean) => Promise<number | { n: number; notes: string[] }> | number;
+  hasMusic?: boolean;
+  /** a voice-over is made: it goes on the Sounds row at the white line */
+  onVoice?: (item: MediaItem) => void;
 }) {
+  const [say, setSay] = useState('');
+  const [voice, setVoice] = useState('warm');
+  const [mood, setMood] = useState('');
+  const [secs, setSecs] = useState(() => Math.max(5, Math.min(90, Math.round(total) || 30)));
+  const [lang, setLang] = useState('Tamil');
   const [wish, setWish] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -76,9 +85,14 @@ export function ReelAi({ title, films, pieces, texts, total, moods, onApply }: {
     show('The best moments of your videos, taking turns.', steps, offers);
   });
   const apply = (steps: EditStep[], keep: boolean) => run('apply', async () => {
-    const n = await onApply(steps, idea!.offers, keep);
+    const r = await onApply(steps, idea?.offers || [], keep);
     setIdea(null);
-    setDone(doneText(n, steps.length));
+    setDone(typeof r === 'number' ? doneText(r, steps.length) : `${doneText(r.n, steps.length)} ${r.notes.join(' ')}`);
+  });
+  /** one job, straight away (Undo takes it back) */
+  const job = (s: EditStep, what: string) => run(what, async () => {
+    const r = await onApply([s], [], true);
+    setDone(typeof r === 'number' ? doneText(r, 1) : r.notes.join(' '));
   });
 
   return (
@@ -99,8 +113,35 @@ export function ReelAi({ title, films, pieces, texts, total, moods, onApply }: {
         )}
       </section>
       <section className="space-y-1.5">
+        <div className="font-semibold text-slate-200">One-click jobs</div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="flex items-center gap-1"><button onClick={() => job({ do: 'length', amount: secs, why: '' }, 'length')} disabled={!!busy || !pieces.length} className={btn}>{busy === 'length' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Make it</button>
+            <input type="number" min={5} max={90} value={secs} onChange={e => setSecs(Math.max(5, Math.min(90, Number(e.target.value) || 30)))} aria-label="Seconds" className="w-14 rounded-md border border-slate-700 bg-slate-950 px-1.5 py-1" /> s</span>
+          <span className="flex items-center gap-1"><button onClick={() => job({ do: 'subtitles', value: lang, why: '' }, 'subtitles')} disabled={!!busy || !pieces.length} className={btn}>{busy === 'subtitles' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Subtitles in</button>
+            <select value={lang} onChange={e => setLang(e.target.value)} aria-label="Subtitle language" className="rounded-md border border-slate-700 bg-slate-950 px-1.5 py-1">{['Tamil', 'English', 'Hindi', 'Telugu', 'Malayalam', 'Kannada'].map(l => <option key={l}>{l}</option>)}</select></span>
+          <button onClick={() => job({ do: 'beats', why: '' }, 'beats')} disabled={!!busy || !pieces.length || !hasMusic} title={hasMusic ? '' : 'Pick music first'} className={btn}>{busy === 'beats' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Cut to the beat</button>
+          <button onClick={() => job({ do: 'fillers', why: '' }, 'fillers')} disabled={!!busy || !pieces.length} className={btn}>{busy === 'fillers' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Take out “um” and “ah”</button>
+          <button onClick={() => job({ do: 'reframe', why: '' }, 'reframe')} disabled={!!busy || !pieces.length} title="Wide videos fill the tall frame; the frame follows the person’s face" className={btn}>{busy === 'reframe' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Fill the frame, follow the face</button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button onClick={() => job({ do: 'texts', value: lang, why: '' }, 'texts')} disabled={!!busy || !texts.length} title="A version of this Reel for that language: every text translated (Versions keeps the one before)" className={btn}>{busy === 'texts' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Every text in {lang}</button>
+        </div>
+        <p className="text-slate-500">Or ask for them above in your words: “make it 60 seconds, Tamil subtitles, cut to the beat”. Undo takes any of them back.</p>
+      </section>
+      {onVoice && (
+        <section className="space-y-1.5">
+          <label htmlFor="ai-say" className="font-semibold text-slate-200">AI voice-over</label>
+          <textarea id="ai-say" value={say} onChange={e => setSay(e.target.value)} rows={2} maxLength={1500} placeholder="What the voice says, in any language: “Three thrillers for your weekend. Number three will surprise you.”" className="w-full rounded-md border border-slate-700 bg-slate-950 p-2 text-sm" />
+          <div className="flex flex-wrap items-center gap-2">
+            <select value={voice} onChange={e => setVoice(e.target.value)} aria-label="Voice" className="rounded-md border border-slate-700 bg-slate-950 px-1.5 py-1">{[['warm', 'Warm'], ['deep', 'Deep'], ['bright', 'Bright'], ['hype', 'Hype'], ['calm', 'Calm']].map(([v, l]) => <option key={v} value={v}>{l} voice</option>)}</select>
+            <select value={mood} onChange={e => setMood(e.target.value)} aria-label="How it is said" className="rounded-md border border-slate-700 bg-slate-950 px-1.5 py-1">{[['', 'Plain'], ['excited', 'Excited'], ['dramatic and slow', 'Dramatic'], ['mysterious, in a low voice', 'Mysterious'], ['cheerful', 'Cheerful']].map(([v, l]) => <option key={l} value={v}>{l}</option>)}</select>
+            <button onClick={() => run('voice', async () => { const item = await call<MediaItem & { by?: string }>('/reel-pro/speak', { body: { text: say, voice, style: mood } }); onVoice(item); setDone(`Voice-over (${item.secs.toFixed(1)} s${item.by === 'Windows' ? ', Windows voice: no AI answered' : ''}) is on the Sounds row at the white line. It’s also under My videos.`); })} disabled={!!busy || !say.trim()} className={btn}>{busy === 'voice' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />} Make the voice</button>
+          </div>
+        </section>
+      )}
+      <section className="space-y-1.5">
         <div className="font-semibold text-slate-200">Ready-made styles (no AI)</div>
-        <div className="flex flex-wrap gap-1.5">{STYLES.map(s => <button key={s.id} disabled={!!busy || !pieces.length} onClick={() => { setDone(null); setErr(null); show(`${s.label}: colour, transitions, movement and music in one go.`, styleSteps(s.id, pieces, moods)); }} className={btn}>{s.label}</button>)}</div>
+        <div className="flex flex-wrap gap-1.5">{STYLES.map(s => <ToolBtn key={s.id} still tool={{ name: `${s.label} style`, all: { joins: s.joins, d: s.d }, fx: { look: s.look, lookAmt: s.amt, effects: s.effects.map(([id, k]) => ({ id, k })) } }} disabled={!!busy || !pieces.length} onClick={() => { setDone(null); setErr(null); show(`${s.label}: colour, transitions, movement and music in one go.`, styleSteps(s.id, pieces, moods)); }} className={btn}>{s.label}</ToolBtn>)}</div>
       </section>
       {err && <p role="alert" className="rounded-md border border-amber-800/60 bg-amber-950/30 px-3 py-2 text-amber-200">{err}</p>}
       {done && <p role="status" className="rounded-md border border-emerald-900/60 bg-emerald-950/30 px-3 py-2 text-emerald-200">{done}</p>}

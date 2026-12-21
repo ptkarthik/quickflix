@@ -29,9 +29,24 @@ export function RecordMe({ clock, onClose, onDone }: { clock: Clock; onClose: ()
     let gone = false;
     const open = async () => {
       try {
-        const s = await navigator.mediaDevices.getUserMedia({
+        const voice = { ...(mic ? { deviceId: { ideal: mic } } : {}), echoCancellation: true, noiseSuppression: true };
+        let s: MediaStream;
+        if (cam === 'screen') {
+          // your screen (a window or a tab), with its sound and your voice mixed together
+          const shown = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30 } }, audio: true });
+          const said = await navigator.mediaDevices.getUserMedia({ audio: voice }).catch(() => null);
+          const sounds = [shown, said].filter((x): x is MediaStream => !!x && x.getAudioTracks().length > 0);
+          let track: MediaStreamTrack | undefined;
+          if (sounds.length > 1) { const ctx = new AudioContext(); const out = ctx.createMediaStreamDestination(); for (const x of sounds) ctx.createMediaStreamSource(x).connect(out); track = out.stream.getAudioTracks()[0]; } else track = sounds[0]?.getAudioTracks()[0];
+          s = new MediaStream([...shown.getVideoTracks(), ...(track ? [track] : [])]);
+          // sharing stopped from the browser's own bar: the recording ends there
+          shown.getVideoTracks()[0]?.addEventListener('ended', () => { const r = rec.current; if (r && r.state !== 'inactive') r.stop(); });
+          const all = [shown, said];
+          const stop = s.getTracks.bind(s);
+          s.getTracks = () => [...stop(), ...all.flatMap(x => x?.getTracks() || [])];
+        } else s = await navigator.mediaDevices.getUserMedia({
           video: { ...(cam ? { deviceId: { ideal: cam } } : {}), width: { ideal: 1920 }, height: { ideal: 1080 } },
-          audio: { ...(mic ? { deviceId: { ideal: mic } } : {}), echoCancellation: true, noiseSuppression: true },
+          audio: voice,
         });
         if (gone) { s.getTracks().forEach(t => t.stop()); return; }
         stream.current = s;
@@ -61,7 +76,7 @@ export function RecordMe({ clock, onClose, onDone }: { clock: Clock; onClose: ()
         const blob = new Blob(parts, { type: r.mimeType });
         const fd = new FormData();
         fd.append('video', blob, `me.${r.mimeType.includes('mp4') ? 'mp4' : 'webm'}`);
-        fd.append('name', `Me, ${new Date().toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`);
+        fd.append('name', `${cam === 'screen' ? 'Screen' : 'Me'}, ${new Date().toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`);
         const res = await uploadWithProgress('/reel-media/mine', fd, (p, l, t) => setNote(p >= 1 ? 'Getting it ready…' : uploadLabel(p, l, t)));
         const b = (await res.json().catch(() => ({}))) as MediaItem & { message?: string };
         if (!res.ok) throw new Error(b.message || `Failed (${res.status})`);
@@ -82,7 +97,7 @@ export function RecordMe({ clock, onClose, onDone }: { clock: Clock; onClose: ()
       <div className="min-w-48 flex-1 space-y-2">
         <div className="flex items-center"><b className="text-white">Record me</b><button onClick={onClose} disabled={state === 'saving'} aria-label="Close" className="ml-auto text-slate-400 hover:text-white"><X className="h-4 w-4" /></button></div>
         <div className="flex flex-wrap gap-1.5">
-          <select value={cam} disabled={busy} onChange={e => { setCam(e.target.value); keep('voicecam.cam', e.target.value); }} aria-label="Camera" className={sel}><option value="">Default camera</option>{cams.map(d => <option key={d.deviceId} value={d.deviceId}>{d.label || 'Camera'}</option>)}</select>
+          <select value={cam} disabled={busy} onChange={e => { setCam(e.target.value); keep('voicecam.cam', e.target.value === 'screen' ? '' : e.target.value); }} aria-label="Camera" className={sel}><option value="">Default camera</option><option value="screen">My screen (a window or tab)</option>{cams.map(d => <option key={d.deviceId} value={d.deviceId}>{d.label || 'Camera'}</option>)}</select>
           <select value={mic} disabled={busy} onChange={e => { setMic(e.target.value); keep('voicecam.mic', e.target.value); }} aria-label="Microphone" className={sel}><option value="">Default microphone</option>{mics.map(d => <option key={d.deviceId} value={d.deviceId}>{d.label || 'Microphone'}</option>)}</select>
         </div>
         <label className="flex items-center gap-1.5 text-slate-300"><input type="checkbox" checked={along} disabled={busy} onChange={e => setAlong(e.target.checked)} /> Play the timeline while I talk</label>

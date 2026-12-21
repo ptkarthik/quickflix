@@ -293,3 +293,25 @@ export function peoplePieces(tracks: Track[], people: Person[], picked: string[]
     return finish(own, l => without(l, others)).map(x => ({ ...x, group: p.name, who: [p.id] }));
   });
 }
+
+/**
+ * Face places over time → a calm path for the frame: gaps filled with the place before (or the first one found),
+ * small shakes evened out, a big jump (a cut to another shot) kept as a jump. Points every 0.5 s.
+ */
+export function smoothFollow(raw: Array<[number, number | null]>): Array<[number, number]> {
+  const first = raw.find(r => r[1] !== null)?.[1] ?? 0.5;
+  let cur = first;
+  const filled = raw.map(([t, x]): [number, number] => { if (x !== null) cur = x; return [t, cur]; });
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i < filled.length; i++) {
+    const [t, x] = filled[i];
+    // the middle of five looks, then a slow follow; a jump of a third of the picture is a new shot
+    const win = filled.slice(Math.max(0, i - 2), i + 3).map(p => p[1]).sort((a, b) => a - b);
+    const mid = win[Math.floor(win.length / 2)];
+    const prev = out.length ? out[out.length - 1][1] : mid;
+    const next = Math.abs(mid - prev) > 0.33 ? mid : prev + (mid - prev) * 0.5;
+    if (!out.length || t - out[out.length - 1][0] >= 0.5 - 1e-6 || Math.abs(next - prev) > 0.33) out.push([Math.round(t * 100) / 100, Math.round(next * 1000) / 1000]);
+    else out[out.length - 1] = [out[out.length - 1][0], out[out.length - 1][1]];
+  }
+  return out.length ? out : [[0, 0.5]];
+}

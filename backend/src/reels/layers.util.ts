@@ -142,14 +142,14 @@ export function layerArgs(base: string, layers: ReadyLayer[], size: Size, total:
         if (Math.max(g, b) > r) step(`format=rgba,despill=type=${g >= b ? 'green' : 'blue'}:mix=0.5:expand=0`, `[d${n}]`);
       }
       if (changesPicture(fx)) { f.push(...lookGraph(fx, pic, `[g${n}]`, files, { w: iw, h: ih })); pic = `[g${n}]`; }
-      const mask = maskGraph(shape, `[m${n}]`, iw, ih, l.len);
+      const mask = maskGraph(shape, `[m${n}]`, iw, ih, l.len, fx?.draw);
       if (mask) { f.push(mask); alphas.push(`[m${n}]`); }
       if (alphas.length === 2) { f.push(`${alphas[0]}format=gray[xg${n}]`, `${alphas[1]}format=gray[mg${n}]`, `[xg${n}][mg${n}]blend=all_mode=multiply:shortest=1[w${n}]`); alphas.splice(0, 2, `[w${n}]`); }
       if (alphas.length) { step('format=gbrp', `[y${n}]`); f.push(`${pic}${alphas[0]}alphamerge[z${n}]`); pic = `[z${n}]`; }
       if (bd) {
         f.push(`color=${(fx!.borderColor || '#ffffff').replace('#', '0x')}:s=${w}x${h}:r=30:d=${len},format=gbrp[e${n}]`, `[e${n}]${pic}overlay=${bd}:${bd}:shortest=1:format=gbrp[h${n}]`);
         pic = `[h${n}]`;
-        const outer = maskGraph(shape, `[r${n}]`, w, h, l.len);
+        const outer = maskGraph(shape, `[r${n}]`, w, h, l.len, fx?.draw);
         if (outer) { f.push(outer); step('format=gbrp', `[hh${n}]`); f.push(`${pic}[r${n}]alphamerge[uu${n}]`); pic = `[uu${n}]`; }
       }
       step(`setpts=PTS-STARTPTS+${l.at}/TB`, `[l${n}]`);

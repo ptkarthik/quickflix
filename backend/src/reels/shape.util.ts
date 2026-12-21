@@ -25,11 +25,14 @@ export const safeCrop = (s: Size) => (tall(s) ? '' : `crop=iw:'min(ih,trunc(iw*4
  * A picture → the whole frame: blurred copy behind, the picture whole in front (scaled to fit).
  * `k` scales the work size (2 = twice the size, for a smooth zoom afterwards).
  */
-export function fitOnBlur(input: string, s: Size, out: string, tag: string, k = 1, blur = 'boxblur=30:3,eq=brightness=-0.12'): string {
+export function fitOnBlur(input: string, s: Size, out: string, tag: string, k = 1, look = 'eq=brightness=-0.12'): string {
   const w = s.w * k;
   const h = s.h * k;
+  // blurred small, then made big again: looks the same, many times faster
+  const sw = Math.round(s.w / 8) * 2;
+  const sh = Math.round(s.h / 8) * 2;
   return `${input}split[${tag}a][${tag}b];`
-    + `[${tag}a]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},${blur}[${tag}g];`
+    + `[${tag}a]scale=${sw}:${sh}:force_original_aspect_ratio=increase,crop=${sw}:${sh},gblur=sigma=${(Math.min(sw, sh) / 34).toFixed(1)},${look},scale=${w}:${h}[${tag}g];`
     + `[${tag}b]${safeCrop(s)}scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2[${tag}f];`
     + `[${tag}g][${tag}f]overlay=(W-w)/2:(H-h)/2${out}`;
 }

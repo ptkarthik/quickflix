@@ -4,7 +4,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { InferenceSession, Tensor } from 'onnxruntime-node';
-import { CHIP, FRAME, Face, FaceFollower, Person, Track, faceChip, groupPeople, namePeople, quality, readFaces, unit } from './face.util';
+import { CHIP, FRAME, Face, smoothFollow, FaceFollower, Person, Track, faceChip, groupPeople, namePeople, quality, readFaces, unit } from './face.util';
 
 const MODELS = path.join(process.cwd(), 'data', 'models');
 /** OpenCV's own models (github.com/opencv/opencv_zoo): YuNet finds faces (MIT), SFace tells people apart (Apache 2.0). */
@@ -88,6 +88,52 @@ export class FaceService {
     const people = namePeople(tracks, groupPeople(tracks), duration);
     this.logger.log(`[Faces] ${n} frames, ${tracks.length} faces followed, ${people.length} people`);
     return { tracks, people };
+  }
+
+  /**
+   * Where the main face is in a part of a video, a few times a second: [seconds into the part, middle of the face as a
+   * fraction of the picture's width]. Used to make a wide video portrait while keeping the person in the frame.
+   * No face for a while: the last place is kept. Smoothed, so the frame glides instead of jumping.
+   */
+  async follow(ffmpeg: string, file: string, start: number, len: number): Promise<Array<[number, number]>> {
+    const e = await this.load();
+    const fps = 4;
+    const size = FRAME * FRAME * 3;
+    const p = spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-ss', String(start), '-t', String(len), '-i', file, '-map', '0:v:0', '-an', '-vf', `fps=${fps},scale=${FRAME}:${FRAME}:force_original_aspect_ratio=decrease,pad=${FRAME}:${FRAME}:0:0`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], { windowsHide: true });
+    // the picture's own width inside the padded square (wide videos fill the width)
+    let w = FRAME;
+    const probe = spawn(ffmpeg, ['-hide_banner', '-i', file], { windowsHide: true });
+    let info = '';
+    probe.stderr.on('data', d => (info += d));
+    await new Promise(r => probe.on('close', r));
+    const m = /, (\d{2,5})x(\d{2,5})[, ]/.exec(info);
+    if (m) w = Number(m[1]) >= Number(m[2]) ? FRAME : Math.round((FRAME * Number(m[1])) / Number(m[2]));
+    const raw: Array<[number, number | null]> = [];
+    const frame = Buffer.alloc(size);
+    let have = 0;
+    let n = 0;
+    let last: number | null = null;
+    try {
+      for await (const chunk of p.stdout as AsyncIterable<Buffer>) {
+        let at = 0;
+        while (at < chunk.length) {
+          const take = Math.min(size - have, chunk.length - at);
+          chunk.copy(frame, have, at, at + take);
+          have += take;
+          at += take;
+          if (have < size) break;
+          have = 0;
+          const faces = (await this.look(e, frame)).map(x => x.face);
+          // the biggest face, or the one nearest where we were (a cut to another face moves the frame at once)
+          const big = faces.sort((a, b) => b.w * b.h - a.w * a.h)[0];
+          const near: Face | undefined = last === null ? big : faces.filter(f => f.w * f.h > (big?.w ?? 0) * (big?.h ?? 0) * 0.5).sort((a, b) => Math.abs((a.x + a.w / 2) / w - last!) - Math.abs((b.x + b.w / 2) / w - last!))[0];
+          const cx: number | null = near ? Math.min(1, Math.max(0, (near.x + near.w / 2) / w)) : null;
+          raw.push([n++ / fps, cx]);
+          if (cx !== null) last = cx;
+        }
+      }
+    } finally { p.kill(); }
+    return smoothFollow(raw);
   }
 
   private async look(e: Engine, frame: Uint8Array): Promise<Array<{ face: Face; vec: number[] }>> {

@@ -1,10 +1,11 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Settings, Palette, Inbox, Clapperboard, Globe, MonitorPlay, CalendarHeart, TrendingUp, Flame, Library, Drama } from 'lucide-react';
+import { Settings, Palette, Inbox, Clapperboard, Globe, MonitorPlay, CalendarHeart, TrendingUp, Flame, Library, Drama, Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useEffect } from 'react';
 import { apiFetch } from '@/lib/api';
+import { ReelQueue } from '@/components/share/ReelQueue';
 
 /** First visit in a browser: put your connected Instagram username on the slides instead of the "@yourhandle" placeholder. */
 function useSeedBrandHandle() {
@@ -55,6 +56,13 @@ export function SidebarLayout({ children }: { children: React.ReactNode }) {
           )}>
             <Globe className={cn("w-5 h-5", pathname === '/world' ? "text-indigo-400" : "")} />
             <span>World Movies & Series</span>
+          </Link>
+          <Link href="/moods" className={cn(
+            "flex items-center space-x-3 px-3 py-2 rounded-md transition-colors",
+            pathname === '/moods' ? "bg-slate-900 text-white font-medium" : "text-slate-300 hover:bg-slate-900 hover:text-white"
+          )}>
+            <Sparkles className={cn("w-5 h-5", pathname === '/moods' ? "text-indigo-400" : "")} />
+            <span>Moods</span>
           </Link>
           <Link href="/characters" className={cn(
             "flex items-center space-x-3 px-3 py-2 rounded-md transition-colors",
@@ -124,6 +132,7 @@ export function SidebarLayout({ children }: { children: React.ReactNode }) {
       {/* Main Content */}
       <main className="flex-1 overflow-y-auto bg-[#0a0a0c]">
         {children}
+        <ReelQueue />
       </main>
     </div>
   );

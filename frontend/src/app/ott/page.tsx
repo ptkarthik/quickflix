@@ -1,4 +1,5 @@
 'use client';
+import { MoodStrip } from '@/components/moods/MoodStrip';
 import React, { useEffect, useState } from 'react';
 import { CalendarClock, Clapperboard, Film, ImagePlus, Layers, Library, Loader2, MonitorPlay, Plus, RefreshCw, Tv } from 'lucide-react';
 import { CinemaRelease, cinemaApi } from '@/lib/cinema';
@@ -234,6 +235,7 @@ export default function OttDeskPage() {
 
       <OttScopeProvider scope={scope}>
       <div className="flex-1 overflow-y-auto p-6">
+        {!loading && !error && !showPosts && <MoodStrip section="ott" className="mb-4" />}
         {!loading && !error && tab !== 'all' && (
           <div className="mb-4 flex flex-wrap items-center gap-3">
             <div className="flex rounded-lg border border-slate-800 bg-slate-900 p-1 text-sm">

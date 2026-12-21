@@ -1,5 +1,6 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- TMDB thumbnails */
+import { MoodStrip } from '@/components/moods/MoodStrip';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, Drama, Film, Loader2, Search, User } from 'lucide-react';
 import { CastMember, CharKind, CharSearchHit, FilmInfo, charactersApi, imgUrl } from '@/lib/characters';
@@ -83,6 +84,7 @@ export default function CharactersPage() {
       {busy && <p className="flex items-center gap-2 text-sm text-slate-400"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>}
       {err && <p className="text-sm text-amber-300">{err}</p>}
 
+      {!film && <MoodStrip section="characters" />}
       {!film && <RecentCharacters onOpen={openRecent} />}
       {!film && <DailySpotlights onOpen={openDaily} />}
 

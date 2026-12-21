@@ -1,3 +1,4 @@
+import { firstThatWorks, versions } from './encode.util';
 import { BadRequestException, GoneException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { spawn } from 'node:child_process';
 import * as crypto from 'node:crypto';
@@ -57,7 +58,13 @@ export class TalkService {
     return p;
   }
 
-  private ffmpeg(args: string[], timeoutMs: number, what: string) {
+  /** on the graphics card when it can */
+  private async ffmpeg(args: string[], timeoutMs: number, what: string) {
+    const v = versions(FFMPEG!, args, timeoutMs);
+    return firstThatWorks(v.list, undefined, a => this.ffmpegOnce(a, v.limit, what));
+  }
+
+  private ffmpegOnce(args: string[], timeoutMs: number, what: string) {
     return new Promise<string>((resolve, reject) => {
       const p = spawn(FFMPEG!, args, { windowsHide: true });
       let err = '';

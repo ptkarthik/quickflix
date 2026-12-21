@@ -39,7 +39,9 @@ export interface ClipSeg { kind: 'clip'; file: string; start: number; len: numbe
   /** the trailer's black bars (letterbox) — the picture inside them; made from film stills (nothing to clean) */
   bars?: Bars | null; stills?: boolean;
   /** the trailer's size (pixels) */
-  src?: { w: number; h: number } }
+  src?: { w: number; h: number };
+  /** full screen following a face: [seconds into the clip, 0–1 across the picture] */
+  follow?: Array<[number, number]> }
 
 /* ───────────── cleaning up trailer shots: black bars, burned-in subtitles, clarity ───────────── */
 
@@ -165,6 +167,23 @@ function cardMove(m: CardMotion, len: string, { w: W, h: H }: Size = REEL): stri
   }
 }
 
+/**
+ * The crop's left edge (ffmpeg expression of t) that keeps a face in a tall frame: the face's place goes from point to
+ * point in straight lines, and the frame never leaves the picture.
+ */
+export function followX(points: Array<[number, number]>): string {
+  const p = points.slice(0, 240);
+  const at = (x: number) => `(${x.toFixed(3)}*iw-ow/2)`;
+  let e = at(p[p.length - 1][1]);
+  for (let i = p.length - 2; i >= 0; i--) {
+    const [t0, x0] = p[i];
+    const [t1, x1] = p[i + 1];
+    const d = Math.max(0.01, t1 - t0);
+    e = `if(lt(t\\,${t1.toFixed(2)})\\,(${x0.toFixed(3)}+(${(x1 - x0).toFixed(3)})*(t-${t0.toFixed(2)})/${d.toFixed(2)})*iw-ow/2\\,${e})`;
+  }
+  return `max(0\\,min(iw-ow\\,${p.length > 1 ? e : at(p[0][1])}))`;
+}
+
 /** Step 1: one segment → intermediate MP4. Trailer clips: blurred-background "fit" or cropped "fill"; cards: the slide with a slow move. */
 export function segArgs(s: Seg, framing: 'fit' | 'fill', trailerVolume: number, out: string, extra: SegExtra = {}): string[] {
   const size = extra.size || REEL;
@@ -189,7 +208,7 @@ export function segArgs(s: Seg, framing: 'fit' | 'fill', trailerVolume: number, 
     // trailer frame covering the Reel) — not zoomed further into what's left (that went soft); the cut-off parts show
     // the blurred background
     const cut = framing === 'fill' && s.src ? cutSize(s, extra) : null;
-    if (framing === 'fill' && !cut) f.push(`${src}scale=${W}:${H}:force_original_aspect_ratio=increase${sf},crop=${W}:${H},${post}${NORM}${v}`);
+    if (framing === 'fill' && !cut) f.push(`${src}scale=${W}:${H}:force_original_aspect_ratio=increase${sf},crop=${W}:${H}${s.follow?.length && sp === 1 ? `:x='${followX(s.follow)}':y='(ih-oh)/2'` : ''},${post}${NORM}${v}`);
     else {
       f.push(`${src}split=2[b][g]`);
       f.push(`[b]scale=${even(W / 4)}:${even(H / 4)}:force_original_aspect_ratio=increase,crop=${even(W / 4)}:${even(H / 4)},gblur=sigma=10,eq=brightness=-0.25,scale=${W}:${H}[bb]`);

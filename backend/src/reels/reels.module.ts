@@ -12,11 +12,14 @@ import { ProController } from './pro.controller';
 import { MediaService } from './media.service';
 import { ReelTemplatesController } from './reel-templates.controller';
 
+import { QueueController } from './queue.controller';
+import { QueueService } from './queue.service';
+import { FaceService } from '../library/face.service';
 @Module({
   imports: [OttModule, HandoffModule], // Gemini (transcript + plan for smart-edit Reels)
   // templates first: "/reels/templates/…" must not be caught by a generic "/reels/:x" route
-  controllers: [ReelTemplatesController, ReelsController, MediaController, ProController],
-  providers: [ReelsService, TalkService, FunService, FilmTrailersService, MediaService, ReelTemplateService],
+  controllers: [ReelTemplatesController, ReelsController, MediaController, ProController, QueueController],
+  providers: [ReelsService, TalkService, FunService, FilmTrailersService, MediaService, ReelTemplateService, QueueService, FaceService],
   exports: [FunService, MediaService], // the Library puts cuts and free finds in it
 })
 export class ReelsModule {}

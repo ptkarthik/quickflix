@@ -68,6 +68,89 @@ export interface Grade {
   fade?: number;
   /** colour wheels: shadows / mids / highlights pushed to a colour, 0–100 */
   lo?: string; loAmt?: number; mid?: string; midAmt?: number; hi?: string; hiAmt?: number;
+  /** one colour only: its hue turned, its strength and its brightness, -100…100 */
+  bands?: Partial<Record<Band, BandSet>>;
+}
+export type Band = 'red' | 'orange' | 'yellow' | 'green' | 'aqua' | 'blue' | 'purple' | 'magenta';
+export interface BandSet { h?: number; s?: number; l?: number }
+/** the colours you can change one by one: their hue (degrees) and the colour of their swatch */
+export const BANDS: Array<{ id: Band; label: string; deg: number; sw: string }> = [
+  { id: 'red', label: 'Red', deg: 0, sw: '#ef4444' }, { id: 'orange', label: 'Orange', deg: 30, sw: '#f97316' }, { id: 'yellow', label: 'Yellow', deg: 60, sw: '#eab308' },
+  { id: 'green', label: 'Green', deg: 120, sw: '#22c55e' }, { id: 'aqua', label: 'Aqua', deg: 180, sw: '#06b6d4' }, { id: 'blue', label: 'Blue', deg: 230, sw: '#3b82f6' },
+  { id: 'purple', label: 'Purple', deg: 275, sw: '#a855f7' }, { id: 'magenta', label: 'Magenta', deg: 320, sw: '#ec4899' },
+];
+/** skin keeps its place in a "change one colour" grade: oranges are changed less unless asked for directly */
+function readBands(v: unknown): Grade['bands'] | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const o: NonNullable<Grade['bands']> = {};
+  for (const b of BANDS) {
+    const x = (v as Record<string, Record<string, unknown>>)[b.id];
+    if (!x || typeof x !== 'object') continue;
+    const r: BandSet = {};
+    for (const k of ['h', 's', 'l'] as const) { const n = x[k]; if (typeof n === 'number' && Number.isFinite(n) && Math.abs(n) >= 1) r[k] = Math.round(clamp(n, -100, 100)); }
+    if (Object.keys(r).length) o[b.id] = r;
+  }
+  return Object.keys(o).length ? o : undefined;
+}
+/** a colour with one-colour changes on it */
+export function bandPixel(bands: Grade['bands'], c: [number, number, number]): [number, number, number] {
+  if (!bands) return c;
+  const [r, g, b] = c;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  const d = mx - mn;
+  if (d < 1e-4) return c;
+  let l = (mx + mn) / 2;
+  let s = d / (1 - Math.abs(2 * l - 1) || 1);
+  let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  let dh = 0, ds = 0, dl = 0;
+  for (const band of BANDS) {
+    const set = bands[band.id];
+    if (!set) continue;
+    const dist = Math.abs(((h - band.deg + 540) % 360) - 180);
+    const w = Math.max(0, 1 - dist / 40);
+    if (!w) continue;
+    const k = w * w * (3 - 2 * w);
+    dh += ((set.h || 0) / 100) * 30 * k;
+    ds += ((set.s || 0) / 100) * k;
+    dl += ((set.l || 0) / 100) * 0.25 * k;
+  }
+  if (!dh && !ds && !dl) return c;
+  // grey-ish colours change less, so whites and blacks stay clean
+  const keep = Math.min(1, s * 3);
+  h = (h + dh * keep + 360) % 360;
+  s = clamp(s * (1 + ds * keep), 0, 1);
+  l = clamp(l + dl * keep * s, 0, 1);
+  const C = (1 - Math.abs(2 * l - 1)) * s;
+  const X = C * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - C / 2;
+  const [a, bb, cc] = h < 60 ? [C, X, 0] : h < 120 ? [X, C, 0] : h < 180 ? [0, C, X] : h < 240 ? [0, X, C] : h < 300 ? [X, 0, C] : [C, 0, X];
+  return [clamp(a + m, 0, 1), clamp(bb + m, 0, 1), clamp(cc + m, 0, 1)];
+}
+/** the nearest simple colour change to the one-colour changes (3 rows of r, g, b, offset), for the live preview */
+export function bandMatrix(bands: Grade['bands']): number[] | null {
+  if (!bands) return null;
+  const n = 7;
+  const A = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
+  const B = Array.from({ length: 4 }, () => [0, 0, 0]);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) {
+    const x = [i / (n - 1), j / (n - 1), k / (n - 1), 1];
+    const y = bandPixel(bands, [x[0], x[1], x[2]]);
+    // the coloured ones count more: that's what you look at
+    const w = 0.2 + Math.max(x[0], x[1], x[2]) - Math.min(x[0], x[1], x[2]);
+    for (let a = 0; a < 4; a++) { for (let b = 0; b < 4; b++) A[a][b] += w * x[a] * x[b]; for (let c = 0; c < 3; c++) B[a][c] += w * x[a] * y[c]; }
+  }
+  // solve A·M = B (Gauss)
+  const M = A.map((row, i) => [...row, ...B[i]]);
+  for (let c = 0; c < 4; c++) {
+    let p = c;
+    for (let r = c + 1; r < 4; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    [M[c], M[p]] = [M[p], M[c]];
+    const d = M[c][c] || 1e-9;
+    for (let k = c; k < 7; k++) M[c][k] /= d;
+    for (let r = 0; r < 4; r++) if (r !== c) { const f = M[r][c]; for (let k = c; k < 7; k++) M[r][k] -= f * M[c][k]; }
+  }
+  return [0, 1, 2].flatMap(c => [0, 1, 2, 3].map(a => Math.round(M[a][4 + c] * 1e4) / 1e4));
 }
 export const GRADE_KEYS = ['exposure', 'contrast', 'saturation', 'temp', 'tint', 'hue', 'blacks', 'shadows', 'mids', 'highlights', 'whites', 'fade'] as const;
 export interface LookDef { id: string; label: string; group: string; g: Grade }
@@ -126,7 +209,7 @@ export const LOOKS: LookDef[] = [
 
 const rgb = (h?: string): [number, number, number] => { const m = /^#([0-9a-f]{6})$/i.exec(h || ''); const n = m ? parseInt(m[1], 16) : 0x808080; return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
 /** Curves → matrix → curves: exact both in ffmpeg (as a .cube) and in the browser (an SVG filter). */
-export interface GradeStages { pre: number[][]; matrix: number[]; post: number[][] }
+export interface GradeStages { pre: number[][]; matrix: number[]; post: number[][]; bands?: Grade['bands'] }
 export const STEPS = 33;
 export function stagesOf(g: Grade): GradeStages {
   const v = (k: keyof Grade) => ((g[k] as number) || 0) / 100;
@@ -160,12 +243,13 @@ export function stagesOf(g: Grade): GradeStages {
     y = y * (1 - f * 0.28) + f * 0.16;
     return clamp(y, 0, 1);
   }));
-  return { pre, matrix, post };
+  return { pre, matrix, post, bands: g.bands };
 }
 const table = (t: number[], x: number) => { const p = clamp(x, 0, 1) * (t.length - 1); const i = Math.min(t.length - 2, Math.floor(p)); return lerp(t[i], t[i + 1], p - i); };
 export function gradePixel(s: GradeStages, c: [number, number, number]): [number, number, number] {
   const p = c.map((v, i) => table(s.pre[i], v));
-  return [0, 1, 2].map(i => table(s.post[i], s.matrix[i * 3] * p[0] + s.matrix[i * 3 + 1] * p[1] + s.matrix[i * 3 + 2] * p[2])) as [number, number, number];
+  const out = [0, 1, 2].map(i => table(s.post[i], s.matrix[i * 3] * p[0] + s.matrix[i * 3 + 1] * p[1] + s.matrix[i * 3 + 2] * p[2])) as [number, number, number];
+  return s.bands ? bandPixel(s.bands, out) : out;
 }
 /** The look (at its strength) plus your own sliders; null = nothing changes. */
 export function gradeOf(fx?: Pick<Fx, 'look' | 'lookAmt' | 'grade'> | null): Grade | null {
@@ -178,6 +262,7 @@ export function gradeOf(fx?: Pick<Fx, 'look' | 'lookAmt' | 'grade'> | null): Gra
     const amt = `${key}Amt` as 'loAmt';
     if (own[amt] && own[key]) { g[key] = own[key]; g[amt] = own[amt]; } else if (look?.[amt] && look[key] && k > 0) { g[key] = look[key]; g[amt] = look[amt] * k; }
   }
+  if (own.bands) g.bands = own.bands;
   return Object.keys(g).length ? g : null;
 }
 /** A colour table file any video program can read. */
@@ -193,7 +278,7 @@ export function cubeOf(g: Grade, n = STEPS): string {
 export interface EffectDef { id: string; label: string; group: string; k: number; /** the live preview shows only a hint of it */ rough?: boolean }
 const E = (group: string, list: Array<[string, string, number?, boolean?]>): EffectDef[] => list.map(([id, label, k, rough]) => ({ id, label, group, k: k ?? 50, rough }));
 export const EFFECT_LIST: EffectDef[] = [
-  ...E('Focus', [['blur', 'Blur', 30], ['sharpen', 'Sharpen', 50, true], ['glow', 'Glow', 50], ['dream', 'Soft dream', 50], ['vignette', 'Vignette', 50], ['tilt', 'Tilt-shift', 60], ['focus', 'Centre focus', 60], ['denoise', 'Clean up noise', 50, true]]),
+  ...E('Focus', [['blur', 'Blur', 30], ['sharpen', 'Sharpen', 50, true], ['glow', 'Glow', 50], ['dream', 'Soft dream', 50], ['vignette', 'Vignette', 50], ['tilt', 'Tilt-shift', 60], ['focus', 'Centre focus', 60], ['denoise', 'Clean up noise', 50, true], ['steady', 'Steady (less shake)', 60, true]]),
   ...E('Film', [['grain', 'Film grain', 40], ['oldfilm', 'Old film', 60], ['bars', 'Cinema bars', 50], ['leak', 'Light leak', 50], ['flicker', 'Flicker', 40], ['frame', 'White frame', 40]]),
   ...E('Glitch', [['glitch', 'Glitch', 50], ['rgb', 'Colour split', 40], ['vhs', 'VHS tape', 50], ['crt', 'Old TV', 50], ['pixel', 'Pixels', 40, true], ['static', 'Static', 40]]),
   ...E('Motion', [['shake', 'Camera shake', 40], ['pulse', 'Zoom pulse', 50], ['strobe', 'Strobe', 40], ['trails', 'Motion trails', 50, true], ['echo', 'Light echo', 50, true], ['wave', 'Sway', 40]]),
@@ -299,10 +384,15 @@ export const SHAPES: Array<{ id: string; label: string; /** CSS clip-path (or a 
   { id: 'round', label: 'Rounded', css: 'inset(0 round 12%)' }, { id: 'circle', label: 'Oval', css: 'ellipse(50% 50% at 50% 50%)' },
   { id: 'triangle', label: 'Triangle', css: 'polygon(50% 0, 100% 100%, 0 100%)' }, { id: 'diamond', label: 'Diamond', css: 'polygon(50% 0, 100% 50%, 50% 100%, 0 50%)' },
   { id: 'hexagon', label: 'Hexagon', css: 'polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%)' }, { id: 'slant', label: 'Slanted', css: 'polygon(18% 0, 100% 0, 82% 100%, 0 100%)' },
+  { id: 'drawn', label: 'Draw your own', css: 'polygon(50% 5%, 95% 50%, 50% 95%, 5% 50%)' },
   { id: 'star', label: 'Star', css: 'polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%)' },
   { id: 'arrow', label: 'Arrow', css: 'polygon(0 20%, 60% 20%, 60% 0, 100% 50%, 60% 100%, 60% 80%, 0 80%)' }, { id: 'ticket', label: 'Cut corners', css: 'polygon(12% 0, 88% 0, 100% 12%, 100% 88%, 88% 100%, 12% 100%, 0 88%, 0 12%)' },
 ];
 /** The corners of a polygon shape (0–1). */
+/** a drawn mask's points as CSS */
+export const drawnCss = (p: Array<[number, number]>) => `polygon(${p.map(([x, y]) => `${Math.round(x * 1000) / 10}% ${Math.round(y * 1000) / 10}%`).join(', ')})`;
+/** the shape's CSS, your drawn one included */
+export const shapeCss = (shape?: string, draw?: Array<[number, number]>) => (shape === 'drawn' && draw && draw.length >= 3 ? drawnCss(draw) : SHAPES.find(s => s.id === shape)?.css);
 export const polygonOf = (id?: string): Array<[number, number]> => { const m = /^polygon\((.*)\)$/.exec(SHAPES.find(s => s.id === id)?.css || ''); return m ? m[1].split(',').map(p => p.trim().split(/\s+/).map(v => parseFloat(v) / 100) as [number, number]) : []; };
 /** ffmpeg blend mode, CSS blend mode, and the colour that changes nothing */
 export const BLENDS: Array<{ id: string; label: string; css: string; none: string }> = [
@@ -344,10 +434,12 @@ export interface Fx {
   move?: string; moveAmt?: number; keys?: Key[];
   /** appearing, leaving, all the time (what lies on top) */
   enter?: string; enterLen?: number; leave?: string; leaveLen?: number; loop?: string;
-  opacity?: number; rotate?: number; blend?: string; shape?: string; border?: number; borderColor?: string;
+  opacity?: number; rotate?: number; blend?: string; shape?: string; /** your own drawn mask: points 0–1 across and down (shape 'drawn') */ draw?: Array<[number, number]>; border?: number; borderColor?: string;
   /** green screen: this colour becomes see-through */
   chroma?: string; chromaSim?: number; chromaSoft?: number;
   voice?: string; fadeIn?: number; fadeOut?: number; /** -1 left … 1 right */ pan?: number;
+  /** sound studio: bass / middle / treble in dB (-12…12), evening out loud and soft (0–100), room (0–100), pitch in semitones */
+  eq?: [number, number, number]; comp?: number; reverb?: number; pitch?: number;
   /** the whole Reel: a bar that fills as it plays */
   progress?: string;
 }
@@ -367,9 +459,11 @@ export function readFx(raw: unknown): Fx | null {
     const o: Grade = {};
     for (const k of GRADE_KEYS) { const n = num(g[k], -100, 100); if (n) o[k] = n; }
     for (const k of ['lo', 'mid', 'hi'] as const) { const c = color(g[k]); const a = num(g[`${k}Amt`], 0, 100); if (c && a) { o[k] = c; o[`${k}Amt` as 'loAmt'] = a; } }
+    const bands = readBands(g.bands); if (bands) o.bands = bands;
     if (Object.keys(o).length) fx.grade = o;
   }
   if (typeof x.lut === 'string' && /^[0-9a-f]{16}$/.test(x.lut)) fx.lut = x.lut;
+  if (Array.isArray(x.draw)) { const d = (x.draw as unknown[]).slice(0, 32).filter((p): p is [number, number] => Array.isArray(p) && p.length === 2 && p.every(v => typeof v === 'number' && Number.isFinite(v))).map(([px, py]): [number, number] => [Math.round(clamp(px, 0, 1) * 1000) / 1000, Math.round(clamp(py, 0, 1) * 1000) / 1000]); if (d.length >= 3) fx.draw = d; }
   if (Array.isArray(x.effects)) {
     const list = (x.effects as Array<Record<string, unknown>>).filter(e => EFFECT_LIST.some(d => d.id === e?.id)).slice(0, 6).map(e => ({ id: e.id as string, k: num(e.k, 1, 100) ?? 50 }));
     if (list.length) fx.effects = list;
@@ -392,6 +486,9 @@ export function readFx(raw: unknown): Fx | null {
   const ch = color(x.chroma); if (ch) { fx.chroma = ch; fx.chromaSim = num(x.chromaSim, 1, 60) ?? 16; fx.chromaSoft = num(x.chromaSoft, 0, 50) ?? 8; }
   set('voice', one(x.voice, VOICES));
   for (const k of ['fadeIn', 'fadeOut'] as const) { const n = num(x[k], 0, 20); if (n) fx[k] = n; }
+  if (Array.isArray(x.eq) && x.eq.length === 3) { const e = x.eq.map(v => Math.round((num(v, -12, 12) ?? 0) * 10) / 10) as [number, number, number]; if (e.some(Boolean)) fx.eq = e; }
+  for (const k of ['comp', 'reverb'] as const) { const n = num(x[k], 0, 100); if (n) fx[k] = Math.round(n); }
+  { const n = num(x.pitch, -12, 12); if (n) fx.pitch = Math.round(n * 2) / 2; }
   const pan = num(x.pan, -1, 1); if (pan) fx.pan = pan;
   set('progress', color(x.progress));
   return Object.keys(fx).length ? fx : null;

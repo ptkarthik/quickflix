@@ -2,12 +2,14 @@
 /* eslint-disable @next/next/no-img-element -- local pictures */
 import React, { useRef, useState } from 'react';
 import { Captions, ClipboardPaste, Copy, Diamond, Layers, Loader2, Play, RotateCcw, Search, Trash2, Upload } from 'lucide-react';
-import { BLENDS, CUT, EASES, EFFECT_LIST, ENTERS, GRADE_KEYS, LOOKS, LOOPS, MOVES, RAMPS, SHAPES, TRANSITION_LIST, VOICES, playLen, poseAt, transitionDef, type Fx, type Grade, type Join, type Key } from '@/lib/pro-core';
+import { BANDS, BLENDS, CUT, EASES, EFFECT_LIST, ENTERS, GRADE_KEYS, LOOKS, LOOPS, MOVES, RAMPS, SHAPES, TRANSITION_LIST, VOICES, playLen, poseAt, transitionDef, type Fx, type Grade, type Join, type Key } from '@/lib/pro-core';
 import { API_BASE, apiFetch } from '@/lib/api';
 import { errorText } from '@/lib/library';
 import { useClock, type Clock, type Layer, type TextStyle, type WordMode } from '@/lib/reelTimeline';
 import { LookDefs, TransitionTile } from './ProView';
 import { FONTS } from './ReelStage';
+import { ToolBtn } from './ReelTool';
+import type { TextDesign, Tool } from '@/lib/reelTools';
 
 export type ProTab = 'transition' | 'looks' | 'colour' | 'effects' | 'speed' | 'animate' | 'cutout' | 'sound' | 'text';
 export interface Lut { id: string; name: string; matrix: number[] }
@@ -28,10 +30,10 @@ export interface ProTarget {
   a?: string; b?: string;
 }
 
-const TAB_NAMES: Record<ProTab, string> = { transition: 'Transition', looks: 'Looks', colour: 'Colour', effects: 'Effects', speed: 'Speed', animate: 'Move', cutout: 'Cut-out & blend', sound: 'Sound', text: 'Text' };
+const TAB_NAMES: Record<ProTab, string> = { transition: 'Transitions', looks: 'Looks', colour: 'Colour', effects: 'Effects', speed: 'Speed', animate: 'Move', cutout: 'Cut-out & blend', sound: 'Sound', text: 'Text' };
 export function proTabs(t: ProTarget): ProTab[] {
   if (t.kind === 'join') return ['transition'];
-  if (t.kind === 'reel') return ['looks', 'colour', 'effects', 'animate', 'text'];
+  if (t.kind === 'reel') return [...(t.afterId ? ['transition' as const] : []), 'looks', 'colour', 'effects', 'animate', 'text'];
   if (t.kind === 'piece') return ['looks', 'colour', 'effects', ...(t.isVideo ? ['speed' as const] : []), 'animate', ...(t.hasAudio ? ['sound' as const] : []), ...(t.afterId ? ['transition' as const] : [])];
   if (t.kind === 'card') return ['looks', 'colour', 'effects', 'animate'];
   const l = t.layer!;
@@ -79,8 +81,22 @@ const TEXT_STYLES: Array<{ id: string; label: string; s: TextStyle; enter?: stri
 ];
 const GRADE_LABEL: Record<(typeof GRADE_KEYS)[number], string> = { exposure: 'Exposure', contrast: 'Contrast', saturation: 'Saturation', temp: 'Warmth', tint: 'Tint', hue: 'Hue', blacks: 'Blacks', shadows: 'Shadows', mids: 'Midtones', highlights: 'Highlights', whites: 'Whites', fade: 'Faded film' };
 
+const designOf = (x: (typeof TEXT_STYLES)[number]): TextDesign => ({ style: x.s, look: x.id === 'box' ? 'box' : 'plain', words: x.words, enter: x.enter });
+function Designs({ onPick }: { onPick: (d: TextDesign, name: string) => void }) {
+  return (
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(92px,1fr))] gap-1.5">
+      {TEXT_STYLES.map(x => (
+        <ToolBtn key={x.id} tool={{ name: `${x.label} text`, text: designOf(x) } satisfies Tool} onClick={() => onPick(designOf(x), x.label)} className={`${tile(false)} flex h-12 items-center justify-center bg-slate-800 px-1`}>
+          <span style={{ fontFamily: FONTS.find(f => f.id === x.s.font)?.css, color: x.s.color || '#000', background: x.s.bg || (x.id === 'box' ? '#facc15' : undefined), padding: '1px 6px', borderRadius: 4, textTransform: x.s.caps ? 'uppercase' : undefined, textShadow: x.s.glow ? `0 0 6px ${x.s.glow}` : x.s.strokeW ? `0 0 2px ${x.s.stroke}, 0 0 2px ${x.s.stroke}` : undefined, fontSize: 14 }}>{x.label}</span>
+        </ToolBtn>
+      ))}
+    </div>
+  );
+}
 /** Everything an editing program has for one block, next to the timeline. */
-export function ReelPro({ target, tab, onTab, clock, luts, onLut, beatsState, onStart, onFx, onLayer, onJoin, onJoinAll, onCopy, onPaste, onAll, onFreeze, onDetach, onTrimTo, onWhole, onCaptions, onPasteCaptions, onBeats, onCutToBeats }: {
+export function ReelPro({ target, tab, onTab, clock, luts, onLut, beatsState, onStart, onFx, onLayer, onJoin, onJoinAll, onCopy, onPaste, onAll, onFreeze, onDetach, onTrimTo, onWhole, onCaptions, onPasteCaptions, onBeats, onCutToBeats, onAddText, onFollow }: {
+  /** text: it moves along with the person in the video under it */
+  onFollow?: (() => Promise<string>) | null;
   target: ProTarget;
   tab: ProTab;
   onTab: (t: ProTab) => void;
@@ -105,6 +121,8 @@ export function ReelPro({ target, tab, onTab, clock, luts, onLut, beatsState, on
   onPasteCaptions: (text: string) => void;
   onBeats: (() => void) | null;
   onCutToBeats: (() => void) | null;
+  /** a new text with this design at the white line */
+  onAddText: (d: TextDesign, name: string) => void;
 }) {
   const tabs = proTabs(target);
   const now = tabs.includes(tab) ? tab : tabs[0];
@@ -129,17 +147,19 @@ export function ReelPro({ target, tab, onTab, clock, luts, onLut, beatsState, on
           {tabs.map(t => <button key={t} role="tab" aria-selected={now === t} onClick={() => onTab(t)} className={pill(now === t)}>{t === 'transition' && target.kind === 'piece' ? 'Transition after' : TAB_NAMES[t]}</button>)}
         </div>
       )}
+      <p className="mb-2 text-slate-400">{now === 'colour' ? 'Move a slider: the preview follows.' : <>Point at anything to see it in the preview. Click to use it {now === 'transition' ? (target.kind === 'reel' ? 'where the white line is nearest' : 'here') : target.kind === 'reel' ? 'on the whole Reel' : 'on this block'}, or drag it onto the timeline.</>}</p>
       {now === 'transition' && <Transitions t={target} onStart={onStart} onJoin={onJoin} onJoinAll={onJoinAll} />}
       {now === 'looks' && <Looks t={target} luts={luts} onLut={onLut} set={set} onStart={onStart} onFx={onFx} />}
-      {now === 'colour' && <ColourTools fx={fx} set={set} onStart={onStart} onFx={onFx} />}
+      {now === 'colour' && <ColourTools fx={fx} set={set} onStart={onStart} onFx={onFx} target={target} clock={clock} />}
       {now === 'effects' && <Effects t={target} set={set} onStart={onStart} onFx={onFx} />}
       {now === 'speed' && <Speed t={target} set={set} onStart={onStart} onFx={onFx} onFreeze={onFreeze} onTrimTo={onTrimTo} />}
-      {now === 'animate' && <Animate t={target} clock={clock} set={set} onStart={onStart} onFx={onFx} />}
+      {now === 'animate' && <Animate t={target} clock={clock} set={set} onStart={onStart} onFx={onFx} onFollow={onFollow} />}
       {now === 'cutout' && <Cutout t={target} set={set} onStart={onStart} onFx={onFx} />}
       {now === 'sound' && <Sound key={`${target.src?.ref}${target.src?.start}`} t={target} set={set} onStart={onStart} onFx={onFx} onDetach={onDetach} onTrimTo={target.kind === 'layer' ? onTrimTo : null} onCaptions={onCaptions} />}
       {now === 'text' && (target.layer?.kind === 'text'
         ? <TextTools l={target.layer} onStart={onStart} onLayer={onLayer} onFx={onFx} fx={fx} />
         : <div className="grid gap-5 lg:grid-cols-2">
+          <section className="lg:col-span-2"><div className={`${head} mb-1`}>Add a text in a design</div><Designs onPick={onAddText} /></section>
           <PasteCaptions onPaste={onPasteCaptions} />
           <section className="space-y-2">
             <div className={head}>Beats of the music</div>
@@ -176,7 +196,7 @@ function Transitions({ t, onStart, onJoin, onJoinAll }: { t: ProTarget; onStart:
         <section key={g}>
           <div className={`${head} mb-1`}>{g}</div>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(86px,1fr))] gap-1.5">
-            {items.map(x => <button key={x.id} aria-pressed={on && j.type === x.id} onClick={() => { onStart(); onJoin({ type: x.id, d: Math.min(max, on ? j.d : transitionDef(x.id)!.d), whoosh: j.whoosh }); }} className={tile(on && j.type === x.id)}><TransitionTile type={x.id} a={t.a} b={t.b} /><span className="block truncate px-1.5 py-1">{x.label}</span></button>)}
+            {items.map(x => { const join = { type: x.id, d: Math.min(max, on ? j.d : transitionDef(x.id)!.d), whoosh: j.whoosh }; return <ToolBtn key={x.id} tool={{ name: x.label, join }} aria-pressed={on && j.type === x.id} onClick={() => { onStart(); onJoin(join); }} className={tile(on && j.type === x.id)}><TransitionTile type={x.id} a={t.a} b={t.b} /><span className="block truncate px-1.5 py-1">{x.label}</span></ToolBtn>; })}
           </div>
         </section>
       ))}
@@ -217,10 +237,10 @@ function Looks({ t, luts, onLut, set, onStart, onFx }: { t: ProTarget; luts: Lut
           <div className={`${head} mb-1`}>{g}</div>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(78px,1fr))] gap-1.5">
             {items.map(x => (
-              <button key={x.id} aria-pressed={fx.look === x.id} onClick={() => set({ look: x.id })} className={tile(fx.look === x.id)}>
+              <ToolBtn key={x.id} tool={{ name: x.label, fx: { look: x.id, lookAmt: fx.lookAmt } }} aria-pressed={fx.look === x.id} onClick={() => set({ look: x.id })} className={tile(fx.look === x.id)}>
                 {pic ? <img src={pic} alt="" style={{ filter: `url(#look-${x.id})` }} className="h-14 w-full object-cover" /> : <span style={{ filter: `url(#look-${x.id})`, background: 'linear-gradient(160deg,#89b4d8 0 35%,#d8a27a 35% 60%,#3f6b46 60% 80%,#2b2320 80%)' }} className="block h-14 w-full" />}
                 <span className="block truncate px-1.5 py-1">{x.label}</span>
-              </button>
+              </ToolBtn>
             ))}
           </div>
         </section>
@@ -229,8 +249,69 @@ function Looks({ t, luts, onLut, set, onStart, onFx }: { t: ProTarget; luts: Lut
   );
 }
 
-function ColourTools({ fx, set, onStart, onFx }: { fx: Fx; set: (p: Partial<Fx>) => void; onStart: () => void; onFx: (p: Partial<Fx>) => void }) {
+/** your own colour looks, kept in this browser */
+const MY_LOOKS = 'reelMyLooks.v1';
+interface MyLook { name: string; fx: Pick<Fx, 'look' | 'lookAmt' | 'grade' | 'lut'> }
+const readMyLooks = (): MyLook[] => { try { const v = JSON.parse(localStorage.getItem(MY_LOOKS) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+
+/** Colour checks of the moment under the white line, coloured as the finished Reel will be. */
+function Scopes({ src, at, fx }: { src: { ref: string; start: number; end: number }; at: number; fx: Fx }) {
+  const [kind, setKind] = useState<'wave' | 'vector' | null>(null);
+  const t = Math.round(Math.min(src.end, src.start + at) * 10) / 10;
+  const look = JSON.stringify({ look: fx.look, lookAmt: fx.lookAmt, grade: fx.grade, lut: fx.lut });
+  // ask again only when you stop changing things
+  const [url, setUrl] = useState('');
+  React.useEffect(() => {
+    if (!kind) return;
+    const id = setTimeout(() => setUrl(`${API_BASE}/reel-pro/scope?ref=${encodeURIComponent(src.ref)}&t=${t}&kind=${kind}&fx=${encodeURIComponent(look)}`), 350);
+    return () => clearTimeout(id);
+  }, [kind, src.ref, t, look]);
+  return (
+    <section className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-1.5"><span className={head}>Colour checks</span>
+        {([['wave', 'Brightness (waveform)'], ['vector', 'Colours (vectorscope)']] as const).map(([k, label]) => <button key={k} onClick={() => setKind(kind === k ? null : k)} aria-pressed={kind === k} className={`${btn} ${kind === k ? 'bg-pink-700 hover:bg-pink-600' : ''}`}>{label}</button>)}
+      </div>
+      {kind && url && (
+        <div className="space-y-1">
+          <img src={url} alt={kind === 'wave' ? 'Waveform of this moment' : 'Vectorscope of this moment'} className={`rounded-md border border-slate-800 bg-black ${kind === 'wave' ? 'w-full max-w-md' : 'w-56'}`} />
+          <p className="text-slate-500">{kind === 'wave' ? 'Left to right as in the picture; high = bright. Above 100 or flat at 0 loses detail.' : 'Further out = stronger colour. Faces sit on the line between R and Yl.'} At {t.toFixed(1)} s of the video.</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ColourTools({ fx, set, onStart, onFx, target, clock }: { fx: Fx; set: (p: Partial<Fx>) => void; onStart: () => void; onFx: (p: Partial<Fx>) => void; target: ProTarget; clock: Clock }) {
   const g = fx.grade || {};
+  const [band, setBand] = useState<(typeof BANDS)[number]['id']>('red');
+  const [mine, setMine] = useState<MyLook[]>(() => (typeof window === 'undefined' ? [] : readMyLooks()));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const at = useClock(clock, c => Math.round(Math.max(0, Math.min(target.len, c.t - target.at)) * 10) / 10);
+  const pic = useRef<HTMLInputElement>(null);
+  const bs = g.bands?.[band] || {};
+  const putBand = (p: { h?: number; s?: number; l?: number }) => onFx({ grade: { ...g, bands: { ...g.bands, [band]: { ...bs, ...p } } } });
+  const keepMine = (l: MyLook[]) => { setMine(l); localStorage.setItem(MY_LOOKS, JSON.stringify(l.slice(0, 40))); };
+  const saveMine = () => {
+    const name = prompt('A name for this look', `My look ${mine.length + 1}`)?.trim();
+    if (!name) return;
+    keepMine([{ name: name.slice(0, 40), fx: { look: fx.look, lookAmt: fx.lookAmt, grade: fx.grade, lut: fx.lut } }, ...mine.filter(m => m.name !== name)]);
+  };
+  const match = async (f: File) => {
+    if (!target.src) return;
+    setBusy(true); setErr(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', f, f.name);
+      fd.append('ref', target.src.ref);
+      fd.append('t', String(target.src.start + at));
+      const r = await apiFetch('/reel-pro/match', { method: 'POST', body: fd }, 0);
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error((b as { message?: string }).message || 'That picture couldn’t be read.');
+
+      set({ grade: { ...g, ...(b as { grade: Grade }).grade } });
+    } catch (e) { setErr(errorText(e)); } finally { setBusy(false); }
+  };
   const put = (p: Partial<Grade>) => onFx({ grade: { ...g, ...p } });
   const keys = (l: Array<(typeof GRADE_KEYS)[number]>) => l.map(k => <Slide key={k} label={GRADE_LABEL[k]} value={g[k] || 0} min={k === 'fade' ? 0 : -100} max={100} zero={0} onStart={onStart} onChange={v => put({ [k]: v })} />);
   return (
@@ -248,7 +329,39 @@ function ColourTools({ fx, set, onStart, onFx }: { fx: Fx; set: (p: Partial<Fx>)
           })}
         </div>
       </section>
-      <button onClick={() => set({ grade: undefined })} disabled={!fx.grade} className={btn}><RotateCcw className="h-3.5 w-3.5" /> Reset colour</button>
+      <section className="space-y-1.5">
+        <div className={head}>One colour only</div>
+        <div className="flex flex-wrap gap-1">
+          {BANDS.map(b => <button key={b.id} onClick={() => setBand(b.id)} aria-pressed={band === b.id} title={b.label} className={`flex items-center gap-1 rounded-md px-1.5 py-1 ${band === b.id ? 'bg-slate-700 text-white' : 'text-slate-300 hover:bg-slate-800'}`}><span className="h-3 w-3 rounded-full" style={{ background: b.sw, boxShadow: g.bands?.[b.id] ? '0 0 0 2px #fff' : undefined }} />{b.label}</button>)}
+        </div>
+        <div className="grid gap-x-8 gap-y-1.5 lg:grid-cols-3">
+          <Slide label="Hue" value={bs.h || 0} min={-100} max={100} zero={0} onStart={onStart} onChange={v => putBand({ h: v })} />
+          <Slide label="Strength" value={bs.s || 0} min={-100} max={100} zero={0} onStart={onStart} onChange={v => putBand({ s: v })} />
+          <Slide label="Brightness" value={bs.l || 0} min={-100} max={100} zero={0} onStart={onStart} onChange={v => putBand({ l: v })} />
+        </div>
+        <p className="text-slate-500">Only that colour changes: e.g. Green strength down for a gritty look, Orange left alone for natural skin, Blue hue for a teal sky.</p>
+      </section>
+      {target.src && <Scopes src={target.src} at={at} fx={fx} />}
+      <section className="space-y-1.5">
+        <div className={head}>Match and keep</div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {target.src && <button onClick={() => pic.current?.click()} disabled={busy} className={btn}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />} Match a picture you like</button>}
+          <input ref={pic} type="file" accept="image/*" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void match(f); }} />
+          <button onClick={saveMine} disabled={!fx.grade && !fx.look && !fx.lut} className={btn}>Save as my look</button>
+          <button onClick={() => set({ grade: undefined })} disabled={!fx.grade} className={btn}><RotateCcw className="h-3.5 w-3.5" /> Reset colour</button>
+        </div>
+        {err && <p role="alert" className="text-amber-300">{err}</p>}
+        {mine.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {mine.map(m => (
+              <span key={m.name} className="flex items-center rounded-md bg-slate-800">
+                <button onClick={() => set({ look: m.fx.look, lookAmt: m.fx.lookAmt, grade: m.fx.grade, lut: m.fx.lut })} className="px-2 py-1 font-semibold text-slate-200 hover:text-white">{m.name}</button>
+                <button onClick={() => keepMine(mine.filter(x => x.name !== m.name))} aria-label={`Delete my look ${m.name}`} className="px-1.5 text-slate-500 hover:text-white"><Trash2 className="h-3 w-3" /></button>
+              </span>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
@@ -270,7 +383,7 @@ function Effects({ t, set, onStart, onFx }: { t: ProTarget; set: (p: Partial<Fx>
       {groups(EFFECT_LIST).map(({ g, items }) => (
         <section key={g} className="flex flex-wrap items-center gap-1.5">
           <span className={`${head} w-14`}>{g}</span>
-          {items.map(x => { const on = list.some(e => e.id === x.id); return <button key={x.id} aria-pressed={on} disabled={!on && list.length >= 6} title={!on && list.length >= 6 ? 'Six effects at most on one block' : undefined} onClick={() => set({ effects: on ? list.filter(e => e.id !== x.id) : [...list, { id: x.id, k: x.k }] })} className={`${pill(on)} disabled:opacity-40`}>{x.label}</button>; })}
+          {items.map(x => { const on = list.some(e => e.id === x.id); return <ToolBtn key={x.id} tool={{ name: x.label, fx: { effects: [{ id: x.id, k: list.find(e => e.id === x.id)?.k ?? x.k }] } }} aria-pressed={on} disabled={!on && list.length >= 6} title={!on && list.length >= 6 ? 'Six effects at most on one block' : undefined} onClick={() => set({ effects: on ? list.filter(e => e.id !== x.id) : [...list, { id: x.id, k: x.k }] })} className={`${pill(on)} disabled:opacity-40`}>{x.label}</ToolBtn>; })}
         </section>
       ))}
     </div>
@@ -290,16 +403,16 @@ function Speed({ t, set, onStart, onFx, onFreeze, onTrimTo }: { t: ProTarget; se
         <section className="space-y-2">
           <div className={head}>Speed: {(fx.speed || 1).toFixed(2)}×{t.src ? ` · ${playLen(t.src.start, t.src.end, fx).toFixed(1)} s in the Reel` : ''}</div>
           <input type="range" aria-label="Speed" min={-3.3} max={3.3} step={0.05} value={pos} onPointerDown={onStart} onChange={e => { const v = 2 ** Number(e.target.value); onFx({ speed: Math.abs(v - 1) < 0.03 ? undefined : Math.round(v * 100) / 100 }); }} className="w-full max-w-md accent-pink-500" />
-          <div className="flex flex-wrap gap-1.5">{[0.25, 0.5, 0.75, 1, 1.5, 2, 4].map(v => <button key={v} onClick={() => set({ speed: v === 1 ? undefined : v })} className={pill((fx.speed || 1) === v)}>{v}×</button>)}</div>
+          <div className="flex flex-wrap gap-1.5">{[0.25, 0.5, 0.75, 1, 1.5, 2, 4].map(v => <ToolBtn key={v} still={v === 1} tool={{ name: `${v}× speed`, fx: { speed: v === 1 ? undefined : v, ramp: undefined } }} onClick={() => set({ speed: v === 1 ? undefined : v })} className={pill((fx.speed || 1) === v)}>{v}×</ToolBtn>)}</div>
         </section>
         <section className="space-y-1.5">
           <div className={head}>Speed ramps</div>
           <div className="flex flex-wrap gap-1.5">
             <button onClick={() => set({ ramp: undefined })} className={pill(!fx.ramp)}>Even</button>
             {RAMPS.map(r => (
-              <button key={r.id} aria-pressed={fx.ramp === r.id} onClick={() => set({ ramp: r.id })} className={`${tile(fx.ramp === r.id)} w-28 p-1.5`}>
+              <ToolBtn key={r.id} tool={{ name: r.label, fx: { ramp: r.id } }} aria-pressed={fx.ramp === r.id} onClick={() => set({ ramp: r.id })} className={`${tile(fx.ramp === r.id)} w-28 p-1.5`}>
                 <svg viewBox="0 0 100 24" className="h-6 w-full" aria-hidden><polyline fill="none" stroke="currentColor" strokeWidth="2" points={r.s.map((s, i) => `${(i / (r.s.length - 1)) * 100},${22 - (Math.log2(s) + 2) * 5}`).join(' ')} /></svg>{r.label}
-              </button>
+              </ToolBtn>
             ))}
           </div>
         </section>
@@ -319,7 +432,8 @@ function Speed({ t, set, onStart, onFx, onFreeze, onTrimTo }: { t: ProTarget; se
 }
 
 const REST = { x: 0, y: 0, s: 1, r: 0, o: 1 };
-function Animate({ t, clock, set, onStart, onFx }: { t: ProTarget; clock: Clock; set: (p: Partial<Fx>) => void; onStart: () => void; onFx: (p: Partial<Fx>) => void }) {
+function Animate({ t, clock, set, onStart, onFx, onFollow }: { t: ProTarget; clock: Clock; set: (p: Partial<Fx>) => void; onStart: () => void; onFx: (p: Partial<Fx>) => void; onFollow?: (() => Promise<string>) | null }) {
+  const [follow, setFollow] = useState<{ busy: boolean; msg: string }>({ busy: false, msg: '' });
   const fx = t.fx || {};
   const onTop = t.kind === 'card' || (t.kind === 'layer' && t.layer?.kind !== 'adjust');
   const at = useClock(clock, c => Math.round(Math.max(0, Math.min(t.len, c.t - t.at)) * 20) / 20);
@@ -330,21 +444,27 @@ function Animate({ t, clock, set, onStart, onFx }: { t: ProTarget; clock: Clock;
   const write = (c: Partial<Key>) => onFx({ keys: [...keys.filter(k => k !== here), { x: round(p.x), y: round(p.y), s: round(p.s), r: round(p.r), o: round(p.o), ease: here?.ease, ...c, t: here?.t ?? at }].sort((a, b) => a.t - b.t) });
   return (
     <div className="grid gap-x-8 gap-y-4 lg:grid-cols-2">
+      {onFollow && (
+        <section className="flex flex-wrap items-center gap-2 lg:col-span-2">
+          <button disabled={follow.busy} onClick={async () => { setFollow({ busy: true, msg: '' }); try { setFollow({ busy: false, msg: await onFollow() }); } catch (e) { setFollow({ busy: false, msg: errorText(e) }); } }} className={btn}>{follow.busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Follow the person</button>
+          <span className="text-slate-400">{follow.msg || 'The text moves along with the face in the video under it (as moves you can change below).'}</span>
+        </section>
+      )}
       <section className="space-y-2">
         {onTop && <>
           {([['enter', 'Comes in', 'enterLen'], ['leave', 'Goes out', 'leaveLen']] as const).map(([k, label, lk]) => (
             <div key={k} className="space-y-1"><div className={head}>{label}</div>
-              <div className="flex flex-wrap gap-1"><button onClick={() => set({ [k]: undefined })} className={pill(!fx[k])}>None</button>{ENTERS.map(e => <button key={e.id} aria-pressed={fx[k] === e.id} onClick={() => { set({ [k]: e.id }); clock.pause(); clock.seek(k === 'enter' ? t.at : Math.max(t.at, t.at + t.len - 0.8)); clock.play(); }} className={pill(fx[k] === e.id)}>{e.label}</button>)}</div>
+              <div className="flex flex-wrap gap-1"><button onClick={() => set({ [k]: undefined })} className={pill(!fx[k])}>None</button>{ENTERS.map(e => <ToolBtn key={e.id} tool={{ name: `${label}: ${e.label}`, fx: { [k]: e.id } }} aria-pressed={fx[k] === e.id} onClick={() => set({ [k]: e.id })} className={pill(fx[k] === e.id)}>{e.label}</ToolBtn>)}</div>
               {fx[k] && <Slide label="Takes" value={fx[lk] ?? (k === 'enter' ? 0.45 : 0.35)} min={0.1} max={2} step={0.05} unit=" s" onStart={onStart} onChange={v => onFx({ [lk]: v })} />}
             </div>
           ))}
           <div className={head}>All the time</div>
-          <div className="flex flex-wrap gap-1"><button onClick={() => set({ loop: undefined })} className={pill(!fx.loop)}>Still</button>{LOOPS.map(l => <button key={l.id} aria-pressed={fx.loop === l.id} onClick={() => set({ loop: l.id })} className={pill(fx.loop === l.id)}>{l.label}</button>)}</div>
+          <div className="flex flex-wrap gap-1"><button onClick={() => set({ loop: undefined })} className={pill(!fx.loop)}>Still</button>{LOOPS.map(l => <ToolBtn key={l.id} tool={{ name: l.label, fx: { loop: l.id } }} aria-pressed={fx.loop === l.id} onClick={() => set({ loop: l.id })} className={pill(fx.loop === l.id)}>{l.label}</ToolBtn>)}</div>
           <Slide label="Turned" value={fx.rotate || 0} min={-180} max={180} unit="°" zero={0} onStart={onStart} onChange={v => onFx({ rotate: v || undefined })} />
         </>}
         {!onTop && <>
           <div className={head}>Camera move</div>
-          <div className="flex flex-wrap gap-1"><button onClick={() => set({ move: undefined })} className={pill(!fx.move)}>None</button>{MOVES.map(m => <button key={m.id} aria-pressed={fx.move === m.id} onClick={() => set({ move: m.id })} className={pill(fx.move === m.id)}>{m.label}</button>)}</div>
+          <div className="flex flex-wrap gap-1"><button onClick={() => set({ move: undefined })} className={pill(!fx.move)}>None</button>{MOVES.map(m => <ToolBtn key={m.id} tool={{ name: m.label, fx: { move: m.id, moveAmt: fx.moveAmt } }} aria-pressed={fx.move === m.id} onClick={() => set({ move: m.id })} className={pill(fx.move === m.id)}>{m.label}</ToolBtn>)}</div>
           {fx.move && <Slide label="Strength" value={fx.moveAmt ?? 60} min={10} max={200} unit="%" zero={60} onStart={onStart} onChange={v => onFx({ moveAmt: v })} />}
         </>}
       </section>
@@ -371,12 +491,13 @@ function Cutout({ t, set, onStart, onFx }: { t: ProTarget; set: (p: Partial<Fx>)
     <div className="grid gap-x-8 gap-y-4 lg:grid-cols-2">
       <section className="space-y-2">
         <div className={head}>Blend with what’s below</div>
-        <div className="flex flex-wrap gap-1"><button onClick={() => set({ blend: undefined })} className={pill(!fx.blend)}>Normal</button>{BLENDS.map(b => <button key={b.id} aria-pressed={fx.blend === b.id} onClick={() => set({ blend: b.id })} className={pill(fx.blend === b.id)}>{b.label}</button>)}</div>
+        <div className="flex flex-wrap gap-1"><button onClick={() => set({ blend: undefined })} className={pill(!fx.blend)}>Normal</button>{BLENDS.map(b => <ToolBtn key={b.id} tool={{ name: b.label, fx: { blend: b.id } }} aria-pressed={fx.blend === b.id} onClick={() => set({ blend: b.id })} className={pill(fx.blend === b.id)}>{b.label}</ToolBtn>)}</div>
         <Slide label="Visible" value={(fx.opacity ?? 1) * 100} min={0} max={100} unit="%" zero={100} onStart={onStart} onChange={v => onFx({ opacity: v >= 100 ? undefined : v / 100 })} />
       </section>
       {t.layer?.kind !== 'text' && <section className="space-y-2">
         <div className={head}>Shape</div>
-        <div className="flex flex-wrap gap-1.5"><button onClick={() => set({ shape: undefined })} className={pill(!fx.shape)}>Whole</button>{SHAPES.map(s => <button key={s.id} aria-pressed={fx.shape === s.id} aria-label={s.label} title={s.label} onClick={() => set({ shape: s.id })} className={`flex h-9 w-9 items-center justify-center rounded-md border ${fx.shape === s.id ? 'border-pink-500 bg-pink-600/30' : 'border-slate-700 bg-slate-900'}`}><span style={{ clipPath: s.css }} className="block h-6 w-6 bg-slate-300" /></button>)}</div>
+        <div className="flex flex-wrap gap-1.5"><button onClick={() => set({ shape: undefined })} className={pill(!fx.shape)}>Whole</button>{SHAPES.map(s => <ToolBtn key={s.id} tool={{ name: s.label, fx: { shape: s.id } }} aria-pressed={fx.shape === s.id} aria-label={s.label} title={s.label} onClick={() => set(s.id === 'drawn' && !fx.draw ? { shape: s.id, draw: [[0.5, 0.05], [0.95, 0.5], [0.5, 0.95], [0.05, 0.5]] } : { shape: s.id })} className={`flex h-9 w-9 items-center justify-center rounded-md border ${fx.shape === s.id ? 'border-pink-500 bg-pink-600/30' : 'border-slate-700 bg-slate-900'}`}><span style={{ clipPath: s.css }} className="block h-6 w-6 bg-slate-300" /></ToolBtn>)}</div>
+        {fx.shape === 'drawn' && <DrawPad pic={t.a} points={fx.draw} onChange={draw => set({ draw })} onStart={onStart} onMove={draw => onFx({ draw })} />}
         {video && !fx.chroma && <div className="flex items-center gap-3"><div className="flex-1"><Slide label="Frame" value={fx.border || 0} min={0} max={60} zero={0} onStart={onStart} onChange={v => onFx({ border: v || undefined, borderColor: fx.borderColor || '#ffffff' })} /></div>{fx.border ? <Colour label="Colour" value={fx.borderColor || '#ffffff'} onStart={onStart} onChange={v => onFx({ borderColor: v })} /> : null}</div>}
       </section>}
       {video && <section className="space-y-2 lg:col-span-2">
@@ -393,24 +514,33 @@ function Sound({ t, set, onStart, onFx, onDetach, onTrimTo, onCaptions }: { t: P
   const audio = useRef<HTMLAudioElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const listen = async () => {
+  const listen = async (voice = fx.voice) => {
     const a = audio.current;
     if (!a || !t.src) return;
     setBusy('listen'); setMsg(null);
-    a.src = `${API_BASE}/reel-pro/listen?${new URLSearchParams({ ref: t.src.ref, start: String(t.src.start), len: String(Math.min(8, Math.max(0.5, t.src.end - t.src.start))), ...(fx.voice ? { voice: fx.voice } : {}), ...(fx.pan ? { pan: String(fx.pan) } : {}) })}`;
+    a.src = `${API_BASE}/reel-pro/listen?${new URLSearchParams({ ref: t.src.ref, start: String(t.src.start), len: String(Math.min(8, Math.max(0.5, t.src.end - t.src.start))), ...(voice ? { voice } : {}), ...(fx.pan ? { pan: String(fx.pan) } : {}), ...(fx.eq || fx.comp || fx.reverb || fx.pitch ? { fx: JSON.stringify({ eq: fx.eq, comp: fx.comp, reverb: fx.reverb, pitch: fx.pitch }) } : {}) })}`;
     try { await a.play(); } catch { setMsg('There’s no sound in that part.'); } finally { setBusy(null); }
   };
   return (
     <div className="grid gap-x-8 gap-y-4 lg:grid-cols-2">
       <section className="space-y-2">
-        {groups(VOICES).map(({ g, items }) => <div key={g} className="flex flex-wrap items-center gap-1"><span className={`${head} w-12`}>{g}</span>{items.map(v => <button key={v.id} aria-pressed={fx.voice === v.id} onClick={() => set({ voice: fx.voice === v.id ? undefined : v.id })} className={pill(fx.voice === v.id)}>{v.label}</button>)}</div>)}
-        <div className="flex items-center gap-2"><button onClick={listen} disabled={!t.src || !!busy} className={btn}>{busy === 'listen' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} Hear it</button><span className="text-slate-400">The preview plays the plain sound. This plays it with the effect.</span></div>
+        {groups(VOICES).map(({ g, items }) => <div key={g} className="flex flex-wrap items-center gap-1"><span className={`${head} w-12`}>{g}</span>{items.map(v => <ToolBtn key={v.id} tool={{ name: v.label, fx: { voice: v.id } }} aria-pressed={fx.voice === v.id} onClick={() => { const off = fx.voice === v.id; set({ voice: off ? undefined : v.id }); if (!off) void listen(v.id); }} className={pill(fx.voice === v.id)}>{v.label}</ToolBtn>)}</div>)}
+        <div className="flex items-center gap-2"><button onClick={() => listen()} disabled={!t.src || !!busy} className={btn}>{busy === 'listen' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} Hear it</button><span className="text-slate-400">A click plays the sound with its effect. The preview on the right plays the plain sound.</span></div>
         <audio ref={audio} />
       </section>
       <section className="space-y-2">
         <Slide label="Fade in" value={fx.fadeIn || 0} min={0} max={5} step={0.1} unit=" s" zero={0} onStart={onStart} onChange={v => onFx({ fadeIn: v || undefined })} />
         <Slide label="Fade out" value={fx.fadeOut || 0} min={0} max={5} step={0.1} unit=" s" zero={0} onStart={onStart} onChange={v => onFx({ fadeOut: v || undefined })} />
         <Slide label="Left / right" value={(fx.pan || 0) * 100} min={-100} max={100} zero={0} onStart={onStart} onChange={v => onFx({ pan: v ? v / 100 : undefined })} />
+        <div className={`${head} pt-1`}>Studio</div>
+        {(['Bass', 'Middle', 'Treble'] as const).map((label, i) => <Slide key={label} label={label} value={fx.eq?.[i] || 0} min={-12} max={12} step={0.5} unit=" dB" zero={0} onStart={onStart} onChange={v => { const e = [...(fx.eq || [0, 0, 0])] as [number, number, number]; e[i] = v; onFx({ eq: e.some(Boolean) ? e : undefined }); }} />)}
+        <Slide label="Even out (compressor)" value={fx.comp || 0} min={0} max={100} unit="%" zero={0} onStart={onStart} onChange={v => onFx({ comp: v || undefined })} />
+        <Slide label="Room (reverb)" value={fx.reverb || 0} min={0} max={100} unit="%" zero={0} onStart={onStart} onChange={v => onFx({ reverb: v || undefined })} />
+        <Slide label="Pitch" value={fx.pitch || 0} min={-12} max={12} step={0.5} unit=" st" zero={0} onStart={onStart} onChange={v => onFx({ pitch: v || undefined })} />
+        <div className="flex flex-wrap gap-1">
+          {([['Clear voice', { eq: [-3, 2, 3] as [number, number, number], comp: 45 }], ['Radio host', { eq: [3, 1, 2] as [number, number, number], comp: 70 }], ['Big hall', { reverb: 60 }], ['Deep voice', { pitch: -3, eq: [3, 0, 0] as [number, number, number] }]] as const).map(([name, p]) => <button key={name} onClick={() => set({ eq: undefined, comp: undefined, reverb: undefined, pitch: undefined, ...p })} className={btn}>{name}</button>)}
+          {(fx.eq || fx.comp || fx.reverb || fx.pitch) && <button onClick={() => set({ eq: undefined, comp: undefined, reverb: undefined, pitch: undefined })} className={btn}><RotateCcw className="h-3.5 w-3.5" /> Reset</button>}
+        </div>
         <div className="flex flex-wrap gap-1.5 pt-1">
           {onDetach && <button onClick={onDetach} className={btn} title="Its sound becomes a block of its own on the Sounds row">Take the sound off</button>}
           {onTrimTo && <><button onClick={() => onTrimTo('l')} className={btn}>Start at the line</button><button onClick={() => onTrimTo('r')} className={btn}>End at the line</button></>}
@@ -418,6 +548,29 @@ function Sound({ t, set, onStart, onFx, onDetach, onTrimTo, onCaptions }: { t: P
         </div>
         {msg && <p role="alert" className="text-amber-300">{msg}</p>}
       </section>
+    </div>
+  );
+}
+
+/** Draw a mask: click to add a point, drag a point to move it, double-click a point to take it away. */
+function DrawPad({ pic, points, onChange, onStart, onMove }: { pic?: string; points?: Array<[number, number]>; onChange: (p: Array<[number, number]>) => void; onStart: () => void; onMove: (p: Array<[number, number]>) => void }) {
+  const p = points || [];
+  const box = useRef<HTMLDivElement>(null);
+  const drag = useRef<number | null>(null);
+  const where = (e: React.PointerEvent | React.MouseEvent): [number, number] => { const r = box.current!.getBoundingClientRect(); return [Math.round(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * 1000) / 1000, Math.round(Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) * 1000) / 1000]; };
+  return (
+    <div className="space-y-1">
+      <div ref={box} role="application" aria-label="Draw the mask" className="relative aspect-square w-48 cursor-crosshair touch-none select-none overflow-hidden rounded-md border border-slate-700 bg-slate-800 bg-cover bg-center" style={pic ? { backgroundImage: `url(${pic})` } : undefined}
+        onPointerDown={e => { if ((e.target as Element).tagName === 'circle') return; if (p.length < 32) onChange([...p, where(e)]); }}
+        onPointerMove={e => { if (drag.current === null) return; const k = drag.current; onMove(p.map((q, i) => (i === k ? where(e) : q))); }}
+        onPointerUp={() => (drag.current = null)} onPointerLeave={() => (drag.current = null)}>
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
+          {p.length >= 3 && <path d={`M${p.map(([x, y]) => `${x * 100},${y * 100}`).join('L')}Z`} fill="rgba(236,72,153,.25)" stroke="#ec4899" strokeWidth="0.8" vectorEffect="non-scaling-stroke" />}
+          {p.map(([x, y], i) => <circle key={i} cx={x * 100} cy={y * 100} r="2.6" fill="#fff" stroke="#ec4899" strokeWidth="1" className="cursor-move" onPointerDown={e => { e.stopPropagation(); onStart(); drag.current = i; (e.target as Element).setPointerCapture?.(e.pointerId); }} onDoubleClick={() => onChange(p.filter((_, j) => j !== i))} />)}
+        </svg>
+      </div>
+      <div className="flex gap-1.5"><button onClick={() => onChange(p.slice(0, -1))} disabled={p.length <= 3} className={btn}>Take the last point away</button><button onClick={() => onChange([])} className={btn}>Start again</button></div>
+      <p className="text-slate-500">{p.length < 3 ? 'Click at least 3 points around what should show.' : 'Click to add a point; drag one to move it; double-click one to take it away.'}</p>
     </div>
   );
 }
@@ -444,13 +597,7 @@ function TextTools({ l, fx, onStart, onLayer, onFx }: { l: Layer; fx: Fx; onStar
       <textarea value={l.text} onFocus={onStart} onChange={e => onLayer({ text: e.target.value, timing: undefined })} rows={2} aria-label="Text" className="w-full rounded-md border border-slate-700 bg-slate-950 p-2 text-sm" />
       <section>
         <div className={`${head} mb-1`}>Designs</div>
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(92px,1fr))] gap-1.5">
-          {TEXT_STYLES.map(x => (
-            <button key={x.id} onClick={() => { onStart(); onLayer({ style: x.s, look: x.id === 'box' ? 'box' : 'plain', words: x.words, timing: x.words === 'type' ? undefined : l.timing }); onFx({ enter: x.enter }); }} className={`${tile(false)} flex h-12 items-center justify-center bg-slate-800 px-1`}>
-              <span style={{ fontFamily: FONTS.find(f => f.id === x.s.font)?.css, color: x.s.color || '#000', background: x.s.bg || (x.id === 'box' ? '#facc15' : undefined), padding: '1px 6px', borderRadius: 4, textTransform: x.s.caps ? 'uppercase' : undefined, textShadow: x.s.glow ? `0 0 6px ${x.s.glow}` : x.s.strokeW ? `0 0 2px ${x.s.stroke}, 0 0 2px ${x.s.stroke}` : undefined, fontSize: 14 }}>{x.label}</span>
-            </button>
-          ))}
-        </div>
+        <Designs onPick={d => { onStart(); onLayer({ style: d.style, look: d.look, words: d.words, timing: d.words === 'type' ? undefined : l.timing }); onFx({ enter: d.enter }); }} />
       </section>
       <div className="grid gap-x-8 gap-y-3 lg:grid-cols-2">
         <section className="space-y-2">

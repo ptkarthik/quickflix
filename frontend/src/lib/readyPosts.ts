@@ -467,6 +467,8 @@ function worldScope0(templateId: string, today: string): WorldScope | null {
     const p = presets.find(x => x.id === m[1]);
     return p ? { label: `${p.emoji} ${p.label}`, filter: presetFilter(p) } : null;
   }
+  // weekday moods: any well-rated title can be added (the mood itself comes from reviews, not from a filter)
+  if (templateId.startsWith('mood-')) { const tv = templateId.startsWith('mood-sunday-binge'); return { label: tv ? '📺 Well-rated series' : '🎬 Well-rated films', filter: { kind: tv ? 'tv' : 'movie', minRating: '7', sort: 'score' } }; }
   const f = templateId.match(/^fresh-([a-z]{2})-(.+)$/);
   if (f) {
     const lang = FRESH_LANGS.find(([l]) => l === f[1]);

@@ -20,14 +20,16 @@ const btn = 'flex items-center gap-1 rounded-md bg-slate-800 px-2 py-1.5 font-se
  * Everything you can put on the timeline, next to it: trailers (saved once, in every section), what you cut (also by
  * person), your Library, your own videos, the phone, the webcam. Click + or drag it onto a row.
  */
-export function MediaTray({ films, clock, onAdd }: {
+export function MediaTray({ films, clock, onAdd, open }: {
+  /** the shelf to start on */
+  open?: MediaFrom;
   /** the post's films, for their trailers */
   films: string[];
   clock: Clock;
   /** main = on the main track at the white line; over = on top of it */
   onAdd: (item: MediaItem, where: 'main' | 'over', parts?: Part[]) => Promise<void> | void;
 }) {
-  const [tab, setTab] = useState<MediaFrom>(films.length ? 'trailer' : 'cut');
+  const [tab, setTab] = useState<MediaFrom>(open || (films.length ? 'trailer' : 'cut'));
   const [kind, setKind] = useState<MediaKind>('video');
   const [q, setQ] = useState('');
   const [list, setList] = useState<MediaList | null>(null);

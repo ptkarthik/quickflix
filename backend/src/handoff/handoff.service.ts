@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as QRCode from 'qrcode';
 import { writeZip } from '../reels/zip.util';
-import { inFormats } from './formats';
+import { FORMAT_NAME, inFormats, type Format } from './formats';
 
 const DIR = path.join(process.cwd(), 'data', 'handoff');
 const TTL_MS = 24 * 3600 * 1000;
@@ -147,9 +147,9 @@ export class HandoffService {
   }
 
   /** One finished Reel → Instagram / YouTube Short (9:16) and, when wanted, a wide YouTube video (16:9), behind one QR code. */
-  async formats(file: Express.Multer.File | undefined, body: { title?: string; caption?: string; ytTitle?: string; ytDescription?: string; notes?: string; wide?: string }, covers?: Express.Multer.File[]) {
+  async formats(file: Express.Multer.File | undefined, body: { title?: string; caption?: string; ytTitle?: string; ytDescription?: string; notes?: string; wide?: string; sizes?: string }, covers?: Express.Multer.File[]) {
     if (!file?.buffer?.length && !covers?.length) throw new BadRequestException('Nothing to send');
-    const made = !file?.buffer?.length ? [] : await inFormats(file.buffer, body.wide === '0' ? ['tall'] : ['tall', 'wide']).catch(e => { throw new BadRequestException((e as Error).message); });
+    const made = !file?.buffer?.length ? [] : await inFormats(file.buffer, ['tall', ...(body.sizes !== undefined ? String(body.sizes).split(',').filter((f): f is Format => ['wide', 'square', 'feed'].includes(f)) : body.wide === '0' ? [] : ['wide' as const])]).catch(e => { throw new BadRequestException((e as Error).message); });
     this.cleanup();
     const title = String(body.title || '').slice(0, 120);
     const base = cleanName(title) || 'Reel';
@@ -157,7 +157,7 @@ export class HandoffService {
     const dir = path.join(DIR, token);
     fs.mkdirSync(dir, { recursive: true });
     const files = made.map(m => {
-      const name = `${base} - ${m.format === 'tall' ? 'Instagram Reel + YouTube Short' : 'YouTube video 16x9'}.mp4`;
+      const name = `${base} - ${FORMAT_NAME[m.format]}.mp4`;
       fs.copyFileSync(m.path, path.join(dir, name));
       return { name, type: 'video/mp4', size: fs.statSync(m.path).size, label: m.format };
     });

@@ -54,6 +54,14 @@ export class ReelsController {
     sendFile(req, res, f, f.endsWith('.webm') ? 'video/webm' : f.endsWith('.mov') ? 'video/quicktime' : 'video/mp4');
   }
 
+  /** GET /reels/film-trailers/progress — what the Reel being made is doing now (null: nothing). */
+  @Get('film-trailers/progress')
+  renderProgress() { return { now: this.filmTrailers.progress() }; }
+
+  /** POST /reels/film-trailers/stop — stop the Reel being made (and any waiting). */
+  @Post('film-trailers/stop')
+  renderStop() { return this.filmTrailers.stopAll(); }
+
   /** POST /reels/film-trailers/render (multipart): cards[] (the post's slides), outro (JPEG); options = JSON {films:[{trailerId, clips, card}], style, …}. */
   @Post('film-trailers/render')
   @UseInterceptors(FileFieldsInterceptor([{ name: 'cards', maxCount: 40 }, { name: 'outro', maxCount: 1 }, { name: 'audio', maxCount: 1 }, { name: 'overlay', maxCount: 1 }, { name: 'pics', maxCount: 160 }], { limits: { fileSize: 30 * 1024 * 1024 } }))

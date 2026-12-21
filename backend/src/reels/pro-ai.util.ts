@@ -4,7 +4,8 @@
  */
 import { EFFECT_LIST, ENTERS, LOOKS, MOVES, RAMPS, TRANSITION_LIST, VOICES } from './pro-core';
 
-export type StepDo = 'transition' | 'look' | 'effect' | 'speed' | 'move' | 'text' | 'voice' | 'trim' | 'order' | 'remove' | 'add' | 'music';
+/** length / subtitles / beats / fillers / reframe: whole-Reel jobs the app does itself (the AI only asks for them) */
+export type StepDo = 'transition' | 'look' | 'effect' | 'speed' | 'move' | 'text' | 'voice' | 'trim' | 'order' | 'remove' | 'add' | 'music' | 'length' | 'subtitles' | 'beats' | 'fillers' | 'reframe';
 export interface EditStep {
   do: StepDo;
   /** the piece (its id), or 'all' */
@@ -68,6 +69,13 @@ Answer ONLY with JSON: {"idea":"one short sentence about the edit","steps":[...]
 {"do":"trim","on":"<id>","amount":<new seconds>}
 ${a.mode === 'first' ? '{"do":"add","item":<number>,"start":<s>,"end":<s>,"on":"<id it goes after, or start>"}\n' : ''}{"do":"order","order":["<every id, new order>"]}
 {"do":"music","value":"<one of: ${a.moods.join(' | ')}>"}
+Jobs the app does itself (use them when the editor asks for it, once each):
+{"do":"length","amount":<seconds the whole Reel should be, 5-90>} (e.g. "make it 60 seconds", "shorter")
+{"do":"subtitles","value":"<language, e.g. Tamil, English, Hindi>"} (subtitles from what is said, in that language)
+{"do":"beats"} (cuts land on the music's beats)
+{"do":"fillers"} (removes "um", "ah" and the like from what people say)
+{"do":"reframe"} (wide videos fill the tall frame, following the person's face)
+To remove background noise use {"do":"voice","on":"<id with sound>","value":"clean"} for each piece with sound.
 
 transitions: ${ids(TRANSITION_LIST)}
 looks: ${ids(LOOKS)}
@@ -114,8 +122,13 @@ export function readSteps(raw: unknown, a: EditAsk): { idea: string; steps: Edit
         return [{ do: 'add', item, start, end, on, why }];
       }
       case 'music': return a.moods.includes(value) ? [{ do: 'music', value, why }] : [];
+      case 'length': { const n = num(s.amount, 5, 90, 0); return n ? [{ do: 'length', amount: Math.round(n), why }] : []; }
+      case 'subtitles': { const lang = str(s.value, 30).replace(/[^\p{L} ()-]/gu, ''); return [{ do: 'subtitles', value: lang || 'English', why }]; }
+      case 'beats': case 'fillers': case 'reframe': return [{ do: s.do, why }];
       default: return [];
     }
   });
-  return { idea: str(x.idea, 200), steps: steps.slice(0, 24) };
+  // each job once
+  const once = steps.filter((s, i) => !['length', 'subtitles', 'beats', 'fillers', 'reframe'].includes(s.do) || steps.findIndex(t => t.do === s.do) === i);
+  return { idea: str(x.idea, 200), steps: once.slice(0, 24) };
 }

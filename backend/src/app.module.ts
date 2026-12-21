@@ -2,6 +2,7 @@ import { HandoffModule } from './handoff/handoff.module';
 import { LibraryModule } from './library/library.module';
 import { CharactersModule } from './characters/characters.module';
 import { InspirationModule } from './inspiration/inspiration.module';
+import { MoodsModule } from './moods/moods.module';
 import { ReadyModule } from './ready/ready.module';
 import { Module } from '@nestjs/common';
 import { WorldModule } from './world/world.module';
@@ -54,6 +55,7 @@ import { MediaModule } from './media/media.module';
     GrowthModule,
     TrendsModule,
     ReadyModule,
+    MoodsModule,
     HandoffModule,
     LibraryModule,
     CharactersModule,

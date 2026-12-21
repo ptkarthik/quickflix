@@ -11,11 +11,14 @@ import { CINEMA_DOMAIN, OTT_DOMAIN, PostItem, WORLD_DOMAIN, cinemaPostItem, worl
 import { DEFAULT_CHOICE, ThemeChoice } from '@/lib/themes';
 import { WORLD_LANGS, baseTemplate, buildInLanguages, deskLanguages, langLabel, recountText } from '@/lib/readyPosts';
 import { Desk, Dropped, ReadyInput, ReadyPost, ReadyStatus, buildCinema, buildOtt, buildWorld, cinemaMisfit, keepPeriods, ottMisfit, ottNext, readyApi, readyStage, worldScope, usable, worldMisfit, worldPresetOf } from '@/lib/readyPosts';
+import { MoodAbout, buildMoods, moodCaption, moodIdOf, moodsApi } from '@/lib/moods';
+import { useStored } from '@/lib/useStored';
 import { SlideBrand } from './OttSlides';
 import { CarouselComposer, CustomSlide, TitleSlideExtras } from './CarouselComposer';
 import { ClickToScroll } from './ClickToScroll';
 import { TitleFinder } from './TitleFinder';
 
+export type ReadyRow = Row;
 type Row = Omit<ReadyPost, 'status'> & { status: ReadyStatus };
 const DOMAIN = { ott: OTT_DOMAIN, cinema: CINEMA_DOMAIN, world: WORLD_DOMAIN };
 const DESK_WORD = { ott: 'OTT', cinema: 'Cinema', world: 'World' };
@@ -102,6 +105,7 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
           if (bad.length) drops.push({ id: p.id, itemIds: p.itemIds.filter(id => !bad.some(b => b.id === id)), dropped: bad.map(b => ({ id: b.id, title: p.preview?.find(x => x.id === b.id)?.title || 'A title', why: b.why!, at })) });
         }
       }
+      posts = [...await buildMoods(desk, langsNow, today), ...posts];
       const res = await readyApi.sync(desk, { today, posts, drops, keepPeriods: keepPeriods(desk, today) });
       await load();
       const droppedN = drops.reduce((a, d) => a + d.dropped.length, 0);
@@ -123,6 +127,12 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
       if (autoRan.current) return;
       autoRan.current = true;
       if (res.lastRefresh !== today) refresh(res.posts);
+      // the weekday moods may have been read after today's refresh (or only one was made on the Moods page) — add the missing ones
+      else buildMoods(desk, langs, today).then(async all => {
+        const have = new Set(res.posts.map(p => `${p.templateId}|${p.periodKey}`));
+        const posts = all.filter(p => !have.has(`${p.templateId}|${p.periodKey}`));
+        if (posts.length) { await readyApi.sync(desk, { today, posts }); if (!stop) await load(); }
+      }).catch(() => null);
     }, e => setMsg({ text: (e as Error).message, err: true }));
     return () => { stop = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -302,7 +312,7 @@ function ReadyCard({ r, old, onOpen, onDelete }: { r: Row; old?: boolean; onOpen
 
 const CAPTION_HEAD = /^(🍿 OTT Releases This Week.*|🎬 New in Cinemas This Week.*|🗓 .* in Cinemas|🍿 Now Playing in Cinemas|⚠️ Release Date Updates)$/m;
 
-function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand, extraTags, controlsTop, onBack, onSaved, onDelete, onApproved, onApprovedOtt, onApprovedCinema }: {
+export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand, extraTags, controlsTop, onBack, onSaved, onDelete, onApproved, onApprovedOtt, onApprovedCinema }: {
   desk: Desk; post: Row; ott: Map<string, OttRelease>; cinema: Map<string, CinemaRelease>; allOtt: OttRelease[]; allCinema: CinemaRelease[];
   brand: SlideBrand; extraTags: string; controlsTop: React.ReactNode;
   onBack: () => void; onSaved: (r: Row) => void; onDelete: () => void; onApproved?: (ids: string[]) => void;
@@ -351,11 +361,29 @@ function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand, extraT
   const items = ids.map(itemOf).filter(Boolean) as PostItem[];
   const loading = desk === 'world' && items.length < ids.length && ids.some(id => !world.has(id));
 
-  // ── save your edits (debounced) ──
-  const first = useRef(true);
-  const editKey = JSON.stringify({ ids, kicker, heading, sub, notes, cta, numbered, base: theme.base });
+  // ── weekday mood posts: the poster slide carries only the one-line reason; the story is the next slide ──
+  const moodId = moodIdOf(post.templateId);
+  const [about, setAbout] = useState<MoodAbout>({});
+  const [moodShow, setMoodShow] = useStored('mood.show', { story: true, critics: true });
   useEffect(() => {
-    if (first.current) { first.current = false; return; }
+    if (!moodId || !idKey) return;
+    let stop = false;
+    moodsApi.about(desk, moodId, idKey.split(',')).then(a => { if (!stop) setAbout(a); }, () => null);
+    return () => { stop = true; };
+  }, [desk, moodId, idKey]);
+  const moodExtras = (id: string): TitleSlideExtras => {
+    const a = about[id];
+    if (!moodId || !a) return {};
+    return { note: notes[id] || a.why || undefined };
+  };
+
+  // ── save your edits (debounced) ──
+  const editKey = JSON.stringify({ ids, kicker, heading, sub, notes, cta, numbered, base: theme.base });
+  // only a real change is saved — just opening a post must not mark it "edited by you" (React runs effects twice in development)
+  const lastKey = useRef(editKey);
+  useEffect(() => {
+    if (lastKey.current === editKey) return;
+    lastKey.current = editKey;
     const t = setTimeout(() => {
       setSave('saving');
       const preview = ids.map(id => { const it = itemOf(id); const old = post.preview?.find(x => x.id === id); return { id, title: it?.title || old?.title || '', poster: it?.posterPath ?? old?.poster ?? null }; });
@@ -430,6 +458,7 @@ function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand, extraT
   const ottStage: Stage = desk === 'world' ? 'released' : readyStage(desk, post, today);
   const ottOf = (r: PostItem) => (r.cinema ? ottNext(r.cinema, allOtt) : null);
   const caption = (ordered: PostItem[], ai: AiCaptionCopy | null) => {
+    if (moodId) return moodCaption(desk, ordered, { kicker, heading, sub, notes, about, ...moodShow, numbered, cta, handle: brand.handle, extraTags, ai });
     if (desk === 'ott') return ottStage === 'upcoming'
       ? upcomingCaption(ordered, heading, sub, notes, brand.handle, extraTags, today, ai, cta)
       : releasedCaption(ordered, heading, notes, brand.handle, extraTags, today, ai, cta, numbered);
@@ -509,6 +538,12 @@ function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand, extraT
             </select>
           </label>
         </div>
+        {moodId && (
+          <div className="flex flex-wrap items-center gap-3 rounded-md bg-slate-950/60 px-2 py-1.5 text-xs text-slate-300">
+            <label className="flex items-center gap-1.5"><input type="checkbox" checked={moodShow.story} onChange={e => setMoodShow({ ...moodShow, story: e.target.checked })} /> Story in the caption</label>
+            <label className="flex items-center gap-1.5"><input type="checkbox" checked={moodShow.critics} onChange={e => setMoodShow({ ...moodShow, critics: e.target.checked })} /> Critics in the caption (small print)</label>
+          </div>
+        )}
         <div className="flex flex-wrap gap-2 text-[11px]">
           {post.edited && <button onClick={resetToApp} className="flex items-center gap-1 rounded bg-slate-800 hover:bg-slate-700 px-2 py-1 text-slate-300"><RotateCcw className="w-3 h-3" /> Back to the app’s version</button>}
           <button onClick={onDelete} className="flex items-center gap-1 rounded bg-slate-800 hover:bg-slate-700 px-2 py-1 text-slate-300 hover:text-red-400"><Trash2 className="w-3 h-3" /> Delete this post</button>
@@ -569,7 +604,7 @@ function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand, extraT
       controls={controls}
       cover={{ kicker, heading, subheading: sub }}
       outroLine={outroLine}
-      titleExtras={titleExtras}
+      titleExtras={(r, rank) => ({ ...titleExtras(r, rank), ...moodExtras(r.id) })}
       includeOutro={includeOutro} setIncludeOutro={setIncludeOutro}
       hideCover={hideCover} setHideCover={setHideCover}
       customSlides={customSlides} setCustomSlides={setCustomSlides}

@@ -75,6 +75,11 @@ function mergeOrder(order: string[], all: string[]): string[] {
 
 const MAX_SLIDES = 20; // Instagram carousel limit (app)
 const PREVIEW_SCALE = 0.26;
+/** the story slide the app puts right after each title (the poster slide itself never carries the story) */
+const storyId = (titleId: string) => `story-${titleId}`;
+const isAutoStory = (c: CustomSlide) => c.id.startsWith('story-');
+/** cover + title & story for each + end slide must fit Instagram's limit */
+const MAX_WITH_STORY = Math.floor((MAX_SLIDES - 2) / 2);
 
 export interface TitleSlideExtras {
   rank?: number;
@@ -163,8 +168,8 @@ export function CarouselComposer({
   // What's on each title slide (your layout for this desk's carousels, remembered)
   const { look, setLook, reset: resetLook, copyToAllDesks } = usePostLook(domain.kind, 'slide');
   const [lookOpen, setLookOpen] = useState(false);
-  /** the Reel maker, opened for Instagram / YouTube Short / YouTube video (auto = one click with music) */
-  const [reelOpen, setReelOpen] = useState<false | { target: ReelTarget; auto: boolean }>(false);
+  /** the Reel maker, opened for Instagram / YouTube Short / YouTube video */
+  const [reelOpen, setReelOpen] = useState<false | { target: ReelTarget }>(false);
   /** true only while the Reel's pictures are being drawn */
   const [reelMode, setReelMode] = useState(false);
   /** Page numbers on slides: titles only (matches the rank badges), all slides, or none — remembered. */
@@ -181,11 +186,31 @@ export function CarouselComposer({
     try { localStorage.setItem(`carousel.pageMode.${domain.kind}`, m); } catch {}
   };
 
+  // ── "The story" slide after every title: on for all desks, remembered; yours to edit, move or remove ──
+  const [storyWanted, setStoryWanted] = useStored<boolean>('carousel.storySlides', true);
+  const storyFits = items.length <= MAX_WITH_STORY;
+  const storyOn = storyWanted && storyFits;
+  /** made once per title, so one you remove stays removed */
+  const storyMade = useRef(new Set<string>());
+  useEffect(() => {
+    if (!storyOn) return;
+    const made: CustomSlide[] = [];
+    for (const r of items) {
+      if (storyMade.current.has(r.id)) continue;
+      const slide = newInfoSlide('story', r, extras[r.id] || null, '');
+      if (!slide.body.trim()) continue; // no story known (yet) — never an empty slide
+      storyMade.current.add(r.id);
+      made.push({ ...newCustomSlide('', `${KIND_LABEL.story} · ${displayTitle(r)}`), id: storyId(r.id), info: { titleId: r.id, slide } });
+    }
+    if (made.length) setCustomSlides(cs => [...cs, ...made.filter(m => !cs.some(c => c.id === m.id))]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when the titles (or their looked-up plots) change
+  }, [itemIds, storyOn, extras]);
+
   const allKeys = [
     ...(hideCover ? [] : ['cover']),
-    ...items.map(r => `t:${r.id}`),
-    // info slides follow their title; if the title is removed from the post they go too
-    ...customSlides.filter(c => !c.info || items.some(r => r.id === c.info!.titleId)).map(c => `c:${c.id}`),
+    // info slides come right after their title; if the title is removed from the post they go too
+    ...items.flatMap(r => [`t:${r.id}`, ...customSlides.filter(c => c.info?.titleId === r.id && (storyOn || !isAutoStory(c))).map(c => `c:${c.id}`)]),
+    ...customSlides.filter(c => !c.info).map(c => `c:${c.id}`),
     ...(includeOutro ? ['outro'] : []),
   ];
   const keys = mergeOrder(order, allKeys);
@@ -250,10 +275,39 @@ export function CarouselComposer({
 
   const moveSlide = (from: number, to: number) => {
     if (to < 0 || to >= keys.length || from === to) return;
-    const next = [...keys];
-    const [k] = next.splice(from, 1);
-    next.splice(to, 0, k);
-    setOrder(next);
+    const ownerOf = (key: string) => (key.startsWith('c:') ? customSlides.find(c => `c:${c.id}` === key)?.info?.titleId : undefined);
+    /** a title and the slides about it that sit right after it */
+    const blockAt = (i: number) => {
+      let end = i + 1;
+      if (keys[i]?.startsWith('t:')) while (end < keys.length && ownerOf(keys[end]) === keys[i].slice(2)) end++;
+      return [i, end] as const;
+    };
+    const k = keys[from];
+    if (!k.startsWith('t:')) {
+      const next = [...keys];
+      next.splice(from, 1);
+      next.splice(to, 0, k);
+      setOrder(next);
+      return;
+    }
+    // a title takes its story (and other slides about it) along, and never lands between another title and its story
+    const [, end] = blockAt(from);
+    const block = keys.slice(from, end);
+    let at: number;
+    if (to > from) {
+      const target = Math.max(to, end);
+      if (target >= keys.length) return;
+      const owner = ownerOf(keys[target]);
+      at = blockAt(owner ? Math.max(0, keys.indexOf(`t:${owner}`)) : target)[1];
+      if (at <= target) at = target + 1;
+    } else {
+      const owner = ownerOf(keys[to]);
+      const head = owner ? keys.indexOf(`t:${owner}`) : -1;
+      at = head >= 0 && head < to ? head : to;
+    }
+    const rest = keys.filter((_, i) => i < from || i >= end);
+    rest.splice(at > from ? at - block.length : at, 0, ...block);
+    setOrder(rest);
   };
   const removeSlide = (key: string) => {
     if (key === 'cover') setHideCover(true);
@@ -493,7 +547,7 @@ export function CarouselComposer({
               className="flex items-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
               <Eye className="w-4 h-4" /> Preview on Instagram
             </button>
-            <PlatformBar onVideo={(t, auto) => setReelOpen({ target: t, auto: !!auto })} carouselAnchor="ig-share-carousel" disabledReason={totalSlides === 0 ? 'Add a title first' : null} />
+            <PlatformBar onVideo={t => setReelOpen({ target: t })} carouselAnchor="ig-share-carousel" disabledReason={totalSlides === 0 ? 'Add a title first' : null} />
             <button onClick={exportAll} disabled={!!exporting || totalSlides === 0}
               className="flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
               {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
@@ -520,6 +574,9 @@ export function CarouselComposer({
         )}
         <div className="flex flex-wrap items-center gap-2">
           <p className="flex-1 text-xs text-slate-500">Drag slides (or use ◀ ▶) to arrange them. “Picture” changes a slide’s image for this post only.</p>
+          <label className={`flex items-center gap-1.5 text-xs ${storyFits ? 'text-slate-300' : 'text-slate-500'}`} title={storyFits ? 'Each title’s story on its own slide, right after its poster' : `Instagram allows ${MAX_SLIDES} slides — story slides fit up to ${MAX_WITH_STORY} titles`}>
+            <input type="checkbox" checked={storyOn} disabled={!storyFits} onChange={e => setStoryWanted(e.target.checked)} /> Story as next slide{storyFits ? '' : ` (up to ${MAX_WITH_STORY} titles)`}
+          </label>
           <label className="flex items-center gap-1.5 text-xs text-slate-400">Page numbers
             <select value={pageMode} onChange={e => changePageMode(e.target.value as 'titles' | 'all' | 'off')} className="rounded-md bg-slate-950 border border-slate-700 px-2 py-1 text-xs text-slate-200">
               <option value="titles">Titles only (1/{slideItems.length || 'n'}) — matches ranks</option>
@@ -779,7 +836,7 @@ export function CarouselComposer({
             </Overlay>
           );
         })()}
-        {reelOpen && <ReelMaker ownCover={ownCover} renderImages={renderForReel} caption={caption} slideCount={totalSlides} slug={slug} title={cover.heading} handle={brand.handle} accent={postTheme.accent} kind={`${publishKind}-reel`} trailerTitles={items.map(trailerTitleOf)} autoMake={!!reelOpen && reelOpen.auto} target={reelOpen ? reelOpen.target : undefined} mood={musicMoodFor(slideItems.map(r => r.genres || '').join(','))} slideLabels={slideViews.map(v => (v.kind === 'title' ? v.label : ''))} pictureSources={items.map(r => ({ label: displayTitle(r), load: (q?: string) => domain.images(r.id, q) }))} films={slideItems.map(r => reelFilmOf(r, displayTitle(r)))} youtube={{ kind: publishKind, slideTexts: [cover.kicker, cover.heading, coverSub, ...slideItems.map(r => r.title)], ...postFacts(slideItems, domain.kind), film: slideItems.length === 1 ? { title: slideItems[0].title, year: slideItems[0].originalYear ? String(slideItems[0].originalYear) : null } : null, pictures: slideItems.map((r, k) => ({ slide: k + 2, status: pictureStatus(r.posterPath) })) }} onClose={() => setReelOpen(false)} />}
+        {reelOpen && <ReelMaker ownCover={ownCover} renderImages={renderForReel} caption={caption} slideCount={totalSlides} slug={slug} title={cover.heading} handle={brand.handle} accent={postTheme.accent} kind={`${publishKind}-reel`} trailerTitles={items.map(trailerTitleOf)} target={reelOpen ? reelOpen.target : undefined} mood={musicMoodFor(slideItems.map(r => r.genres || '').join(','))} slideLabels={slideViews.map(v => (v.kind === 'title' ? v.label : ''))} storySlides={slideViews.map(v => customSlides.some(c => `c:${c.id}` === v.key && isAutoStory(c)))} pictureSources={items.map(r => ({ label: displayTitle(r), load: (q?: string) => domain.images(r.id, q) }))} films={slideItems.map(r => { const f = reelFilmOf(r, displayTitle(r)); const own = customSlides.find(c => c.id === storyId(r.id))?.info?.slide.body; return own ? { ...f, overview: own } : f; })} youtube={{ kind: publishKind, slideTexts: [cover.kicker, cover.heading, coverSub, ...slideItems.map(r => r.title)], ...postFacts(slideItems, domain.kind), film: slideItems.length === 1 ? { title: slideItems[0].title, year: slideItems[0].originalYear ? String(slideItems[0].originalYear) : null } : null, pictures: slideItems.map((r, k) => ({ slide: k + 2, status: pictureStatus(r.posterPath) })) }} onClose={() => setReelOpen(false)} />}
         {previewOpen && (
           <InstagramPreview slides={slideViews} handle={brand.handle} accent={brand.accent} caption={caption} onMove={moveSlide} onClose={() => setPreviewOpen(false)} />
         )}

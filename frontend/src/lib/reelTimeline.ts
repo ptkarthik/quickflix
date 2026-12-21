@@ -13,6 +13,13 @@ export interface MediaItem {
   bars?: { x: number; y: number; w: number; h: number; srcW: number; srcH: number } | null;
 }
 export interface MediaList { items: MediaItem[]; total: number; folder: string; importing: string | null }
+/** the file a preview video plays, as the timeline points at it (for its sound wave) */
+export const refOfSrc = (src: string): string | null => {
+  const m = /[?&]ref=([^&]+)/.exec(src) || null;
+  if (m) return decodeURIComponent(m[1]);
+  const t = /\/reels\/film-trailers\/([^/]+)\/file/.exec(src);
+  return t ? `trl:${t[1]}` : null;
+};
 export const mediaUrl = (ref: string) => `${API_BASE}/reel-media/file?ref=${encodeURIComponent(ref)}`;
 export const thumbUrl = (ref: string, t = 0) => `${API_BASE}/reel-media/thumb?ref=${encodeURIComponent(ref)}&t=${t.toFixed(1)}`;
 /** A library GIF has its own small picture (see-through parts kept). */
@@ -21,7 +28,8 @@ export const itemThumb = (x: { ref: string; kind: MediaKind; secs: number }) => 
 /* ───────────── the timeline ───────────── */
 
 /** A video you placed on the main track. */
-export interface MediaClip { key: string; ref: string; name: string; start: number; end: number; /** the whole file */ dur: number; hasAudio: boolean; volume: number; /** 'fill' or a zoom, as for trailer shots */ size: string; /** music gets quieter while it plays */ duck: boolean }
+export interface MediaClip { key: string; ref: string; name: string; start: number; end: number; /** the whole file */ dur: number; hasAudio: boolean; volume: number; /** 'fill' or a zoom, as for trailer shots */ size: string; /** music gets quieter while it plays */ duck: boolean; /** made by the smart edit: what's already in it */ talk?: { credit: string; trailer: boolean };
+  /** full screen following a face: [seconds in the file, 0–1 across the picture] */ follow?: Array<[number, number]> }
 export interface Box { x: number; y: number; w: number; h: number }
 export type TextLook = 'box' | 'plain' | 'outline';
 /** Your own design of a text (what isn't set comes from its look). */
@@ -44,7 +52,12 @@ export interface Tracks {
   joins?: Record<string, Join>;
   /** over the whole Reel */
   master?: Fx;
+  /** markers you put on the timeline (seconds) */
+  marks?: number[];
+  /** rows you locked (can't be changed by a click or a drag) or turned off (hidden / silent, also in the made Reel) */
+  rows?: { lock?: RowName[]; off?: RowName[] };
 }
+export type RowName = 'main' | 'fx' | 'over' | 'text' | 'sound' | 'music';
 export const NO_TRACKS: Tracks = { media: [], layers: [] };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -160,6 +173,8 @@ export class Clock {
   /** goes up whenever the players must jump to `t` */
   n = 0;
   total = 0;
+  /** this part again and again */
+  private loop: [number, number] | null = null;
   private raf = 0;
   private last = 0;
   private readonly subs = new Set<() => void>();
@@ -175,6 +190,7 @@ export class Clock {
       if (!this.playing) return;
       this.t += (now - this.last) / 1000;
       this.last = now;
+      if (this.loop && this.t >= this.loop[1]) { this.t = this.loop[0]; this.n++; }
       if (this.t >= this.total) { this.t = this.total; this.pause(); return; }
       this.tell();
       this.raf = requestAnimationFrame(step);
@@ -183,6 +199,8 @@ export class Clock {
     this.tell();
   };
   pause = () => { if (!this.playing) return; this.playing = false; cancelAnimationFrame(this.raf); this.n++; this.tell(); };
+  /** never the same jump number as another clock, so players always follow the one that's shown */
+  playLoop = (from: number, to: number) => { this.pause(); this.n += 1e6; this.total = to + 1; this.loop = [from, Math.max(from + 0.3, to)]; this.seek(from); this.play(); };
   toggle = () => (this.playing ? this.pause() : this.play());
 }
 /** Follow the clock; redraws only when what `pick` gives back changes (a number, text or true / false). */

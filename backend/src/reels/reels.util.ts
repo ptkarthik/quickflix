@@ -152,7 +152,7 @@ export function ffmpegArgs(slidePaths: string[], o: ReelOptions, outPath: string
     // any picture (a 4:5 post slide, a 9:16 story slide) whole on a blurred copy of itself, in the video's shape;
     // the slow move works on the whole frame (drawn twice the size so it doesn't wobble)
     const move = o.motion ? `,zoompan=${zoom}:d=1:s=${size.w}x${size.h}:fps=${FPS}` : '';
-    f.push(fitOnBlur(`[${i}:v]`, size, `${move},fps=${FPS},format=yuv420p,setsar=1,settb=1/${FPS}[v${i}]`, `p${i}`, o.motion ? 2 : 1, 'gblur=sigma=40,eq=brightness=-0.18:saturation=1.1'));
+    f.push(fitOnBlur(`[${i}:v]`, size, `${move},fps=${FPS},format=yuv420p,setsar=1,settb=1/${FPS}[v${i}]`, `p${i}`, o.motion ? 2 : 1, 'eq=brightness=-0.18:saturation=1.1'));
   }
   const fx = effectFilter(o.effect);
   const VOUT = fx ? 'vraw' : 'vout';

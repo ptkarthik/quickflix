@@ -69,8 +69,8 @@ export function CharacterStudio({ kind, id, personId, character }: { kind: 'movi
   const [cur, setCur] = useState(0);
   const [caption, setCaption] = useState('');
   const [copied, setCopied] = useState(false);
-  /** the Reel maker, opened for Instagram / YouTube Short / YouTube video (auto = one click with music) */
-  const [reel, setReel] = useState<false | { target: ReelTarget; auto: boolean }>(false);
+  /** the Reel maker, opened for Instagram / YouTube Short / YouTube video */
+  const [reel, setReel] = useState<false | { target: ReelTarget }>(false);
   const [exporting, setExporting] = useState(false);
   const [checked, setChecked] = useState(false);
   const refs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -726,7 +726,7 @@ export function CharacterStudio({ kind, id, personId, character }: { kind: 'movi
             <label className="flex items-center gap-2 text-sm text-white"><input type="checkbox" checked={checked} onChange={e => toggleCheck(e.target.checked)} /> I’ve read the slides against the sources (story, names, quotes)</label>
             <div className="flex flex-wrap items-center gap-2">
               <button onClick={download} disabled={exporting || !onSlides.length} className="flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-2 text-white hover:bg-indigo-700 disabled:opacity-50">{exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Download {onSlides.length} JPEGs</button>
-              <PlatformBar onVideo={(t, auto) => setReel({ target: t, auto: !!auto })} carouselAnchor="ig-share-character" disabledReason={!onSlides.length ? 'No slides on' : checked ? null : 'Tick “I’ve read the slides against the sources” first'} extraYoutube={<a href={`/youtube?kind=${profile.film.kind}&id=${profile.film.id}&personId=${profile.actor.id}`} className="flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left hover:bg-slate-800"><span className="mt-0.5 text-red-300">▶</span><span><span className="block text-sm font-semibold text-white">Regular — long video essay</span><span className="block text-[11px] text-slate-400">5–12 min 16:9 deep dive written from the research, with chapters & thumbnail</span></span></a>} />
+              <PlatformBar onVideo={t => setReel({ target: t })} carouselAnchor="ig-share-character" disabledReason={!onSlides.length ? 'No slides on' : checked ? null : 'Tick “I’ve read the slides against the sources” first'} extraYoutube={<a href={`/youtube?kind=${profile.film.kind}&id=${profile.film.id}&personId=${profile.actor.id}`} className="flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left hover:bg-slate-800"><span className="mt-0.5 text-red-300">▶</span><span><span className="block text-sm font-semibold text-white">Regular — long video essay</span><span className="block text-[11px] text-slate-400">5–12 min 16:9 deep dive written from the research, with chapters & thumbnail</span></span></a>} />
               <div id="ig-share-character"><InstagramPublish cover={ownCover} renderImages={renderAll} caption={caption} kind="character" releaseId={profile.key} title={`${profile.character} — ${profile.film.title}`} disabledReason={checked ? null : 'Tick “I’ve read the slides against the sources” first.'} /></div>
             </div>
           </section>
@@ -751,7 +751,7 @@ export function CharacterStudio({ kind, id, personId, character }: { kind: 'movi
 
       {libOpen && coverContent && <CoverPicker domain="character" content={{ ...coverContent, headline: lib?.headline || coverSlide?.heading || profile?.character || '' }} current={lib?.spec || null} onPick={pickLib} onClose={() => setLibOpen(false)} />}
       {reel && (
-        <ReelMaker ownCover={ownCover} target={reel ? reel.target : undefined} autoMake={!!reel && reel.auto} youtube={shortCtx()} renderImages={() => renderAll(true)} caption={caption} slideCount={onSlides.length} slug={slug} title={`${profile.character} — ${profile.film.title}`} handle={handle} reelCtx={{ character: profile.character }} accent={theme.accent}
+        <ReelMaker ownCover={ownCover} target={reel ? reel.target : undefined} youtube={shortCtx()} renderImages={() => renderAll(true)} caption={caption} slideCount={onSlides.length} slug={slug} title={`${profile.character} — ${profile.film.title}`} handle={handle} reelCtx={{ character: profile.character }} accent={theme.accent}
           kind="character-reel" releaseId={profile.key} mood={musicMoodFor(profile.film.genres.join(','))}
           trailerTitles={[{ tmdbId: profile.film.id, kind: profile.film.kind, title: profile.film.title, year: profile.film.year, language: profile.film.language }]}
           slideLabels={onSlides.map(s => (s.id === 'cover' ? profile.film.title : ''))}

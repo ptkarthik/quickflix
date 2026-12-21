@@ -24,6 +24,8 @@ export function ReelFormats({ video, title, caption, ytTitle, ytDescription, use
   cover?: PersonalCtx;
 }) {
   const [wide, setWide] = useState(() => { try { return localStorage.getItem('reelWide.v1') !== '0'; } catch { return true; } });
+  /** Instagram feed copies too (square, 4:5) */
+  const [feed, setFeed] = useState(() => { try { return localStorage.getItem('reelFeed.v1') === '1'; } catch { return false; } });
   const [busy, setBusy] = useState<'scan' | 'save' | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -37,7 +39,7 @@ export function ReelFormats({ video, title, caption, ytTitle, ytDescription, use
   const cap = credited(trimmed ? keepTags(caption, 5) : caption);
   const yTitle = ((ytTitle || '').replace(/[<>]/g, '').trim() || title).slice(0, 100);
   const yDesc = credited(ytDescription ?? caption).slice(0, 5000);
-  const key = JSON.stringify([title, cap, yTitle, yDesc, wide]);
+  const key = JSON.stringify([title, cap, yTitle, yDesc, wide, feed]);
 
   const prepare = async () => {
     const full = key + coverSig(cover, 'reel');
@@ -50,7 +52,7 @@ export function ReelFormats({ video, title, caption, ytTitle, ytDescription, use
     }
     const fd = new FormData();
     fd.append('video', blob, 'reel.mp4');
-    for (const [k, v] of Object.entries({ title, caption: cap, ytTitle: yTitle, ytDescription: yDesc, wide: wide ? '1' : '0', notes: JSON.stringify(phoneNotes(checks)) })) fd.append(k, v);
+    for (const [k, v] of Object.entries({ title, caption: cap, ytTitle: yTitle, ytDescription: yDesc, wide: wide ? '1' : '0', sizes: [wide && 'wide', feed && 'square', feed && 'feed'].filter(Boolean).join(','), notes: JSON.stringify(phoneNotes(checks)) })) fd.append(k, v);
     const added = await appendCovers(fd, cover, 'reel');
     if (!added.ok) setErr('Your own cover picture couldn’t be made, so only the video is here. Try another picture on the cover.');
     const res = await apiFetch('/handoff/formats', { method: 'POST', body: fd }, 0);
@@ -84,7 +86,8 @@ export function ReelFormats({ video, title, caption, ytTitle, ytDescription, use
       </div>
       <p className="text-slate-300">9:16 for Instagram Reel, Story and YouTube Short (the same file).</p>
       <label className="flex items-start gap-1.5 text-slate-300"><input type="checkbox" checked={wide} onChange={e => { setWide(e.target.checked); try { localStorage.setItem('reelWide.v1', e.target.checked ? '1' : '0'); } catch { /* only now */ } }} className="mt-0.5" /> Also a wide 16:9 version for a regular YouTube video</label>
-      {busy && <p role="status" className="text-amber-300">{wide ? 'Preparing both versions. The first time can take up to a minute…' : 'Preparing…'}</p>}
+      <label className="flex items-start gap-1.5 text-slate-300"><input type="checkbox" checked={feed} onChange={e => { setFeed(e.target.checked); try { localStorage.setItem('reelFeed.v1', e.target.checked ? '1' : '0'); } catch { /* only now */ } }} className="mt-0.5" /> Also square (1:1) and 4:5 versions for the Instagram feed</label>
+      {busy && <p role="status" className="text-amber-300">{wide || feed ? 'Preparing all the versions. The first time can take up to a minute…' : 'Preparing…'}</p>}
       {note && <p role="status" className="text-emerald-300">{note}</p>}
       {err && <p className="text-amber-400">{err}</p>}
       {ready?.trimmed && <p className="text-slate-400">The phone gets your caption with its first 5 hashtags (Instagram’s limit).</p>}

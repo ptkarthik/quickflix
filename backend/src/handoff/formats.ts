@@ -8,9 +8,10 @@ const FFMPEG: string | null = (() => { try { return require('ffmpeg-static'); } 
 const DIR = path.join(process.cwd(), 'data', 'handoff-formats');
 const KEEP_MS = 24 * 3600 * 1000;
 
-/** tall = Instagram Reel / Story and YouTube Short (the same file) · wide = a regular YouTube video */
-export type Format = 'tall' | 'wide';
-export const SIZE: Record<Format, [number, number]> = { tall: [1080, 1920], wide: [1920, 1080] };
+/** tall = Instagram Reel / Story and YouTube Short (the same file) · wide = a regular YouTube video · square / feed = Instagram feed (1:1, 4:5) */
+export type Format = 'tall' | 'wide' | 'square' | 'feed';
+export const SIZE: Record<Format, [number, number]> = { tall: [1080, 1920], wide: [1920, 1080], square: [1080, 1080], feed: [1080, 1350] };
+export const FORMAT_NAME: Record<Format, string> = { tall: 'Instagram Reel + YouTube Short', wide: 'YouTube video 16x9', square: 'Instagram feed 1x1', feed: 'Instagram feed 4x5' };
 
 /** Is a picture of this size already in that format? */
 export const fits = (w: number, h: number, f: Format) => Math.abs(w / h - SIZE[f][0] / SIZE[f][1]) < 0.02;
@@ -57,7 +58,7 @@ export async function inFormats(video: Buffer, want: Format[]): Promise<Array<{ 
       making.set(out, (async () => {
         const tmp = out.replace('.mp4', `.${randomBytes(3).toString('hex')}.part.mp4`);
         const r = await run(formatArgs(src, tmp, format));
-        if (r.code !== 0) { fs.rmSync(tmp, { force: true }); throw new Error(`The ${format === 'wide' ? '16:9' : '9:16'} version couldn’t be made: ${r.log.split(/\r?\n/).filter(Boolean).pop() || 'stopped'}`); }
+        if (r.code !== 0) { fs.rmSync(tmp, { force: true }); throw new Error(`The ${FORMAT_NAME[format]} version couldn’t be made: ${r.log.split(/\r?\n/).filter(Boolean).pop() || 'stopped'}`); }
         fs.renameSync(tmp, out);
         return out;
       })().finally(() => making.delete(out)));

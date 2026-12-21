@@ -1,5 +1,6 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- TMDB thumbnails */
+import { MoodStrip } from '@/components/moods/MoodStrip';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CalendarDays, Cake, Check, ChevronLeft, ChevronRight, ExternalLink, Film, Flower2, Loader2, RefreshCw, Star } from 'lucide-react';
 import { DayData, DayFilm, DayPerson, fmtDay, loadChecked, onThisDayApi, ordinal, tmdbImg } from '@/lib/onthisday';
@@ -198,6 +199,7 @@ export default function OnThisDayPage() {
         </div>
       </div>
 
+      {date === todayIso() && <MoodStrip section="onthisday" />}
       <WeekAhead selected={date} onPick={setDate} current={data} />
 
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">

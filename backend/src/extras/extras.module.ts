@@ -12,5 +12,6 @@ import { InspirationModule } from '../inspiration/inspiration.module';
   imports: [OttModule, WorldModule, InspirationModule], // OttAiService (Gemini text), IMDb daily ratings file, YouTube Shorts search
   controllers: [ExtrasController],
   providers: [ExtrasService, CriticsService, WhereService, TalkingPointsService],
+  exports: [CriticsService], // moods: critics' verdicts on new releases
 })
 export class ExtrasModule {}

@@ -5,7 +5,7 @@ import { EFFECT_LIST, ENTERS, LOOKS, MOVES, RAMPS, VOICES, transitionDef } from 
 /* Small steps on the timeline, from the AI or from a ready-made style (backend: reels/pro-ai.util.ts). You tick which ones happen. */
 
 export interface EditStep {
-  do: 'transition' | 'look' | 'effect' | 'speed' | 'move' | 'text' | 'voice' | 'trim' | 'order' | 'remove' | 'add' | 'music' | 'chop' | 'textstyle' | 'over';
+  do: 'transition' | 'look' | 'effect' | 'speed' | 'move' | 'text' | 'voice' | 'trim' | 'order' | 'remove' | 'add' | 'music' | 'chop' | 'textstyle' | 'over' | Job;
   /** the piece (its id), or 'all' */
   on?: string; value?: string; amount?: number; whoosh?: boolean;
   text?: string; at?: number; len?: number; order?: string[];
@@ -18,6 +18,26 @@ export interface EditStep {
   off?: boolean;
 }
 export interface AiPiece { id: string; label: string; secs: number; kind: 'video' | 'picture' | 'shot'; hasSound?: boolean; now?: string; /** where it starts */ at?: number; /** covers and titles: they keep their place and length */ fixed?: boolean }
+
+/** whole-Reel jobs the app does itself (the AI may ask for them, or you press them) */
+export type Job = 'length' | 'subtitles' | 'beats' | 'fillers' | 'reframe' | 'texts';
+export const JOBS: Job[] = ['length', 'subtitles', 'beats', 'fillers', 'reframe', 'texts'];
+export const isJob = (s: EditStep) => (JOBS as string[]).includes(s.do);
+/** spoken fillers (English and the common Indian ones) */
+export const FILLER = /^(u+m+|u+h+m*|a+h+|e+r+m*|h+m+|m+h*m+|uh-huh|aa+|haan+|ahem)$/i;
+/** the parts of a clip to keep when these words are left out (file seconds) */
+export function withoutFillers(start: number, end: number, words: Array<{ word: string; start: number; end: number }>): Array<[number, number]> | null {
+  const cut = words.filter(w => FILLER.test(w.word.replace(/[^\p{L}-]/gu, ''))).map(w => [Math.max(start, w.start - 0.04), Math.min(end, w.end + 0.04)] as [number, number]).filter(([a, b]) => b > a);
+  if (!cut.length) return null;
+  const keep: Array<[number, number]> = [];
+  let at = start;
+  for (const [a, b] of cut.sort((x, y) => x[0] - y[0])) { if (a - at >= 0.15) keep.push([at, a]); at = Math.max(at, b); }
+  if (end - at >= 0.15) keep.push([at, end]);
+  return keep.length ? keep : null;
+}
+const LANG_CODES: Record<string, string> = { en: 'english', ta: 'tamil', hi: 'hindi', te: 'telugu', ml: 'malayalam', kn: 'kannada', bn: 'bengali', mr: 'marathi' };
+/** the speech-to-text's language (a code or a name) is the one asked for */
+export const sameLanguage = (heard: string | undefined, want: string) => { const h = (heard || '').toLowerCase(); return !!h && (LANG_CODES[h] || h) === want.toLowerCase(); };
 
 const named = (l: Array<{ id: string; label: string }>, id?: string) => l.find(x => x.id === id)?.label || id || '';
 /** A step in plain words. */
@@ -39,6 +59,12 @@ export function stepText(s: EditStep, name: (id?: string) => string, offer: (i?:
     case 'chop': return `Cut ${on} into ${s.lens!.length} quick shots from all over the video`;
     case 'textstyle': return 'Its text design on your texts';
     case 'over': return `${offer(s.item)} at ${s.at!.toFixed(1)} s`;
+    case 'length': return `Make the whole Reel about ${s.amount} s`;
+    case 'subtitles': return `Subtitles from what is said, in ${s.value || 'English'}`;
+    case 'beats': return 'Cuts on the beats of the music';
+    case 'fillers': return 'Take out “um”, “ah” and the like';
+    case 'reframe': return 'Wide videos fill the tall frame, following the face';
+    case 'texts': return `Every text in ${s.value || 'English'}`;
   }
 }
 

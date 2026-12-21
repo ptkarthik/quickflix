@@ -1,6 +1,6 @@
 'use client';
 import React, { useState } from 'react';
-import { Camera, ChevronDown, Clapperboard, Images, Music2, PlaySquare, RectangleVertical, Smartphone, Tv } from 'lucide-react';
+import { Camera, ChevronDown, Clapperboard, Images, PlaySquare, RectangleVertical, Smartphone, Tv } from 'lucide-react';
 
 /** "Story (9:16)" in the Instagram menu opens the Story maker inside this anchor (see StoryShare) */
 export const OPEN_STORY = 'cineai:open-story';
@@ -19,8 +19,8 @@ export const TARGET_LABEL: Record<ReelTarget, string> = {
  * Nothing is uploaded — each finished piece gets a QR code for your phone.
  */
 export function PlatformBar({ onVideo, carouselAnchor, carouselLabel = 'Carousel', disabledReason, extraYoutube, className = '' }: {
-  /** open the Reel maker for this target (auto = one click with music) */
-  onVideo: (t: ReelTarget, auto?: boolean) => void;
+  /** open the Reel maker for this target */
+  onVideo: (t: ReelTarget) => void;
   /** the element holding the post's "Send to phone" (Instagram carousel / post) — scrolled to and highlighted */
   carouselAnchor?: string;
   /** "Carousel" — or "Post" for a single-picture maker */
@@ -69,8 +69,7 @@ export function PlatformBar({ onVideo, carouselAnchor, carouselLabel = 'Carousel
             <>
               {item(<Images className="h-4 w-4 text-pink-300" />, carouselLabel, 'The slides you see — then “Send to phone” (QR) and post from the Instagram app', showCarousel)}
               {carouselAnchor && item(<RectangleVertical className="h-4 w-4 text-pink-300" />, 'Story (9:16)', 'These slides as Instagram Story frames — the first one as a teaser, or every slide', showStory)}
-              {item(<Clapperboard className="h-4 w-4 text-pink-300" />, 'Reel', '9:16 video (or 4:5 / 1:1 feed video) — all the Reel editing options', () => onVideo('instagram'))}
-              {item(<Music2 className="h-4 w-4 text-pink-300" />, 'Reel — one click with music', 'Made straight away with music that suits the film', () => onVideo('instagram', true))}
+              {item(<Clapperboard className="h-4 w-4 text-pink-300" />, 'Reel', 'One timeline, ready to make: your slides, stories, trailer shots, your own videos, music', () => onVideo('instagram'))}
             </>
           ) : (
             <>

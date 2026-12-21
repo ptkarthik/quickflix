@@ -1,3 +1,4 @@
+import { Make, firstThatWorks, fpsOf, versions } from './encode.util';
 import { BadRequestException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -302,7 +303,7 @@ export class ReelsService {
     reel: { buffer: Buffer };
     cover?: { buffer: Buffer } | null;
     end?: { buffer: Buffer } | null;
-    options: { coverSecs?: unknown; coverMode?: unknown; endSecs?: unknown; endMode?: unknown; shape?: unknown };
+    options: { coverSecs?: unknown; coverMode?: unknown; endSecs?: unknown; endMode?: unknown; shape?: unknown; fps?: unknown };
   }): Promise<{ mp4: Buffer; seconds: number; coverAt: number | null }> {
     if (!FFMPEG) throw new ServiceUnavailableException('ffmpeg is not installed (npm i ffmpeg-static in backend).');
     if (!input.cover && !input.end) throw new BadRequestException('Send a cover and / or an ending card.');
@@ -330,7 +331,8 @@ export class ReelsService {
       const t = bookendTiming(plan);
       if (t.total > MAX_SECONDS + 15) throw new BadRequestException(`That would be ${Math.round(t.total)} s — too long for a Reel.`);
       const out = path.join(dir, 'out.mp4');
-      await this.run(bookendArgs(reel, plan, out, sizeOf(o.shape)), Math.max(180000, t.total * 10000));
+      const size = sizeOf(o.shape);
+      await this.run(bookendArgs(reel, plan, out, size), Math.max(180000, t.total * 10000), { size, fps: fpsOf(o.fps) });
       const mp4 = fs.readFileSync(out);
       this.logger.log(`[Reels] cover / ending: ${info.duration.toFixed(1)} s → ${t.total.toFixed(1)} s, ${(mp4.length / 1e6).toFixed(1)} MB`);
       return { mp4, seconds: t.total, coverAt: t.coverAt };
@@ -482,7 +484,13 @@ export class ReelsService {
     }
   }
 
-  private run(args: string[], timeoutMs: number) {
+  /** `make`: on the graphics card when it can (and the size / frame rate asked for) */
+  private async run(args: string[], timeoutMs: number, make: Make = {}) {
+    const v = versions(FFMPEG!, args, timeoutMs, make);
+    return firstThatWorks(v.list, undefined, a => this.runOnce(a, v.limit));
+  }
+
+  private runOnce(args: string[], timeoutMs: number) {
     return new Promise<void>((resolve, reject) => {
       const p = spawn(FFMPEG!, args, { windowsHide: true });
       let err = '';

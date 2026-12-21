@@ -161,6 +161,40 @@ export class MediaService {
     } finally { fs.rm(tmp, { force: true }, () => null); }
   }
 
+  private readonly waves = new Map<string, number[]>();
+  /**
+   * How loud a piece of a file is, in `n` steps from 0 to 1 (the timeline draws it as a sound wave).
+   * `ref` is anything the timeline points at, or `track:<id>` for a library music track.
+   */
+  async wave(ref: string, start: number, end: number, n: number): Promise<number[]> {
+    const file = ref.startsWith('track:') ? await this.trailers.trackFile(ref.slice(6)) : (await this.resolve(ref))?.path;
+    if (!file || !FFMPEG) throw new NotFoundException('That sound is gone.');
+    const from = Math.max(0, Math.round(start * 10) / 10);
+    const len = Math.max(0.1, Math.min(180, Math.round((end - start) * 10) / 10));
+    const steps = Math.max(8, Math.min(1200, Math.round(n)));
+    const key = `${file}|${from}|${len}|${steps}`;
+    const known = this.waves.get(key);
+    if (known) return known;
+    const pcm = await new Promise<Buffer>((ok, no) => {
+      const p = spawn(FFMPEG!, ['-hide_banner', '-loglevel', 'error', '-ss', String(from), '-t', String(len), '-i', file, '-vn', '-ac', '1', '-ar', '4000', '-f', 's16le', 'pipe:1'], { windowsHide: true });
+      const out: Buffer[] = [];
+      p.stdout.on('data', d => out.push(d));
+      const timer = setTimeout(() => p.kill('SIGKILL'), 30000);
+      p.on('error', e => { clearTimeout(timer); no(e); });
+      p.on('close', () => { clearTimeout(timer); ok(Buffer.concat(out)); });
+    });
+    const samples = Math.floor(pcm.length / 2);
+    const per = (len * 4000) / steps;
+    const peaks = Array.from({ length: steps }, (_, i) => {
+      let m = 0;
+      for (let k = Math.floor(i * per); k < Math.min(samples, Math.floor((i + 1) * per)); k++) m = Math.max(m, Math.abs(pcm.readInt16LE(k * 2)));
+      return Math.round((m / 32768) * 100) / 100;
+    });
+    if (this.waves.size > 400) this.waves.delete(this.waves.keys().next().value!);
+    this.waves.set(key, peaks);
+    return peaks;
+  }
+
   private run(args: string[], ms: number) {
     return new Promise<string>((resolve, reject) => {
       if (!FFMPEG) { reject(new Error('ffmpeg is not installed')); return; }

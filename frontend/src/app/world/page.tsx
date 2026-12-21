@@ -1,6 +1,7 @@
 'use client';
 import { Overlay } from '@/components/ott/Overlay';
 /* eslint-disable @next/next/no-img-element */
+import { MoodStrip } from '@/components/moods/MoodStrip';
 import React, { useEffect, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Film, ImagePlus, Loader2, Plus, Radar, Search, ShieldCheck, Tv, X } from 'lucide-react';
 import { posterUrl } from '@/lib/ott';
@@ -193,6 +194,7 @@ export default function WorldPage() {
           </div>
           <p className="text-xs text-slate-400">{section === 'posts' ? `Ready-made lists, your own lists and one-title posts — ${kind === 'tv' ? 'series' : 'movies'} first (mixed lists show in both).` : 'Press “Post” on any title for a post about it.'}</p>
         </div>
+        {section !== 'posts' && <MoodStrip section="world" className="mb-4" />}
         {section === 'posts' ? (
           <WorldPostBuilder key={`${kind}-${postTarget?.id || 'none'}`} kind={kind} initialSingle={postTarget} facets={facets} />
         ) : (

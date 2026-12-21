@@ -98,7 +98,8 @@ export class ReadyService {
     }
     // a language you no longer want: its untouched lists go (edited / posted ones stay)
     const made = new Set((body.posts || []).map(p => `${p.templateId}|${p.periodKey}`));
-    const gone = existing.filter(r => r.templateId.includes('@') && !r.edited && (r.status === 'READY' || r.status === 'NEEDS_OK') && !made.has(`${r.templateId}|${r.periodKey}`));
+    // (only on a full refresh — a sync of just a few posts says nothing about the others)
+    const gone = !body.keepPeriods?.length ? [] : existing.filter(r => r.templateId.includes('@') && !r.edited && (r.status === 'READY' || r.status === 'NEEDS_OK') && !made.has(`${r.templateId}|${r.periodKey}`));
     if (gone.length) removed += (await this.prisma.readyPost.deleteMany({ where: { id: { in: gone.map(r => r.id) } } })).count;
     // periods that are over: untouched ones go; edited / posted ones stay (you can delete them)
     if (body.keepPeriods?.length) {
