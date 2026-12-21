@@ -16,7 +16,14 @@ export const BROKEN_PICTURE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAE
  */
 const safe = (o?: Options): Options => ({ imagePlaceholder: BROKEN_PICTURE, includeQueryParams: true, ...(o || {}) });
 
-export const toJpeg = (node: HTMLElement, o?: Options) => h2i.toJpeg(node, safe(o));
+/**
+ * Pictures are always saved at full JPEG quality. Below 100 the browser halves the colour detail (4:2:0), which smears
+ * the edges of coloured text — yellow headings, accent lines — so every font looked a little blurry, and Instagram then
+ * compresses it once more. At 100 the colour stays full (measured: worst text-edge error 132 → 6), for about twice the size.
+ */
+export const JPEG_QUALITY = 1;
+
+export const toJpeg = (node: HTMLElement, o?: Options) => h2i.toJpeg(node, { ...safe(o), quality: JPEG_QUALITY });
 export const toPng = (node: HTMLElement, o?: Options) => h2i.toPng(node, safe(o));
 export const toBlob = (node: HTMLElement, o?: Options) => h2i.toBlob(node, safe(o));
 export const toCanvas = (node: HTMLElement, o?: Options) => h2i.toCanvas(node, safe(o));

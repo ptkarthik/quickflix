@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom';
 import { Overlay } from './Overlay';
 import { BookOpen, Clapperboard, ListPlus, Download, Film, Images, Loader2, Mic, Maximize2, Minimize2, Music, Pause, PenLine, Play, RefreshCw, Scissors, Smartphone, Sparkles, Type, Upload, X } from 'lucide-react';
-import { toCanvas, toJpeg, toPng } from '@/lib/snapshot';
+import { JPEG_QUALITY, toCanvas, toJpeg, toPng } from '@/lib/snapshot';
 import { SignatureCard, SignatureSettings, useSignature } from './ReelSignature';
 import type { TrailerTitle } from './YouTubeMarker';
 import { API_BASE, apiFetch } from '@/lib/api';
@@ -150,7 +150,7 @@ async function cardPicture(b: Blob, size: { w: number; h: number }): Promise<Blo
   const draw = (k: number) => g.drawImage(img, (size.w - img.width * k) / 2, (size.h - img.height * k) / 2, img.width * k, img.height * k);
   g.filter = 'blur(40px)'; draw(Math.max(size.w / img.width, size.h / img.height) * 1.1);
   g.filter = 'none'; draw(Math.min(size.w / img.width, size.h / img.height));
-  return new Promise(ok => c.toBlob(x => ok(x || b), 'image/jpeg', 0.94));
+  return new Promise(ok => c.toBlob(x => ok(x || b), 'image/jpeg', JPEG_QUALITY));
 }
 const MOTIONS = [
   { id: 'in', label: 'Zoom in' },

@@ -3,6 +3,8 @@
  * the picture is centred on a blurred, darkened copy of itself, with an optional line on top
  * ("New post 👇 tap to see") and your handle at the bottom. Pure canvas — no server, no AI.
  */
+import { JPEG_QUALITY } from './snapshot';
+
 export const STORY_W = 1080;
 export const STORY_H = 1920;
 
@@ -51,8 +53,9 @@ export async function storyFrame(blob: Blob, opts: StoryFrameOpts = {}): Promise
   ctx.drawImage(img, (STORY_W - img.width * cover) / 2, (STORY_H - img.height * cover) / 2, img.width * cover, img.height * cover);
   ctx.restore();
 
-  // the picture itself: full width up to 1000px, rounded, with a shadow
-  const w = Math.min(1000, STORY_W - 80);
+  // the picture itself at its own size (1080 wide posts fit as they are): shrinking it by even a little re-draws every
+  // letter between pixels, and that is what made Story text soft. Only a picture too big for the Story is shrunk.
+  const w = Math.min(img.width, STORY_W);
   const h = Math.round((img.height / img.width) * w);
   const maxH = STORY_H - 420;
   const k = h > maxH ? maxH / h : 1;
@@ -60,16 +63,18 @@ export async function storyFrame(blob: Blob, opts: StoryFrameOpts = {}): Promise
   const ph = Math.round(h * k);
   const x = Math.round((STORY_W - pw) / 2);
   const y = Math.round((STORY_H - ph) / 2);
+  // edge to edge: square corners (rounded ones would cut the picture's own corners off)
+  const r = pw >= STORY_W ? 0 : 28;
   ctx.save();
   ctx.shadowColor = 'rgba(0,0,0,0.6)';
   ctx.shadowBlur = 60;
   ctx.shadowOffsetY = 20;
-  roundRect(ctx, x, y, pw, ph, 28);
+  roundRect(ctx, x, y, pw, ph, r);
   ctx.fillStyle = '#000';
   ctx.fill();
   ctx.restore();
   ctx.save();
-  roundRect(ctx, x, y, pw, ph, 28);
+  roundRect(ctx, x, y, pw, ph, r);
   ctx.clip();
   ctx.drawImage(img, x, y, pw, ph);
   ctx.restore();
@@ -94,7 +99,7 @@ export async function storyFrame(blob: Blob, opts: StoryFrameOpts = {}): Promise
     ctx.fillText(opts.bottom.trim(), STORY_W / 2, Math.min(STORY_H - 90, y + ph + 100), STORY_W - 160);
   }
   URL.revokeObjectURL(img.src);
-  return await new Promise<Blob>((resolve, reject) => c.toBlob(b => (b ? resolve(b) : reject(new Error('Could not make the Story picture'))), 'image/jpeg', 0.93));
+  return await new Promise<Blob>((resolve, reject) => c.toBlob(b => (b ? resolve(b) : reject(new Error('Could not make the Story picture'))), 'image/jpeg', JPEG_QUALITY));
 }
 
 /** Every picture of a post → Story frames (same order). */
