@@ -10,6 +10,7 @@ import { ExtrasModule } from './extras/extras.module';
 import { ReelsModule } from './reels/reels.module';
 import { WatchModule } from './watch/watch.module';
 import { OnThisDayModule } from './onthisday/onthisday.module';
+import { ScriptModule } from './scripts/script.module';
 import { GrowthModule } from './growth/growth.module';
 import { TrendsModule } from './trends/trends.module';
 import { AppController } from './app.controller';
@@ -52,6 +53,7 @@ import { MediaModule } from './media/media.module';
     ReelsModule,
     WatchModule,
     OnThisDayModule,
+    ScriptModule,
     GrowthModule,
     TrendsModule,
     ReadyModule,

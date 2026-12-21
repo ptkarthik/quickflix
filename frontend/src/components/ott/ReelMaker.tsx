@@ -28,6 +28,8 @@ import { ReelAi } from './ReelAi';
 import { ReelFrom } from './ReelFrom';
 import { BackToAdd, ReelAdd, type AddItem } from './ReelAdd';
 import { VersionsMenu, useVersions } from './ReelVersions';
+import { ScriptPanel } from '@/components/share/ScriptPanel';
+import type { ScriptSubject } from '@/lib/reelScript';
 import { QUEUE_CHANGED } from '@/components/share/ReelQueue';
 import { ReelInspector, type CardInfo } from './ReelInspector';
 import { ReelPro, type Lut, type ProTab, type ProTarget } from './ReelPro';
@@ -50,10 +52,10 @@ type MusicMode = 'none' | 'library' | 'file';
 /** what goes in the Reel — any mix */
 interface Parts { post: boolean; shots: boolean; story: boolean }
 /** the window's sections, left of the preview; the timeline is always below */
-const TAB_LABEL: Record<Tab, string> = { add: 'Add to the Reel', clips: 'Clips & videos', talk: 'Smart edit of my video', slides: 'Post slides & pictures', story: 'Stories', sig: 'My signature', shots: 'Trailer shots', cover: 'Cover & ending', edit: 'Edit', ai: 'AI & styles', from: 'From a Reel', look: 'Sound', finish: 'Finish' };
+const TAB_LABEL: Record<Tab, string> = { add: 'Add to the Reel', clips: 'Clips & videos', talk: 'Smart edit of my video', slides: 'Post slides & pictures', story: 'Stories', sig: 'My signature', shots: 'Trailer shots', cover: 'Cover & ending', edit: 'Edit', ai: 'AI & styles', from: 'From a Reel', look: 'Sound', finish: 'Finish', script: 'Script' };
 /** opened from the Add menu */
 const ADD_TABS: Tab[] = ['clips', 'talk', 'slides', 'story', 'sig', 'shots', 'cover'];
-type Tab = 'add' | 'clips' | 'talk' | 'story' | 'sig' | 'slides' | 'shots' | 'cover' | 'edit' | 'ai' | 'from' | 'look' | 'finish';
+type Tab = 'add' | 'clips' | 'talk' | 'story' | 'sig' | 'slides' | 'shots' | 'cover' | 'edit' | 'ai' | 'from' | 'look' | 'finish' | 'script';
 /** how everything on the timeline was (for Undo) */
 interface Snap { tl: Tracks; edits: PlanEdits; skip: Set<number>; shotSizes: Record<string, string>; filmTrailers: FilmTrailers; /** only when a cover or ending was changed */ cards?: CardEdit }
 /** your last edit of this post, kept in this browser */
@@ -182,7 +184,7 @@ const pickTrack = (tracks: Track[], mood: string | undefined, seed: string) => {
  * hook cover & "Don't miss it" ending, transitions, movement, effect, sound & music, your signature card.
  * "Smart edit my video" cleans up a video of you talking and puts it on this same timeline. Then add your voice-over, post or send to phone.
  */
-export function ReelMaker({ ownCover, renderImages, caption, slug, slideCount, onClose, title, kind, releaseId, handle, accent, trailerTitles, mood, slideLabels, pictureSources, films, youtube, target, reelCtx, initial, storySlides }: {
+export function ReelMaker({ script, ownCover, renderImages, caption, slug, slideCount, onClose, title, kind, releaseId, handle, accent, trailerTitles, mood, slideLabels, pictureSources, films, youtube, target, reelCtx, initial, storySlides }: {
   /** per slide: it tells a film's story. In a Reel those come from Stories (made for a phone screen, with the same words), so none shows twice */
   storySlides?: boolean[];
   /** opened with things already on the timeline (from a template, from the Library) */
@@ -191,6 +193,8 @@ export function ReelMaker({ ownCover, renderImages, caption, slug, slideCount, o
   target?: ReelTarget;
   /** the post's facts & pictures — the YouTube Short's accuracy check, title and description */
   youtube?: ShortContext;
+  /** what the script writer gets (else made from `films`) */
+  script?: ScriptSubject;
   /** the film(s) of the post — for the hook cover ("Have you watched this one?"), the story slides and the "Don't miss it" ending */
   films?: ReelFilm[];
   /** the post, for your own separate cover picture */
@@ -1348,6 +1352,30 @@ export function ReelMaker({ ownCover, renderImages, caption, slug, slideCount, o
     setPicked(l.id);
     setTab('edit'); setFxTab('text');
   };
+  /** the script's subject: given by the post, else its films */
+  const scriptSubject: ScriptSubject = script || {
+    topic: filmList.length > 1 ? 'list' : 'single', heading: title,
+    films: (films || []).map(f => ({ title: f.title, year: f.year ? Number(f.year) : null, genres: f.genres, overview: f.overview, language: f.language, tmdbId: f.tmdbId, kind: f.tmdbKind })),
+    people: [],
+  };
+  /** the script's hook as a big text at the start, and each beat's on-screen text at its time */
+  const putScriptTexts = (hook: string, texts: Array<{ at: string; text: string }>) => {
+    const end = Math.max(3, tlTotal);
+    const list: Layer[] = [];
+    if (hook) list.push({ ...textLayer(0, hook), len: Math.min(3, end), look: 'outline', textSize: 76, style: { font: 'anton', caps: true }, fx: { enter: 'pop' } });
+    const spans = texts.map(b => /(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)/.exec(b.at)).map(m => (m ? [Number(m[1]), Number(m[2])] as const : null));
+    // the script's timing stretched or squeezed to the Reel's own length
+    const k = end / Math.max(1, ...spans.map(x => x?.[1] || 0));
+    texts.forEach((b, i) => {
+      const sp = spans[i];
+      if (!i || !sp || !b.text) return;
+      const at = Math.round(sp[0] * k * 10) / 10;
+      list.push({ ...textLayer(at, b.text), len: Math.max(0.8, Math.round((sp[1] - sp[0]) * k * 10) / 10), look: 'box', textSize: 64, box: { x: 0.05, y: 0.12, w: 0.9, h: 0.12 } });
+    });
+    if (!list.length) return;
+    remember();
+    addLayers(list);
+  };
   const addText = () => { remember(); const l = textLayer(Math.min(clock.t, Math.max(0, tlTotal - 2.5))); setTl(t => ({ ...t, layers: [...t.layers, l] })); setPicked(l.id); };
   const addAdjust = () => { remember(); const l = adjustLayer(Math.min(clock.t, Math.max(0, tlTotal - 2)), Math.min(2, Math.max(0.5, tlTotal))); setTl(t => ({ ...t, layers: [...t.layers, l] })); setPicked(l.id); setTab('edit'); setFxTab('looks'); };
   const picOf = (f?: Placed) => { const m = /^p(\d+)$/.exec(f?.pid || ''); return f?.thumb || (m ? postUrls[Number(m[1])] : undefined); };
@@ -1712,7 +1740,7 @@ export function ReelMaker({ ownCover, renderImages, caption, slug, slideCount, o
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-800 bg-slate-950/40 px-4 py-2 text-xs">
           <div role="tablist" aria-label="Sections" className="flex overflow-hidden rounded-md border border-slate-700">
-            {([['add', 'Add to the Reel'], ['edit', 'Edit'], ['ai', 'AI & styles'], ['from', 'From a Reel'], ['look', 'Sound'], ['finish', 'Finish']] as Array<[Tab, string]>).map(([id, l]) => (
+            {([['add', 'Add to the Reel'], ['script', 'Script'], ['edit', 'Edit'], ['ai', 'AI & styles'], ['from', 'From a Reel'], ['look', 'Sound'], ['finish', 'Finish']] as Array<[Tab, string]>).map(([id, l]) => (
               <button key={id} role="tab" aria-selected={toolsOn && (shownTab === id || (id === 'add' && ADD_TABS.includes(shownTab)))} onClick={() => { if (talk) closeTalk(); setTab(id); }} className={`px-3 py-1.5 font-semibold ${toolsOn && (shownTab === id || (id === 'add' && ADD_TABS.includes(shownTab))) ? 'bg-slate-200 text-slate-900' : 'bg-slate-900 text-slate-300 hover:bg-slate-800'}`}>{l}</button>
             ))}
           </div>
@@ -1739,6 +1767,7 @@ export function ReelMaker({ ownCover, renderImages, caption, slug, slideCount, o
               onCopy={() => setCopied(lookOf(proTarget.fx))} onPaste={copied ? () => { remember(); putFx(copied); } : null} onAll={pickedFrame ? () => everyPiece(pickedFrame.fx) : null}
               onFreeze={pickedFrame?.video ? freezeHere : null} onTrimTo={layer || pickedFrame?.video ? trimTo : null} onDetach={pickedFrame?.video && !pickedFrame.fx?.speed && !pickedFrame.fx?.ramp && !pickedFrame.fx?.reverse && !pickedFrame.fx?.still ? detach : null}
               onWhole={() => setPicked(null)} onCaptions={proTarget.src && !proTarget.fx?.reverse && !proTarget.fx?.still ? writeCaptions : null} onFollow={layer?.kind === 'text' ? followFace : null} onPasteCaptions={pasteCaptions} onBeats={usesMusic && previewSrc ? readBeats : null} onCutToBeats={shownBeats.length ? cutToBeats : null} onAddText={d => addStyled(d, clock.t)} />}
+            {shownTab === 'script' && <ScriptPanel subject={scriptSubject} handle={handle} onHook={putScriptTexts} />}
             {shownTab === 'ai' && <ReelAi title={title} films={filmList.map(f => f.label)} pieces={aiPieces} texts={tl.layers.filter(l => l.kind === 'text').map(l => ({ at: l.at, len: l.len, text: l.text || '' }))} total={tlTotal} moods={moods} onApply={applyAll} hasMusic={usesMusic} onVoice={item => { remember(); addFromTray(item, 'over'); }} />}
             </ToolCtx.Provider>
             {shownTab === 'add' && <ReelAdd groups={addGroups} />}

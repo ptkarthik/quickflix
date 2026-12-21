@@ -8,6 +8,7 @@ import { langName } from '@/lib/world';
 import { usePersistentState } from '@/components/ott/PostBuilder';
 import type { SlideBrand } from '@/components/ott/OttSlides';
 import { DayPostMaker, DaySubject, subjectKey } from '@/components/onthisday/DayPostMaker';
+import { groupIdeas, type DayGroup } from '@/lib/dayGroups';
 
 const todayIso = () => {
   const d = new Date();
@@ -97,6 +98,32 @@ function FilmCard({ f, checked, onMake }: { f: DayFilm; checked: boolean; onMake
 }
 
 /** The headline name of a day: the best-known Tamil person, else the best-known Indian one (Wikipedia links = how known). */
+/** Ready-made posts from the list on screen: all of it in one carousel / Reel, and sharper angles (same year, milestones …). */
+function GroupIdeas({ ideas, onMake }: { ideas: DayGroup[]; onMake: (g: DayGroup) => void }) {
+  if (!ideas.length) return null;
+  return (
+    <section className="space-y-2 rounded-xl border border-indigo-900/70 bg-indigo-950/20 p-3">
+      <div className="text-sm font-semibold text-white">Ready-made posts for this list <span className="font-normal text-slate-400">· one carousel or Reel for all of them, with a script to say</span></div>
+      <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+        {ideas.map(g => {
+          const pics = g.films.length ? g.films.map(f => tmdbImg(f.posterPath, 'w185')) : g.people.map(p => tmdbImg(p.profile, 'w185'));
+          return (
+            <div key={g.id} className="flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+              <div className="flex shrink-0 -space-x-4">{pics.filter(Boolean).slice(0, 4).map((u, i) => <img key={i} src={u!} alt="" className={`h-14 w-10 rounded border border-slate-900 object-cover ${g.event === 'death' ? 'grayscale' : ''}`} />)}</div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] font-semibold tracking-wide text-indigo-300">{g.kicker}</div>
+                <div className="text-sm font-semibold leading-tight text-white">{g.heading}</div>
+                <div className="truncate text-[11px] text-slate-400">{(g.films.length ? g.films.map(f => f.title) : g.people.map(p => p.name)).join(' · ')}</div>
+              </div>
+              <button onClick={() => onMake(g)} className="shrink-0 rounded-md bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700">Make post</button>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 function topName(d: DayData): string | null {
   const all = [...d.birthdays, ...d.remembering].sort((a, b) => b.sitelinks - a.sitelinks);
   return (all.find(p => p.industry === 'ta') || all.find(p => p.scope === 'india'))?.name || null;
@@ -227,6 +254,7 @@ export default function OnThisDayPage() {
         {tab === 'films' && <label className="ml-2 flex items-center gap-1.5 text-xs text-slate-300"><input type="checkbox" checked={milestones} onChange={e => setMilestones(e.target.checked)} /> <Star className="w-3 h-3 text-amber-400" /> Milestones only (1, 5, 10, 15 … years)</label>}
       </div>
 
+      {data && <GroupIdeas ideas={groupIdeas(tab, films, people, g.label, fmtDay(date, false).replace(/\s*\d{4}$/, ''))} onMake={setSubject} />}
       {!data ? (
         <p className="flex items-center gap-2 text-sm text-slate-400"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</p>
       ) : tab === 'films' ? (

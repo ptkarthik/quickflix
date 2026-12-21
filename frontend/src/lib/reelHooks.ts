@@ -149,6 +149,11 @@ function hookIdeas0(films: ReelFilm[], ctx: ReelCtx): Hook[] {
     const known = films.map(x => x.title).slice(0, 3).join(' · ');
     if (who && ctx.event === 'birthday') return H([`Happy birthday, ${who} 🎂`, ctx.years ? `${who} turns ${ctx.years} today 🎂` : `${who}’s birthday today 🎂`, `Celebrating ${who} today 🎉`, `${who}: a life in cinema`, `Happy birthday ${who} 🎉 Your favourite film?`], known);
     if (who && ctx.event === 'remembrance') return H([`Remembering ${who} 🙏`, ctx.years ? `${ctx.years} years without ${who}` : `${who} — never forgotten`, `The legacy of ${who}`, `${who}: gone, never forgotten 🙏`], known);
+    // several people of the day
+    if (!who && ctx.event === 'birthday') return H(['Born on this day 🎂', 'Happy birthday to these stars 🎂', 'Whose film is your favourite? 👇', ...(ctx.heading ? [niceHeading(ctx.heading)] : [])], known);
+    if (!who && ctx.event === 'remembrance') return H(['Remembering them today 🙏', 'Gone, never forgotten 🙏', 'Their work lives on 🙏', ...(ctx.heading ? [niceHeading(ctx.heading)] : [])], known);
+    // several films of the day: one line for all of them
+    if (n > 1 && !who) return H([ctx.years ? `${n} films turn ${ctx.years} today 🎬` : `${n} films released on this day 🎬`, `Same day, ${n} films 🎬`, 'How many have you watched? 👇', 'Indha padangal nyabagam irukka?', ...(ctx.heading ? [niceHeading(ctx.heading)] : [])], titles);
     if (f) return H([ctx.years ? `${ctx.years} years of ${f.title} 🎬` : `On this day: ${f.title}`, `${f.title} released on this day`, `Do you remember ${f.title}?`, ctx.years ? `${f.title} turns ${ctx.years} today` : `${f.title} — still a favourite?`, 'Indha padam nyabagam irukka?'], subLine(f));
     return H(['On this day in cinema 🎬'], '');
   }
