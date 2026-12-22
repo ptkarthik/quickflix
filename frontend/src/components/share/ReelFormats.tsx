@@ -1,5 +1,5 @@
 'use client';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Download, Loader2, Smartphone } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { PhonePack, downloadUrl, errorText } from '@/lib/library';
@@ -13,7 +13,7 @@ interface Pack extends PhonePack { token: string; files: Array<{ name: string; l
  * A finished Reel, one click for both places: scan a QR code or download, and get the Instagram + YouTube Short file
  * (9:16, the same for both) and a wide 16:9 YouTube video, with the caption, title and description ready to copy.
  */
-export function ReelFormats({ video, title, caption, ytTitle, ytDescription, uses, cover }: {
+export function ReelFormats({ video, title, caption, ytTitle, ytDescription, uses, cover, autoScan, onAutoScan }: {
   video: Blob | (() => Promise<Blob>);
   title: string;
   caption: string;
@@ -22,6 +22,8 @@ export function ReelFormats({ video, title, caption, ytTitle, ytDescription, use
   uses?: PostUses;
   /** the post, so your own cover picture goes along */
   cover?: PersonalCtx;
+  /** you pressed Export to phone: the QR code opens by itself, once */
+  autoScan?: boolean; onAutoScan?: () => void;
 }) {
   const [wide, setWide] = useState(() => { try { return localStorage.getItem('reelWide.v1') !== '0'; } catch { return true; } });
   /** Instagram feed copies too (square, 4:5) */
@@ -74,6 +76,14 @@ export function ReelFormats({ video, title, caption, ytTitle, ytDescription, use
       setNote(pack.files.length > 1 ? 'Downloading all of them. If your browser asks, allow more than one download.' : 'Downloading.');
     } catch (e) { setErr(errorText(e)); } finally { setBusy(null); }
   };
+
+  const start = useRef(() => {});
+  useEffect(() => { start.current = () => { onAutoScan?.(); void act('scan'); }; });
+  useEffect(() => {
+    if (!autoScan) return;
+    const t = setTimeout(() => start.current(), 50);
+    return () => clearTimeout(t);
+  }, [autoScan]);
 
   return (
     <div className="space-y-2 rounded-lg border border-pink-700/60 bg-pink-950/20 p-3 text-xs text-slate-200">

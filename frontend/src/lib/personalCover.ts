@@ -227,7 +227,7 @@ export function headIdeas(c: PersonalCtx): string[] {
     library: ['Best moments', 'Watch this', 'Wait for it…'],
     studio: ['Must watch', 'New post', 'Have a look'],
   };
-  return [...new Set([c.title, ...(c.solemn ? (c.section === 'onthisday' ? ['Remembering', 'On this day'] : ['What we know', 'The full story']) : any[c.section])].map(x => x.trim()).filter(Boolean))];
+  return [...new Set([...(secretCover(c) && names(c, c.title) ? [] : [c.title]), ...(c.solemn ? (c.section === 'onthisday' ? ['Remembering', 'On this day'] : ['What we know', 'The full story']) : any[c.section])].map(x => x.trim()).filter(Boolean))];
 }
 
 const grabbed = new Set<string>();
@@ -242,9 +242,16 @@ export async function grabOnce(c: PersonalCtx) {
   window.dispatchEvent(new Event(EVT));
 }
 
+const plain = (t: string) => ` ${t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+/** film posts keep their films a secret on the cover: no film pictures or names unless you add them */
+export const secretCover = (c: PersonalCtx) => c.section === 'ott' || c.section === 'cinema' || c.section === 'world';
+const names = (c: PersonalCtx, line: string) => c.titles.some(t => plain(t).trim() && plain(line).includes(plain(t)));
+/** the line on the cover when you wrote none */
+export const headOf = (c: PersonalCtx) => (secretCover(c) && names(c, c.title) ? headIdeas(c)[0] : c.title);
+
 const fresh = (c: PersonalCtx): Choice => {
   const p = readPrefs();
-  return { design: p.design, palette: c.solemn ? 'mono' : p.palette, font: p.font, brand: p.brands[c.section] ?? brandIdeas(c.section, readMe().name)[0], head: '', kick: '', showNames: true, pics: null, added: [], photo: null, on: null };
+  return { design: p.design, palette: c.solemn ? 'mono' : p.palette, font: p.font, brand: p.brands[c.section] ?? brandIdeas(c.section, readMe().name)[0], head: '', kick: '', showNames: !secretCover(c), pics: secretCover(c) ? [] : null, added: [], photo: null, on: null };
 };
 export function useChoice(c: PersonalCtx): [Choice, (p: Partial<Choice>) => void] {
   const get = () => { if (!store.has(c.key)) store.set(c.key, fresh(c)); return store.get(c.key)!; };
@@ -274,7 +281,7 @@ export interface CoverData { head: string; kick: string; brand: string; handle: 
 export function coverData(c: PersonalCtx, ch: Choice, me: Me, handle: string): CoverData {
   const all = picturesOf(c, ch);
   return {
-    head: ch.head.trim() || c.title, kick: ch.kick.trim() || c.kicker || '', brand: ch.brand.trim(), handle: handle === '@yourhandle' ? '' : handle,
+    head: ch.head.trim() || headOf(c), kick: ch.kick.trim() || (secretCover(c) && names(c, c.kicker || '') ? '' : c.kicker || ''), brand: ch.brand.trim(), handle: handle === '@yourhandle' ? '' : handle,
     pics: ch.pics ? ch.pics.filter(p => all.includes(p)) : all.slice(0, 5), names: ch.showNames ? c.titles : [],
     me: ch.photo === 'none' ? null : me.photos.find(p => p.id === ch.photo) || me.photos[0] || null, palette: ch.palette, font: ch.font,
   };

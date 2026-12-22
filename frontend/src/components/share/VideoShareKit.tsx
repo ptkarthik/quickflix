@@ -17,7 +17,7 @@ export type VideoShape = '9:16' | '4:5' | '1:1' | '16:9';
  * Each with its own text (Instagram caption; YouTube title + description, accuracy-checked), Copy and Send to phone,
  * and a one-click switch to make the other shape.
  */
-export function VideoShareKit({ video, shape, caption, title, handle, youtube, onShape, slug, only, uses, cover }: {
+export function VideoShareKit({ video, shape, caption, title, handle, youtube, onShape, slug, only, uses, cover, autoScan, onAutoScan }: {
   /** made for one place only (the Instagram / YouTube buttons) — then just that block */
   only?: 'instagram' | 'youtube-short' | 'youtube-video';
   video: Blob;
@@ -35,6 +35,8 @@ export function VideoShareKit({ video, shape, caption, title, handle, youtube, o
   uses?: PostUses;
   /** the post, for your own separate cover picture */
   cover?: PersonalCtx;
+  /** open the QR code by itself, once */
+  autoScan?: boolean; onAutoScan?: () => void;
 }) {
   const [yt, setYt] = useState<{ title: string; description: string }>({ title: shape === '16:9' ? title : `${title} #Shorts`.slice(0, 100), description: caption });
   const [copied, setCopied] = useState<string | null>(null);
@@ -49,7 +51,7 @@ export function VideoShareKit({ video, shape, caption, title, handle, youtube, o
   return (
     <>
     {cover && <PersonalCover ctx={cover} mode="reel" />}
-    <ReelFormats cover={cover} video={video} title={title} caption={caption} ytTitle={yt.title} ytDescription={yt.description} uses={uses} />
+    <ReelFormats cover={cover} video={video} title={title} caption={caption} ytTitle={yt.title} ytDescription={yt.description} uses={uses} autoScan={autoScan} onAutoScan={onAutoScan} />
     <div className="space-y-3 rounded-lg border border-slate-700 bg-slate-900/60 p-3 text-xs">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-semibold text-slate-200">For one place only</span>

@@ -7,11 +7,19 @@ import { apiFetch } from '@/lib/api';
 import { postLines, preLines } from '@/lib/reelIntros';
 import { posterUrl, proxied } from '@/lib/ott';
 import { COVER_TEMPLATES, TEMPLATE_GROUPS, TPL_PAYOFF, TemplateCover, TemplateEditor, TplEdit, templateOf, tplFits } from './CoverTemplates';
+import { SceneCover, SceneEditor, SceneGallery, namesFilm, type SceneEdit } from '@/covers/SceneCover';
+import { SCENES, sceneById, sceneFor, themeFor, type Scene } from '@/covers/scenes';
 import { ReelCtx, ctxFromFilms, mysteryFits } from '@/lib/reelContext';
 import { Hook, MOOD_LOOK, Payoff, ReelFilm, Tease as TeaseIdea, defaultVerdict, endingIdeas, genreMood, hookIdeas, mysteryHooks, subLine, teaseIdeas, whereLine, filmRef } from '@/lib/reelHooks';
 
 /** a built-in design, or one of the 50+ cover templates ("tpl-quiz-1" …) */
-export type CoverStyle = 'question' | 'bold' | 'split' | 'frame' | 'ticket' | 'neon' | 'magazine' | 'polaroid' | 'mystery' | `tpl-${string}`;
+export type CoverStyle = 'question' | 'bold' | 'split' | 'frame' | 'ticket' | 'neon' | 'magazine' | 'polaroid' | 'mystery' | `tpl-${string}` | `sc:${string}`;
+/** a theme cover (drawn, never a film's poster) */
+export const sceneOf = (s: string) => (s.startsWith('sc:') ? sceneById(s.slice(3)) : null);
+/** built-in designs that put the film's poster or name on the cover */
+const SHOWS_FILM: CoverStyle[] = ['question', 'bold', 'split', 'frame', 'ticket', 'neon', 'magazine', 'polaroid'];
+/** films stay a secret on every cover; only a person, a character or a news story is named (that's what the post is about) */
+export const keepsSecret = (c: ReelCtx) => c.desk !== 'trend' && c.desk !== 'character' && !c.person;
 /** covers that hide the film (its name is revealed at the end) */
 const isMysteryStyle = (s: CoverStyle) => s === 'mystery' || !!templateOf(s)?.mystery;
 export type EndStyle = 'dontmiss' | 'watchlist';
@@ -32,6 +40,8 @@ interface Prefs {
   tplEdits?: Record<string, TplEdit>;
   /** the cover design for list posts (Top 5 …) — kept apart from the one for single films */
   coverStyleList?: CoverStyle;
+  /** your changes to this post's theme cover */
+  scene?: SceneEdit;
 }
 const DEFAULT: Prefs = { coverOn: true, coverStyle: 'question', coverSecs: 2, coverMode: 'over', endOn: true, endStyle: 'dontmiss', endSecs: 2.5, endMode: 'over', follow: 'Follow for more 🎬', tease: true, teaseText: '', versions: [], preOn: false, postOn: false, preText: '', postText: '', preStyle: 'punch', postStyle: 'progress', introSecs: 2.2 };
 /** the old fixed tags promised nothing — they now mean "pick the best one" */
@@ -41,7 +51,7 @@ const KEY = 'reelBookends.v1';
 const withOwn = (list: number[], v: number) => (list.includes(v) ? list : [...list, v].sort((a, b) => a - b));
 /** the words you pick or write belong to ONE post (a line for an action film must not land on a list of five) */
 const WORDS_KEY = 'reelBookends.words.v1:';
-type Words = Partial<Pick<Prefs, 'preText' | 'postText' | 'teaseText'>> & { tplWords?: Record<string, TplEdit> };
+type Words = Partial<Pick<Prefs, 'preText' | 'postText' | 'teaseText' | 'scene'>> & { tplWords?: Record<string, TplEdit>; /** the theme cover picked for this post ('' = a design from your list) */ cover?: string; hook?: Hook | null };
 const WORD_PARTS = ['kicker', 'head', 'foot', 'center', 'clues'] as const;
 /** a template edit split in two: its words (this post) and its look (theme, size, hidden parts — every post) */
 const splitEdit = (e: TplEdit) => {
@@ -55,9 +65,12 @@ const splitEdit = (e: TplEdit) => {
 };
 /** Built-in cover designs that fit this Reel: the cinema ticket only for cinema, the mystery only where a guess makes sense. */
 const styleFits = (s: CoverStyle, ctx: ReelCtx, films: ReelFilm[]) => {
+  if (s.startsWith('sc:')) return !!sceneOf(s);
+  if (keepsSecret(ctx) && SHOWS_FILM.includes(s)) return false;
   if (s === 'ticket') return ctx.desk === 'cinema' && ctx.angle !== 'leaving';
   if (s === 'mystery') return mysteryFits(ctx);
   const t = templateOf(s);
+  if (t?.layout === 'blurframe' && keepsSecret(ctx)) return false; // it is the film's poster, blurred
   return t ? tplFits(t, ctx, films) : true;
 };
 
@@ -76,7 +89,7 @@ export interface BookendControl {
   state?: () => CardEdit;
   put?: (p: CardEdit) => void;
 }
-export type CardEdit = Partial<Pick<Prefs, 'coverOn' | 'endOn' | 'preOn' | 'postOn' | 'coverSecs' | 'endSecs' | 'preSecs' | 'postSecs' | 'coverMode' | 'endMode' | 'preText' | 'postText'>> & { hook?: Hook | null; endText?: string | null };
+export type CardEdit = Partial<Pick<Prefs, 'coverOn' | 'endOn' | 'preOn' | 'postOn' | 'coverSecs' | 'endSecs' | 'preSecs' | 'postSecs' | 'coverMode' | 'endMode' | 'preText' | 'postText' | 'coverStyle' | 'scene' | 'teaseText'>> & { /** the cover editor's changes (its design and words too) */ sceneEdit?: SceneEdit; hook?: Hook | null; endText?: string | null };
 export interface IntroCards { pre: Blob | null; cover: Blob | null; post: Blob | null; secs: number; coverSecs: number }
 
 /* ───────────── pre-cover / post-cover slides ───────────── */
@@ -177,7 +190,7 @@ const sizeFor = (t: string, big: number, width = 940) => {
   return Math.min(byLength, width / (longest * 0.72));
 };
 
-interface CardProps { films: ReelFilm[]; hook: Hook; bg: string | null; accent: string; handle: string; /** "Watch till the end 👀" tag at the top */ tease?: string; /** your edits of a cover template */ tplEdit?: TplEdit | null }
+interface CardProps { films: ReelFilm[]; hook: Hook; bg: string | null; accent: string; handle: string; /** "Watch till the end 👀" tag at the top */ tease?: string; /** your edits of a cover template */ tplEdit?: TplEdit | null; /** your edits of a theme cover */ scene?: SceneEdit; /** never a film's poster or name */ secret?: boolean }
 
 function Tease({ text, color }: { text?: string; color: string }) {
   if (!text) return null;
@@ -219,8 +232,10 @@ function Chips({ films, color }: { films: ReelFilm[]; color: string }) {
 /** The hook cover, 1080×1920. Text stays inside the middle 1080×1440 (what Instagram shows in the profile grid). */
 export function HookCover(p: CardProps & { style: CoverStyle }) {
   // a cover template has its own words and theme (its own top line — no extra tag)
+  const scene = sceneOf(p.style);
+  if (scene) return <SceneCover scene={scene} edit={p.scene} kicker={p.tease} head={p.hook.text} sub={p.hook.sub} handle={p.handle} tall />;
   const tpl = templateOf(p.style);
-  if (tpl) return <TemplateCover tpl={tpl} films={p.films} bg={p.bg} handle={p.handle} edit={p.tplEdit} />;
+  if (tpl) return <TemplateCover tpl={tpl} films={p.films} bg={p.bg} handle={p.handle} edit={p.tplEdit} secret={p.secret} />;
   const look = MOOD_LOOK[genreMood(p.films.length === 1 ? p.films[0].genres : '')];
   return <div style={{ position: 'relative', width: W, height: H }}><CoverBody {...p} /><Tease text={p.tease} color={p.films.length === 1 && look.label ? look.accent : p.accent} /></div>;
 }
@@ -550,6 +565,9 @@ export function EndCard({ style, films, text, bg, accent, handle, follow, payoff
 export interface BookendLook {
   cover: (React.ComponentProps<typeof HookCover>) | null; coverSecs: number; coverMode: Mode;
   end: (React.ComponentProps<typeof EndCard>) | null; endSecs: number; endMode: Mode;
+  /** the theme cover's editor (when that's the design), and the post's theme */
+  sceneUi?: { scene: Scene; edit: SceneEdit; words: { kicker: string; head: string; sub: string }; titles: string[] };
+  coverTheme: string;
   /** the mystery cover hides the film — the rest of the Reel should too */
   mystery: boolean;
   /** slides before / after the cover: then the cover goes into the Reel itself (pre, cover, post, then the Reel) */
@@ -587,9 +605,12 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
     try { return JSON.parse(localStorage.getItem(wordsKey) || '{}') as Words; } catch { return {} as Words; }
   });
   const setPrefs = (p: Partial<Prefs>) => {
-    const { preText, postText, teaseText, tplEdits, coverStyle: cs, ...rest } = p;
-    const design: Partial<Prefs> = cs === undefined ? rest : listPost ? { ...rest, coverStyleList: cs } : { ...rest, coverStyle: cs };
+    const { preText, postText, teaseText, tplEdits, coverStyle: cs, scene, ...rest } = p;
+    const ownCover = !!cs?.startsWith('sc:');
+    const design: Partial<Prefs> = cs === undefined || ownCover ? rest : listPost ? { ...rest, coverStyleList: cs } : { ...rest, coverStyle: cs };
     const w: Partial<Words> = {};
+    if (cs !== undefined) w.cover = ownCover ? cs : '';
+    if ('scene' in p) w.scene = scene;
     if (preText !== undefined) w.preText = preText;
     if (postText !== undefined) w.postText = postText;
     if (teaseText !== undefined) w.teaseText = teaseText;
@@ -605,14 +626,19 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
   };
   // the design you used last — unless it doesn't fit this Reel (a "guess the film" cover on a birthday, a ticket on OTT)
   const want = listPost ? stored.coverStyleList || 'question' : stored.coverStyle;
-  const coverStyle: CoverStyle = styleFits(want, ctx, given) ? want : 'question';
+  const secret = keepsSecret(ctx);
+  const titles = given.map(f => f.title);
+  const coverTheme = themeFor({ heading: ctx.heading, genres: given.map(f => f.genres), desk: ctx.desk });
+  // a theme cover unless you chose another design: the same post always gets the same one (not the one of its first slide)
+  const autoScene: CoverStyle = `sc:${sceneFor(coverTheme, `${ctx.heading || ''}|${titles.join('|')}`, 1)}`;
+  const coverStyle: CoverStyle = words.cover && sceneOf(words.cover) ? words.cover as CoverStyle : styleFits(want, ctx, given) && !(SHOWS_FILM.includes(want) && words.cover === undefined) ? want : autoScene;
   const tplEdits = useMemo(() => {
     const out: Record<string, TplEdit> = { ...(stored.tplEdits || {}) };
     for (const [k, e] of Object.entries(words.tplWords || {})) out[k] = { ...(out[k] || {}), ...e };
     return out;
   }, [stored.tplEdits, words.tplWords]);
   const prefs: Prefs = {
-    ...stored, coverStyle, preText: words.preText || '', postText: words.postText || '', teaseText: OLD_TEASES.includes(words.teaseText || '') ? '' : words.teaseText || '', tplEdits,
+    ...stored, coverStyle, preText: words.preText || '', postText: words.postText || '', teaseText: OLD_TEASES.includes(words.teaseText || '') ? '' : words.teaseText || '', tplEdits, scene: words.scene,
     versions: stored.versions.filter(v => styleFits(v, ctx, given)),
   };
   const [open, setOpen] = useState(true);
@@ -627,9 +653,11 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
   const mystery = isMysteryStyle(prefs.coverStyle);
   const coverTpl = prefs.coverOn ? templateOf(prefs.coverStyle) : null;
   // the mystery cover has its own lines (they never name the film)
-  const ideas = (mystery ? mysteryHooks(films, ctx) : [...hookIdeas(films, ctx), ...aiHooks]);
+  const safe = (h: Hook): Hook => (secret && namesFilm(h.sub, titles) ? { ...h, sub: '' } : h);
+  const ideas = (mystery ? mysteryHooks(films, ctx) : [...hookIdeas(films, ctx), ...aiHooks]).filter(h => !secret || !namesFilm(h.text, titles)).map(safe);
   const ends = [...endingIdeas(films, ctx), ...aiEnds];
-  const [hook, setHook] = useState<Hook | null>(null);
+  const hook = words.hook ?? null;
+  const setHook = (h: Hook | null) => setWords(o => { const n = { ...o, hook: h }; try { localStorage.setItem(wordsKey, JSON.stringify(n)); } catch { /* this time only */ } return n; });
   const [endText, setEndText] = useState<string | null>(null);
   const cur: Hook = hook ?? ideas[0] ?? { text: ctx.desk === 'trend' ? 'Here’s what happened 👇' : 'Have you watched this one?', sub: '', src: 'app' };
   const curEnd = endText ?? ends[0] ?? 'Don’t miss it!';
@@ -712,21 +740,31 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
   const pres = preLines(introMood, ctx);
   const posts = postLines(introMood, mystery ? 'film' : tease?.payoff, ctx);
   const introOn = prefs.preOn || prefs.postOn;
-  const preProps: IntroProps | null = prefs.preOn ? { kind: 'pre', style: prefs.preStyle, text: prefs.preText || pres[0], films, bg, accent, handle, hide: mystery } : null;
-  const postProps: IntroProps | null = prefs.postOn ? { kind: 'post', style: prefs.postStyle, text: prefs.postText || posts[0], films, bg, accent, handle, hide: mystery } : null;
+  /** behind a cover: your picture, or the post's own cover (a list's; a single film's slide is the film) */
+  const coverBg = !secret ? bg : bgKind === 'mine' && mine ? mine : bgKind === 'slide' && films.length > 1 ? slideUrl : null;
+  const preProps: IntroProps | null = prefs.preOn ? { kind: 'pre', style: prefs.preStyle, text: prefs.preText || pres[0], films, bg: coverBg, accent, handle, hide: mystery || secret } : null;
+  const postProps: IntroProps | null = prefs.postOn ? { kind: 'post', style: prefs.postStyle, text: prefs.postText || posts[0], films, bg: coverBg, accent, handle, hide: mystery || secret } : null;
   const preRef = useRef<HTMLDivElement>(null);
   const postRef = useRef<HTMLDivElement>(null);
-  const versions = !introOn && prefs.coverOn ? prefs.versions.filter(v => v !== prefs.coverStyle && (COVER_STYLES.some(c => c.id === v) || !!templateOf(v))).slice(0, 3) : [];
-  const nameOf = (s: CoverStyle) => (COVER_STYLES.find(c => c.id === s)?.label || templateOf(s)?.name || s).split(' — ')[0];
+  const versions = !introOn && prefs.coverOn ? prefs.versions.filter(v => v !== prefs.coverStyle && (COVER_STYLES.some(c => c.id === v) || !!templateOf(v) || !!sceneOf(v))).slice(0, 3) : [];
+  const nameOf = (s: CoverStyle) => (COVER_STYLES.find(c => c.id === s)?.label || templateOf(s)?.name || sceneOf(s)?.name || s).split(' — ')[0];
   const versionRefs = useRef<Record<string, { cover: HTMLDivElement | null; end: HTMLDivElement | null }>>({});
-  const put = ({ hook: h, endText: e, ...p }: CardEdit) => { if (h !== undefined) setHook(h); if (e !== undefined) setEndText(e); if (Object.keys(p).length) setPrefs(p); };
+  /** the theme cover as its editor shows it: its words are the hook's, its design is the cover's */
+  const sceneNow = sceneOf(prefs.coverStyle);
+  const first: Hook = ideas[0] ?? cur;
+  const sceneEdit: SceneEdit = { ...(prefs.scene || {}), ...(hook && hook.text !== first.text ? { head: hook.text } : {}), ...(hook && hook.sub !== first.sub ? { sub: hook.sub } : {}) };
+  const putScene = ({ id, head, sub, ...look }: SceneEdit) => {
+    setHook(head === undefined && sub === undefined ? null : { text: head ?? first.text, sub: sub ?? first.sub, src: 'app' });
+    setPrefs({ scene: look, ...(id ? { coverStyle: `sc:${id}` as CoverStyle } : {}) });
+  };
+  const put = ({ sceneEdit: se, hook: h, endText: e, ...p }: CardEdit) => { if (se) putScene(se); if (h !== undefined) setHook(h); if (e !== undefined) setEndText(e); if (Object.keys(p).length) setPrefs(p); };
   const latest = useRef({ prefs, shot, versions, nameOf, introOn, hook, endText, put });
   useEffect(() => { latest.current = { prefs, shot, versions, nameOf, introOn, hook, endText, put }; });
   useEffect(() => {
     controlRef.current = {
       state: () => {
         const { prefs: p, hook: h, endText: e } = latest.current;
-        return { coverOn: p.coverOn, endOn: p.endOn, preOn: p.preOn, postOn: p.postOn, coverSecs: p.coverSecs, endSecs: p.endSecs, preSecs: p.preSecs, postSecs: p.postSecs, coverMode: p.coverMode, endMode: p.endMode, preText: p.preText, postText: p.postText, hook: h, endText: e };
+        return { coverOn: p.coverOn, endOn: p.endOn, preOn: p.preOn, postOn: p.postOn, coverSecs: p.coverSecs, endSecs: p.endSecs, preSecs: p.preSecs, postSecs: p.postSecs, coverMode: p.coverMode, endMode: p.endMode, preText: p.preText, postText: p.postText, teaseText: p.teaseText, coverStyle: p.coverStyle, scene: p.scene, hook: h, endText: e };
       },
       put: p => latest.current.put(p),
       build: async () => {
@@ -764,25 +802,28 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
       <div style={{ width: W, height: H, transform: `scale(${S})`, transformOrigin: 'top left', pointerEvents: 'none' }}>{node}</div>
     </button>
   );
-  const props = { films, hook: cur, bg, accent, handle, tease: tease?.text || '', tplEdit: prefs.tplEdits?.[prefs.coverStyle] || null };
+  const props = { films, hook: cur, bg: coverBg, accent, handle, tease: tease?.text || '', tplEdit: prefs.tplEdits?.[prefs.coverStyle] || null, scene: prefs.scene, secret };
+  const sceneWords = { kicker: tease?.text || '', head: first.text, sub: first.sub };
   const endProps = { films, text: curEnd, bg, accent, handle, follow: prefs.follow, payoff };
   /** another design's cover / ending: the same lines — except a mystery version (or a normal one next to a mystery Reel) gets lines that fit it */
   const variant = (s: CoverStyle) => {
     const m = isMysteryStyle(s);
     const tplEdit = prefs.tplEdits?.[s] || null;
     if (m === mystery) return { props: { ...props, tplEdit }, endProps };
-    const h = (m ? mysteryHooks(films, ctx) : hookIdeas(films, ctx))[0] ?? cur;
+    const h = safe((m ? mysteryHooks(films, ctx) : hookIdeas(films, ctx)).filter(x => !secret || !namesFilm(x.text, titles))[0] ?? cur);
     const t = prefs.tease ? teaseIdeas(films, { verdict, story: storyOn, mystery: m, reel: ctx })[0] ?? null : null;
     return { props: { ...props, hook: h, tease: t?.text || '', tplEdit }, endProps: { ...endProps, payoff: { ...payoff, kind: (m ? 'film' : t?.payoff ?? 'none') as Payoff } } };
   };
   // tell the Reel maker what the cover / ending look like (for its storyboard preview) — only when something changed
   const lookKey = JSON.stringify({ prefs, cur, curEnd, bg, t: films.map(f => [f.title, f.genres, f.poster, f.rating]), handle, accent, tease, payoff, pre: preProps?.text, post: postProps?.text });
-  const lookRef = useRef({ props, endProps, prefs, preProps, postProps });
-  useEffect(() => { lookRef.current = { props, endProps, prefs, preProps, postProps }; });
+  const sceneUi = sceneNow ? { scene: sceneNow, edit: sceneEdit, words: sceneWords, titles: secret ? titles : [] } : undefined;
+  const lookRef = useRef({ props, endProps, prefs, preProps, postProps, sceneUi, coverTheme });
+  useEffect(() => { lookRef.current = { props, endProps, prefs, preProps, postProps, sceneUi, coverTheme }; });
   useEffect(() => {
     if (!onLook) return;
-    const { props: p, endProps: e, prefs: pr, preProps: a, postProps: b } = lookRef.current;
+    const { props: p, endProps: e, prefs: pr, preProps: a, postProps: b, sceneUi: ui, coverTheme: th } = lookRef.current;
     onLook({
+      sceneUi: ui, coverTheme: th,
       cover: pr.coverOn ? { ...p, style: pr.coverStyle } : null, coverSecs: pr.coverSecs, coverMode: pr.coverMode,
       end: pr.endOn ? { ...e, style: pr.endStyle } : null, endSecs: pr.endSecs, endMode: pr.endMode,
       mystery: pr.coverOn && isMysteryStyle(pr.coverStyle),
@@ -793,6 +834,9 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
   const fitTemplates = useMemo(() => COVER_TEMPLATES.filter(t => tplFits(t, ctx, given)), [ctx, given]);
   const groups = TEMPLATE_GROUPS.filter(g => fitTemplates.some(t => t.group === g));
   const group = groups.includes(tplGroup) ? tplGroup : groups[0] || '';
+  const [allCovers, setAllCovers] = useState(false);
+  /** shown in the row: this theme's covers, the one you use, and the other designs that fit */
+  const row: Array<{ id: CoverStyle; label: string }> = [...SCENES.filter(s => s.theme === coverTheme || s === sceneNow).map(s => ({ id: `sc:${s.id}` as CoverStyle, label: s.name })), ...COVER_STYLES.filter(s => styleFits(s.id, ctx, given))];
   const pickStyle = (id: CoverStyle) => {
     // the mystery cover has its own lines: a line naming the film must not stay on it
     if (isMysteryStyle(id) !== mystery) setHook(null);
@@ -834,7 +878,7 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
               <div className="text-[11px] text-slate-400">The first thing people see — and the Reel’s cover on Instagram. Pick a design and a line{versions.length ? '' : ' — “+ version” on other designs makes one Reel per cover to compare'}:</div>
               {versions.length > 0 && <div className="text-[11px] text-emerald-300">{versions.length + 1} versions: {[prefs.coverStyle, ...versions].map(nameOf).join(' · ')} — the Reel is made once, then each cover is put on it (a few seconds each). Compare them under the video.</div>}
               <div className="flex gap-2 overflow-x-auto pb-1">
-                {COVER_STYLES.filter(s => styleFits(s.id, ctx, given)).map(s => {
+                {row.map(s => {
                   const v = variant(s.id);
                   const extra = prefs.versions.includes(s.id) && s.id !== prefs.coverStyle;
                   const full = !extra && versions.length >= 3;
@@ -853,6 +897,9 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
                   );
                 })}
               </div>
+              {sceneNow ? <div className="rounded-md border border-slate-700 bg-slate-950/50 p-2.5"><SceneEditor scene={sceneNow} edit={sceneEdit} words={sceneWords} titles={secret ? titles : []} onChange={putScene} onPick={() => setAllCovers(true)} /></div>
+                : <button onClick={() => setAllCovers(true)} className="rounded-md bg-pink-600 px-3 py-1.5 font-semibold text-white hover:bg-pink-500">All 100 covers</button>}
+              {allCovers && <SceneGallery theme={coverTheme} current={sceneNow?.id || null} render={id => <div style={{ marginTop: -285 }}><HookCover style={`sc:${id}`} {...variant(`sc:${id}`).props} /></div>} onPick={id => pickStyle(`sc:${id}`)} onClose={() => setAllCovers(false)} />}
               {/* 50+ ready-made covers: layouts × wordings × themes — only the ones whose words fit this post */}
               <div className={`space-y-1.5 rounded-md border border-fuchsia-900/50 bg-fuchsia-950/10 p-2 ${fitTemplates.length ? '' : 'hidden'}`}>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -914,15 +961,15 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
                   <p className="text-[11px] text-slate-400">Nothing to promise yet — give it a reason to watch till the end: add <b>your rating</b> to the post, write <b>your verdict</b> (ending, below), tick <b>Story slides</b>, or use the <b>🕵 Mystery</b> cover.</p>
                 )}
               </div>
-              <div className="grid gap-1.5 sm:grid-cols-2">
+              <div className={sceneNow ? 'hidden' : 'grid gap-1.5 sm:grid-cols-2'}>
                 <input value={cur.text} onChange={e => setHook({ ...cur, text: e.target.value })} maxLength={70} placeholder="Hook line" className={sel} />
                 <input value={cur.sub} onChange={e => setHook({ ...cur, sub: e.target.value })} maxLength={100} placeholder="Second line (tagline / highlight)" className={sel} />
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <span>Background</span>
-                {posterBg && <button onClick={() => setBgKind('poster')} className={`rounded px-2 py-0.5 ${bgKind === 'poster' ? 'bg-indigo-600 text-white' : 'bg-slate-800'}`}>Film poster</button>}
-                {firstSlide && <button onClick={useSlide} className={`rounded px-2 py-0.5 ${bgKind === 'slide' ? 'bg-indigo-600 text-white' : 'bg-slate-800'}`}>The post’s cover</button>}
-                <label className={`flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 ${bgKind === 'mine' ? 'bg-indigo-600 text-white' : 'bg-slate-800'}`}>
+                {!sceneNow && <span>Background</span>}
+                {posterBg && !sceneNow && !secret && <button onClick={() => setBgKind('poster')} className={`rounded px-2 py-0.5 ${bgKind === 'poster' ? 'bg-indigo-600 text-white' : 'bg-slate-800'}`}>Film poster</button>}
+                {firstSlide && !sceneNow && (!secret || films.length > 1) && <button onClick={useSlide} className={`rounded px-2 py-0.5 ${bgKind === 'slide' ? 'bg-indigo-600 text-white' : 'bg-slate-800'}`}>The post’s cover</button>}
+                <label className={`${sceneNow ? 'hidden' : 'flex'} cursor-pointer items-center gap-1 rounded px-2 py-0.5 ${bgKind === 'mine' ? 'bg-indigo-600 text-white' : 'bg-slate-800'}`}>
                   <Upload className="h-3 w-3" /> {mine ? 'My picture' : 'My picture…'}
                   <input type="file" accept="image/*" className="hidden" onChange={e => onMine(e.target.files?.[0])} />
                 </label>

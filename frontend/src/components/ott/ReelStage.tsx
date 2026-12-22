@@ -11,7 +11,7 @@ import { Scaled, Shot, type FrameSize, type PreviewFrame } from './ReelPreview';
 /** sel = what a click selects (slides, shots, your clips, covers, the finale's title) */
 export type Placed = PreviewFrame & { at: number; fx?: Fx; join?: Join; sel?: string };
 /** A picture over the main track that isn't yours to move (the cover over the first seconds, the ending over the last). */
-export interface Over { sel: string; fx?: Fx; key: string; label: string; at: number; secs: number; node: React.ReactNode }
+export interface Over { sel: string; /** its design, when it can be opened into parts */ ak?: string; fx?: Fx; key: string; label: string; at: number; secs: number; node: React.ReactNode }
 
 export const FONTS: Array<{ id: string; label: string; css: string }> = [
   ['poppins', 'Poppins'], ['anton', 'Anton'], ['bebas', 'Bebas'], ['oswald', 'Oswald'], ['teko', 'Teko'], ['archivo', 'Archivo'], ['russo', 'Russo'], ['righteous', 'Righteous'], ['alfaslab', 'Alfa Slab'], ['bungee', 'Bungee'], ['blackops', 'Black Ops'], ['orbitron', 'Orbitron'],
@@ -157,7 +157,9 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
   const playing = useClock(clock, c => c.playing);
   const n = useClock(clock, c => c.n);
   const i = useClock(clock, c => { let k = -1; for (let j = 0; j < frames.length; j++) if (c.t >= frames[j].at - 0.001) k = j; return k; });
-  const onTop = useClock(clock, c => overs.filter(o => c.t >= o.at && c.t < o.at + o.secs).map(o => o.key).join(' '));
+  /** while you work on the slide under a cover, the cover steps aside (it's back when the Reel plays) */
+  const aside = useClock(clock, c => !c.playing) && !!selected && !/^[ic]-/.test(selected) && frames.some(f => f.sel === selected);
+  const onTop = useClock(clock, c => (aside ? [] : overs).filter(o => c.t >= o.at && c.t < o.at + o.secs).map(o => o.key).join(' '));
   const live = useClock(clock, c => activeLayers(layers, c.t).map(l => l.id).join(' ')).split(' ');
   /** the piece before is still leaving */
   const leaving = useClock(clock, c => i > 0 && !!frames[i - 1] && c.t < frames[i - 1].at + frames[i - 1].secs);
@@ -225,21 +227,23 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
   }
 
   const screen = useRef<HTMLDivElement>(null);
-  const nowEl = () => screen.current?.querySelector('[data-now]') || null;
+  const overNow = overs.find(o => o.sel === selected && onTop.split(' ').includes(o.key));
+  const overEl = () => (overNow ? screen.current?.querySelector(`[data-over="${overNow.sel}"]`) : null) || null;
+  const nowEl = () => overEl() || screen.current?.querySelector('[data-now]') || null;
   const slideNow = (): OpenSlide | null => { const el = nowEl()?.querySelector('[data-slide]'); return (el && opened.get(el)) || null; };
   const hold = useRef<{ x: number; y: number; id: number; what: Hold; part: Part | null; moving: boolean } | null>(null);
   /** a press on the picture: the block under it, or (once it's selected) the part of the slide there; dragging moves it */
   const press = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     clock.pause();
-    const o = overs.filter(x => clock.t >= x.at && clock.t < x.at + x.secs).pop();
+    const o = (aside ? [] : overs).filter(x => clock.t >= x.at && clock.t < x.at + x.secs).pop();
     const f = frames[i];
     const id = o?.sel || f?.sel || null;
     if (!id) { onSelect(null); return; }
-    const slide = o ? null : slideNow();
+    const slide = o && o.sel !== selected ? null : slideNow();
     const hit = slide ? partAt(slide, e.clientX, e.clientY, art) : null;
     if (id !== selected) { onSelect(id); if (!hit) return; }
-    if (o || !f?.pid) return;
+    if (o ? !o.ak : !f?.pid) return;
     onPick(hit);
     hold.current = { x: e.clientX, y: e.clientY, id: e.pointerId, what: hit ? 'part' : 'piece', part: hit, moving: false };
   };
@@ -250,10 +254,9 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
     if (!g.moving) { if (Math.hypot(x, y) < 4) return; g.moving = true; e.currentTarget.setPointerCapture(g.id); onHold(g.what, g.part?.key); }
     onPull({ how: 'move', x: x / w, y: y / h });
   };
-  const overNow = overs.find(o => o.sel === selected && onTop.split(' ').includes(o.key));
   const ring = !!selected && !!overNow;
   const layerOn = layers.find(l => l.id === selected && l.kind !== 'sound' && l.kind !== 'adjust' && live.includes(l.id));
-  const pieceOn = !playing && !onTop && !!frames[i]?.pid && frames[i].sel === selected;
+  const pieceOn = !playing && (overNow ? !!overNow.ak : !onTop && !!frames[i]?.pid && frames[i].sel === selected);
 
   return (
     <div ref={box} className="flex h-full min-h-0 w-full items-center justify-center">
@@ -262,7 +265,7 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
         <FxWrap fx={master} clock={clock} at={0} len={Math.max(0.1, total)} stage={stage} uid="master" lut={lutOf(master)}>{picture}</FxWrap>
         {layers.filter(l => l.kind === 'text' && live.includes(l.id)).map(item)}
         {master?.progress && <Progress clock={clock} total={total} color={master.progress} />}
-        {overs.filter(o => onTop.split(' ').includes(o.key)).map(o => <div key={o.key} className="pointer-events-none absolute inset-0"><FxWrap fx={o.fx} clock={clock} at={o.at} len={o.secs} stage={stage} uid={o.sel} lut={lutOf(o.fx)}><Scaled width={w} size={size}>{o.node}</Scaled></FxWrap></div>)}
+        {overs.filter(o => onTop.split(' ').includes(o.key)).map(o => <div key={o.key} data-over={o.sel} className="pointer-events-none absolute inset-0"><FxWrap fx={o.fx} clock={clock} at={o.at} len={o.secs} stage={stage} uid={o.sel} lut={lutOf(o.fx)}><Scaled width={w} size={size}>{o.node}</Scaled></FxWrap></div>)}
         {!playing && layerOn && <Handles key={layerOn.id} box={screen} find={() => { const l = screen.current?.querySelector(`[data-layer="${layerOn.id}"]`); return l?.querySelector('[data-text]') || l; }} onHold={() => onHold('layer', layerOn.id)} onPull={onPull} />}
         {pieceOn && <Handles key={part || 'piece'} box={screen} find={() => (part ? slideNow()?.el(part) : nowEl()?.firstElementChild)} onHold={() => onHold(part ? 'part' : 'piece', part || undefined)} onPull={onPull} />}
         {ring && <div className="pointer-events-none absolute inset-0 z-[5] rounded-lg ring-2 ring-inset ring-pink-500" />}

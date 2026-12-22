@@ -269,7 +269,8 @@ export function tplDefaults(tpl: CoverTemplate, films: ReelFilm[], ctx: ReelCtx 
 }
 
 /** A template cover, 1080×1920 — the text stays in the middle 1080×1440 (Instagram's profile grid). */
-export function TemplateCover({ tpl, films, bg, handle, edit }: { tpl: CoverTemplate; films: ReelFilm[]; bg: string | null; handle: string; edit?: TplEdit | null }) {
+export function TemplateCover({ tpl: given, films, bg, handle, edit, secret }: { /** never the film's poster or name */ secret?: boolean; tpl: CoverTemplate; films: ReelFilm[]; bg: string | null; handle: string; edit?: TplEdit | null }) {
+  const tpl = secret ? { ...given, mystery: true } : given;
   const f = films.length === 1 ? films[0] : undefined;
   const e = edit || {};
   const t = COVER_THEMES.find(x => x.id === e.theme) || tpl.theme;
@@ -280,7 +281,7 @@ export function TemplateCover({ tpl, films, bg, handle, edit }: { tpl: CoverTemp
   const foot = e.foot !== undefined ? fill(e.foot, f, tpl.mystery, films.length) : d.foot;
   const clues = (e.clues ?? d.clues).map(c => fill(c, f, tpl.mystery, films.length)).filter(Boolean);
   const center = e.center !== undefined ? e.center : d.center;
-  const on = (p: TplPart) => !e.hide?.[p];
+  const on = (p: TplPart) => !e.hide?.[p] && !(secret && p === 'poster');
   const sc = Math.min(1.5, Math.max(0.6, e.scale || 1));
   const poster = on('poster') && f?.poster ? proxied(posterUrl(f.poster, 'w780')) : null;
   const light = t.id === 'pastel' || t.id === 'paper';

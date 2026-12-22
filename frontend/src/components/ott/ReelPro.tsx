@@ -38,7 +38,7 @@ export function proTabs(t: ProTarget): ProTab[] {
   if (t.kind === 'join') return ['transition'];
   if (t.kind === 'reel') return [...(t.afterId ? ['transition' as const] : []), 'looks', 'colour', 'effects', 'animate', 'text'];
   if (t.kind === 'piece') return [...(t.opens ? ['parts' as const] : []), 'place', 'looks', 'colour', 'effects', ...(t.isVideo ? ['speed' as const] : []), 'animate', ...(t.hasAudio ? ['sound' as const] : []), ...(t.afterId ? ['transition' as const] : [])];
-  if (t.kind === 'card') return ['looks', 'colour', 'effects', 'animate'];
+  if (t.kind === 'card') return [...(t.opens ? ['parts' as const, 'place' as const] : []), 'looks', 'colour', 'effects', 'animate'];
   const l = t.layer!;
   if (l.kind === 'sound') return ['sound'];
   if (l.kind === 'text') return ['text', 'place', 'animate', 'cutout'];

@@ -7,7 +7,7 @@ import { apiFetch } from '@/lib/api';
 import { PhonePack, errorText } from '@/lib/library';
 import { toJpeg } from '@/lib/snapshot';
 import {
-  Choice, CoverData, CoverFile, CoverMode, MyPhoto, PersonalCtx, SIZES, SizeId, brandIdeas, coverData, cutOut, grabOnce, headIdeas, offerCovers, picturesOf, readPrefs, setPrefs, shrinkPhoto, useChoice, useMe,
+  Choice, CoverData, CoverFile, CoverMode, MyPhoto, PersonalCtx, SIZES, SizeId, brandIdeas, coverData, cutOut, grabOnce, headIdeas, headOf, offerCovers, picturesOf, readPrefs, setPrefs, shrinkPhoto, useChoice, useMe,
 } from '@/lib/personalCover';
 import { ScanDialog } from '@/components/library/ScanDialog';
 import { Overlay } from '@/components/ott/Overlay';
@@ -216,8 +216,8 @@ function Editor({ ctx, choice, set, data, first, onClose, children }: { ctx: Per
 
               <section className="space-y-2">
                 <h4 className="text-sm font-semibold text-white">What’s inside</h4>
-                <input aria-label="What’s inside" value={choice.head} maxLength={90} onChange={e => set({ head: e.target.value })} className={box} placeholder={ctx.title} />
-                {ideas(headIdeas(ctx), choice.head || ctx.title, head => set({ head: head === ctx.title ? '' : head }))}
+                <input aria-label="What’s inside" value={choice.head} maxLength={90} onChange={e => set({ head: e.target.value })} className={box} placeholder={headOf(ctx)} />
+                {ideas(headIdeas(ctx), choice.head || headOf(ctx), head => set({ head: head === headOf(ctx) ? '' : head }))}
                 <input aria-label="Small line above" value={choice.kick} maxLength={50} onChange={e => set({ kick: e.target.value })} className={box} placeholder={ctx.kicker || 'Small line above (optional)'} />
                 {ctx.titles.length > 0 && <label className="flex items-center gap-1.5"><input type="checkbox" checked={choice.showNames} onChange={e => set({ showNames: e.target.checked })} /> Show the names (Magazine and The list)</label>}
               </section>

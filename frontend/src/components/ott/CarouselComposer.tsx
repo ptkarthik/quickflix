@@ -1,7 +1,7 @@
 'use client';
 import type { PersonalCtx } from '@/lib/personalCover';
-import { CoverArt, DOMAINS, coversOf, dateParts, deskDomain, specById, type CoverContent } from '@/covers';
-import { CoverPicker, type CoverChoice } from '@/covers/CoverPicker';
+import { SceneCover, SceneEditor, SceneGallery, namesFilm, type SceneEdit } from '@/covers/SceneCover';
+import { sceneById, sceneFor, themeFor } from '@/covers/scenes';
 import { PlatformBar, type ReelTarget } from '@/components/share/PlatformBar';
 import { pictureStatus, postFacts } from '@/lib/youtube';
 import { Overlay } from './Overlay';
@@ -13,7 +13,7 @@ import { usePostLook, DEFAULT_ADJUST, PostLook, SlideAdjust } from '@/lib/postLo
 import { LookPanel } from './PostLayout';
 import { ExtrasMap, TitleExtra, extrasApi, ratingChips, withOneLiners } from '@/lib/extras';
 import { ExtrasPanel } from './ExtrasPanel';
-import { AiCaptionCopy, displayTitle, languageLabel, posterUrl, proxiedPoster } from '@/lib/ott';
+import { AiCaptionCopy, displayTitle, posterUrl, proxiedPoster } from '@/lib/ott';
 import type { PostDomain, PostItem } from '@/lib/postDomain';
 import { CoverSlide, ImageSlide, OutroSlide, SLIDE_H, SLIDE_W, SlideBrand, TallCtx, TitleSlide, heightOf } from './OttSlides';
 import { InstagramPublish } from './InstagramPublish';
@@ -25,7 +25,7 @@ import { InstagramPreview, PicturePicker, SlideStrip, SlideView } from './Carous
 import { carouselKindsFor, isEmptyInfo, kindLabel, slideStage, InfoKind, InfoSlide, InfoSlideEditor, KIND_LABEL, SlideStyle, TitleSlideNode, newInfoSlide, newPhotoSlide } from './TitleSlides';
 import { PhotoPicker } from './PhotoPicker';
 import { recountText } from '@/lib/readyPosts';
-import { DEFAULT_DESIGN, OUTRO_SHOWS_SUB, OUTRO_SUBS, SlideDesignChoice, outroSubFor, resolveBackdrop, resolveCover, resolveOutro } from './SlideDesigns';
+import { DEFAULT_DESIGN, OUTRO_SHOWS_SUB, OUTRO_SUBS, SlideDesignChoice, outroSubFor, resolveBackdrop, resolveOutro, COVER_DESIGNS } from './SlideDesigns';
 
 /** your own end-slide words for one post ('' = the app's wording) */
 interface EndWords { line: string; sub: string }
@@ -78,6 +78,8 @@ const PREVIEW_SCALE = 0.26;
 /** the story slide the app puts right after each title (the poster slide itself never carries the story) */
 const storyId = (titleId: string) => `story-${titleId}`;
 const isAutoStory = (c: CustomSlide) => c.id.startsWith('story-');
+/** covers of words only (no drawing) */
+const WORD_COVERS = COVER_DESIGNS.filter(d => d.reveal === 'hidden').map(d => ({ id: d.id, name: d.name }));
 /** cover + title & story for each + end slide must fit Instagram's limit */
 const MAX_WITH_STORY = Math.floor((MAX_SLIDES - 2) / 2);
 
@@ -356,8 +358,8 @@ export function CarouselComposer({
   // ── cover & end slide designs: 'auto' = a different one per post (carousel covers never give the films away) ──
   const [design, setDesign] = useState<SlideDesignChoice>(DEFAULT_DESIGN);
   const [gallery, setGallery] = useState<null | 'cover' | 'outro'>(null);
+  const [coverOpen, setCoverOpen] = useState(false);
   const dSeed = `${domain.kind}|${slug}|${cover.heading}`;
-  const coverId = resolveCover(design.cover, dSeed, reelMode);
   const coverBg = resolveBackdrop(design.coverBg, dSeed, 'cover');
   const outroId = resolveOutro(design.outro, dSeed);
   const outroBg = resolveBackdrop(design.outroBg, dSeed, 'outro');
@@ -382,44 +384,42 @@ export function CarouselComposer({
   const outroSub = endWords.sub.trim() || autoSub;
   const endLine = endWords.line.trim() || outroLine;
   const noSwipe = (s: string) => s.replace(/^\s*swipe (for|through)\s*(all\s*)?/i, '').replace(/\s*→\s*$/, '').replace(/\bin \d+ slides\b/i, '').trim();
-  // ── the cover library of this desk (OTT / Cinema / World — movies and series apart): ~100 covers made for it ──
-  const coverDom = deskDomain(domain.kind, slideItems.map(r => r.contentType));
-  const libKey = `covers.pick.${domain.kind}.${slug}`;
-  const [lib, setLib] = useState<CoverChoice | null>(null);
-  const [libOpen, setLibOpen] = useState(false);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- this post's chosen cover, remembered in this browser
-    try { const v = localStorage.getItem(libKey); setLib(v ? JSON.parse(v) : null); } catch { setLib(null); }
-  }, [libKey]);
-  const pickLib = (c: CoverChoice) => { const v = c.spec ? c : null; setLib(v); try { if (v) localStorage.setItem(libKey, JSON.stringify(v)); else localStorage.removeItem(libKey); } catch { /* only now */ } };
-  const libSpec = specById(coverDom, lib?.spec);
+  // ── the cover: one of 100 drawn theme covers (never a film's poster or name), with your changes to it ──
+  const coverKey = `carousel.cover.v2:${domain.kind}|${slug}`;
+  const readCover = (k: string): SceneEdit => { if (typeof window === 'undefined') return {}; try { return JSON.parse(localStorage.getItem(k) || '{}') as SceneEdit; } catch { return {}; } };
+  const [coverEdit, setCoverEdit] = useState<SceneEdit>(() => readCover(coverKey));
+  const [coverSeen, setCoverSeen] = useState(coverKey);
+  if (coverSeen !== coverKey) { setCoverSeen(coverKey); setCoverEdit(readCover(coverKey)); }
+  const editCover = (e: SceneEdit) => { setCoverEdit(e); try { if (Object.keys(e).length) localStorage.setItem(coverKey, JSON.stringify(e)); else localStorage.removeItem(coverKey); } catch { /* storage full (a big picture): it still applies now */ } };
   // add or remove a title → the number in your own cover headline and end-slide words follows ("Top 5" → "Top 6")
   const prevCount = useRef(items.length);
   useEffect(() => {
     const from = prevCount.current, to = items.length;
     prevCount.current = to;
     if (!from || !to || from === to) return;
-    if (lib?.headline) { const h = recountText(lib.headline, from, to); if (h !== lib.headline) pickLib({ ...lib, headline: h }); }
+    if (coverEdit.head) { const h = recountText(coverEdit.head, from, to); if (h !== coverEdit.head) editCover({ ...coverEdit, head: h }); }
     const line = recountText(endWords.line, from, to), sub = recountText(endWords.sub, from, to);
     if (line !== endWords.line || sub !== endWords.sub) editEnd({ line, sub });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs only when the number of titles changes
   }, [items.length]);
-  const first = slideItems[0];
-  const dp = dateParts(first?.releaseDate);
-  const samePlatform = slideItems.length > 0 && slideItems.every(r => r.platform && r.platform === first?.platform) ? first?.platform : null;
-  const coverContent: CoverContent = {
-    kicker: reelMode ? noSwipe(cover.kicker) : cover.kicker,
-    headline: lib?.headline || (reelMode ? noSwipe(cover.heading) || cover.heading : cover.heading),
-    sub: reelMode && /^swipe/i.test(coverSub) ? '' : coverSub,
-    title: slideItems.length === 1 && first ? displayTitle(first) : null,
-    images: slideItems.map(r => proxiedPoster(r.posterPath, 'w780')).filter(Boolean) as string[],
-    count: slideItems.length, platform: samePlatform, ...dp,
-    season: slideItems.length === 1 ? first?.seasonNumber ?? null : null,
-    language: slideItems.length > 0 && slideItems.every(r => r.language === first?.language) && first?.language ? languageLabel(first.language) : null,
-    handle: brand.handle, swipe: !reelMode && slideItems.length > 0, stickers: lib?.stickers,
+  const inside = slideItems.map(r => displayTitle(r));
+  const coverTheme = themeFor({ heading: cover.heading, kicker: cover.kicker, genres: slideItems.map(r => r.genres), desk: domain.kind });
+  /** the post's own words, without a line that names a film */
+  const secret = (t: string) => (namesFilm(t, inside) ? '' : t);
+  const coverWords = {
+    kicker: secret(reelMode ? noSwipe(cover.kicker) : cover.kicker),
+    head: secret(reelMode ? noSwipe(cover.heading) || cover.heading : cover.heading) || (slideItems.length > 1 ? `${slideItems.length} films you should know` : 'Have you watched this one?'),
+    sub: secret(reelMode && /^swipe/i.test(coverSub) ? '' : coverSub),
   };
-  const coverNode = (id: string) => libSpec ? <CoverArt spec={libSpec} domain={DOMAINS[coverDom]} c={coverContent} /> : (
-    <CoverSlide design={id} backdrop={coverBg} kicker={reelMode ? noSwipe(cover.kicker) : cover.kicker} heading={reelMode ? noSwipe(cover.heading) || cover.heading : cover.heading} subheading={reelMode && /^swipe/i.test(coverSub) ? '' : coverSub} items={slideItems.map(withPicture)} brand={brand} total={slideItems.length} theme={themeOf('cover')} swipe={!reelMode && slideItems.length > 0} />
+  const coverId = coverEdit.id && (sceneById(coverEdit.id) || WORD_COVERS.some(d => d.id === coverEdit.id)) ? coverEdit.id : sceneFor(coverTheme, dSeed);
+  const coverScene = sceneById(coverId);
+  const coverNode = (id: string) => {
+    const scene = sceneById(id);
+    if (scene) return <TallCtx.Consumer>{tall => <SceneCover scene={scene} edit={coverEdit} {...coverWords} handle={brand.handle} hint={!reelMode && slideItems.length > 0 ? 'Swipe →' : ''} tall={tall} />}</TallCtx.Consumer>;
+    return <CoverSlide design={id} backdrop={coverBg} kicker={coverEdit.kicker ?? coverWords.kicker} heading={coverEdit.head ?? coverWords.head} subheading={coverEdit.sub ?? coverWords.sub} items={[]} brand={brand} total={slideItems.length} swipe={!reelMode && slideItems.length > 0} theme={themeOf('cover')} />;
+  };
+  const coverTools = (
+    <SceneEditor scene={coverScene || sceneById(sceneFor(coverTheme, dSeed))!} edit={coverEdit} words={coverWords} titles={inside} onChange={editCover} onPick={() => setGallery('cover')} />
   );
   const outroNode = (id: string) => <OutroSlide design={id} backdrop={outroBg} sub={outroSub} brand={brand} line={endLine} theme={themeOf('outro')} />;
 
@@ -668,15 +668,15 @@ export function CarouselComposer({
               const isCover = s.kind === 'cover';
               return (
                 <div className="space-y-1" style={{ width: SLIDE_W * PREVIEW_SCALE }}>
-                  {themeSelect}
-                  {isCover && (
-                    <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-fuchsia-900/60 bg-fuchsia-950/20 p-1.5 text-[11px]">
-                      <button onClick={() => setLibOpen(true)} className="rounded bg-gradient-to-r from-fuchsia-600 to-indigo-600 px-2 py-1 font-semibold text-white">🎨 Cover library · {DOMAINS[coverDom].label}</button>
-                      {libSpec ? <><span className="truncate text-slate-300">{libSpec.name}</span><button onClick={() => pickLib({ spec: null })} className="text-slate-400 underline hover:text-white">use the designs below</button></> : <span className="text-slate-500">{coversOf(coverDom).length} covers for this section</span>}
+                  {(!isCover || !coverScene) && themeSelect}
+                  {isCover ? (
+                    <div className="flex gap-1 text-[11px]">
+                      <button onClick={() => setGallery('cover')} className="flex-1 rounded bg-pink-600 px-1.5 py-1.5 font-semibold text-white hover:bg-pink-500">100 covers</button>
+                      <button onClick={() => setCoverOpen(true)} className="flex-1 rounded bg-slate-700 px-1.5 py-1.5 font-semibold text-white hover:bg-slate-600">Edit cover</button>
                     </div>
+                  ) : (
+                    <DesignControls part="outro" value={design} onChange={setDesign} width={SLIDE_W * PREVIEW_SCALE} resolved={{ design: outroId, backdrop: outroBg }} onBrowse={() => setGallery('outro')} />
                   )}
-                  <DesignControls part={isCover ? 'cover' : 'outro'} value={design} onChange={setDesign} width={SLIDE_W * PREVIEW_SCALE}
-                    resolved={isCover ? { design: coverId, backdrop: coverBg } : { design: outroId, backdrop: outroBg }} onBrowse={() => setGallery(isCover ? 'cover' : 'outro')} />
                   {!isCover && (
                     <div className="space-y-1 rounded-md border border-slate-700 bg-slate-900/60 p-1.5 text-[11px]">
                       <div className="flex items-center justify-between text-slate-400">
@@ -729,12 +729,18 @@ export function CarouselComposer({
           }}
         />
 
-        {libOpen && <CoverPicker domain={coverDom} content={{ ...coverContent, headline: lib?.headline || cover.heading, stickers: lib?.stickers }} current={lib?.spec || null} onPick={pickLib} onClose={() => setLibOpen(false)} />}
-        {gallery && (
-          <DesignGallery part={gallery} current={gallery === 'cover' ? coverId : outroId}
-            render={id => (gallery === 'cover' ? coverNode(id) : outroNode(id))}
-            onPick={id => setDesign(d => (gallery === 'cover' ? { ...d, cover: id } : { ...d, outro: id }))} onClose={() => setGallery(null)} />
+        {coverOpen && (
+          <Overlay onEscape={() => setCoverOpen(false)}>
+            <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4" onClick={() => setCoverOpen(false)}>
+              <div role="dialog" aria-label="Edit the cover" className="grid max-h-[92vh] w-full max-w-4xl gap-5 overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-4 md:grid-cols-[324px_1fr]" onClick={e => e.stopPropagation()}>
+                <div style={{ width: 324, height: 405, overflow: 'hidden', borderRadius: 8 }}><div style={{ width: SLIDE_W, height: SLIDE_H, transform: 'scale(0.3)', transformOrigin: 'top left' }}>{coverNode(coverId)}</div></div>
+                <div className="space-y-3"><div className="flex items-center justify-between"><h3 className="text-base font-semibold text-white">Edit the cover</h3><button onClick={() => setCoverOpen(false)} className="rounded-md bg-pink-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-pink-500">Done</button></div>{coverTools}</div>
+              </div>
+            </div>
+          </Overlay>
         )}
+        {gallery === 'cover' && <SceneGallery theme={coverTheme} current={coverId} more={WORD_COVERS} render={coverNode} onPick={id => editCover({ ...coverEdit, id })} onClose={() => setGallery(null)} />}
+        {gallery === 'outro' && <DesignGallery part="outro" current={outroId} render={outroNode} onPick={id => setDesign(d => ({ ...d, outro: id }))} onClose={() => setGallery(null)} />}
         {photoFor && (() => {
           const r = items.find(x => x.id === photoFor);
           if (!r) return null;
@@ -847,7 +853,7 @@ export function CarouselComposer({
             </Overlay>
           );
         })()}
-        {reelOpen && <ReelMaker ownCover={ownCover} renderImages={renderForReel} caption={caption} slideCount={totalSlides} slug={slug} title={cover.heading} handle={brand.handle} accent={postTheme.accent} kind={`${publishKind}-reel`} trailerTitles={items.map(trailerTitleOf)} target={reelOpen ? reelOpen.target : undefined} mood={musicMoodFor(slideItems.map(r => r.genres || '').join(','))} slideLabels={slideViews.map(v => (v.kind === 'title' ? v.label : ''))} storySlides={slideViews.map(v => customSlides.some(c => `c:${c.id}` === v.key && isAutoStory(c)))} pictureSources={items.map(r => ({ label: displayTitle(r), load: (q?: string) => domain.images(r.id, q) }))} films={slideItems.map(r => { const f = reelFilmOf(r, displayTitle(r)); const own = customSlides.find(c => c.id === storyId(r.id))?.info?.slide.body; return own ? { ...f, overview: own } : f; })} youtube={{ kind: publishKind, slideTexts: [cover.kicker, cover.heading, coverSub, ...slideItems.map(r => r.title)], ...postFacts(slideItems, domain.kind), film: slideItems.length === 1 ? { title: slideItems[0].title, year: slideItems[0].originalYear ? String(slideItems[0].originalYear) : null } : null, pictures: slideItems.map((r, k) => ({ slide: k + 2, status: pictureStatus(r.posterPath) })) }} onClose={() => setReelOpen(false)} />}
+        {reelOpen && <ReelMaker coverAt={slideViews.findIndex(v => v.key === 'cover')} coverTools={coverTools} coverSig={JSON.stringify(coverEdit)} ownCover={ownCover} renderImages={renderForReel} caption={caption} slideCount={totalSlides} slug={slug} title={cover.heading} handle={brand.handle} accent={postTheme.accent} kind={`${publishKind}-reel`} trailerTitles={items.map(trailerTitleOf)} target={reelOpen ? reelOpen.target : undefined} mood={musicMoodFor(slideItems.map(r => r.genres || '').join(','))} slideLabels={slideViews.map(v => (v.kind === 'title' ? v.label : ''))} storySlides={slideViews.map(v => customSlides.some(c => `c:${c.id}` === v.key && isAutoStory(c)))} pictureSources={items.map(r => ({ label: displayTitle(r), load: (q?: string) => domain.images(r.id, q) }))} films={slideItems.map(r => { const f = reelFilmOf(r, displayTitle(r)); const own = customSlides.find(c => c.id === storyId(r.id))?.info?.slide.body; return own ? { ...f, overview: own } : f; })} youtube={{ kind: publishKind, slideTexts: [cover.kicker, cover.heading, coverSub, ...slideItems.map(r => r.title)], ...postFacts(slideItems, domain.kind), film: slideItems.length === 1 ? { title: slideItems[0].title, year: slideItems[0].originalYear ? String(slideItems[0].originalYear) : null } : null, pictures: slideItems.map((r, k) => ({ slide: k + 2, status: pictureStatus(r.posterPath) })) }} onClose={() => setReelOpen(false)} />}
         {previewOpen && (
           <InstagramPreview slides={slideViews} handle={brand.handle} accent={brand.accent} caption={caption} onMove={moveSlide} onClose={() => setPreviewOpen(false)} />
         )}

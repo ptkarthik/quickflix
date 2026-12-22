@@ -7,6 +7,7 @@ import { BookOpen, Clapperboard, ListPlus, Download, Film, Heart, Images, Loader
 import { JPEG_QUALITY, toCanvas, toJpeg, toPng, withDesigns, type Design } from '@/lib/snapshot';
 import { drawArt, isEdited, placeOf, placed as placedAt, type Art, type Part, type PartEdit } from '@/lib/slideArt';
 import { ArtCard, PartsPanel, ReadDesign } from './SlideParts';
+import { SceneEditor, SceneGallery } from '@/covers/SceneCover';
 import { SignatureCard, SignatureSettings, useSignature } from './ReelSignature';
 import type { TrailerTitle } from './YouTubeMarker';
 import { API_BASE, apiFetch } from '@/lib/api';
@@ -202,7 +203,9 @@ const pickTrack = (tracks: Track[], mood: string | undefined, seed: string) => {
  * hook cover & "Don't miss it" ending, transitions, movement, effect, sound & music, your signature card.
  * "Smart edit my video" cleans up a video of you talking and puts it on this same timeline. Then add your voice-over, post or send to phone.
  */
-export function ReelMaker({ script, ownCover, renderImages, caption, slug, slideCount, onClose, title, kind, releaseId, handle, accent, trailerTitles, mood, slideLabels, pictureSources, films, youtube, target, reelCtx, initial, storySlides }: {
+export function ReelMaker({ coverAt = -1, coverTools, coverSig, script, ownCover, renderImages, caption, slug, slideCount, onClose, title, kind, releaseId, handle, accent, trailerTitles, mood, slideLabels, pictureSources, films, youtube, target, reelCtx, initial, storySlides }: {
+  /** which slide is the post's cover, its editor, and what changes when the cover does (the slides are then drawn again) */
+  coverAt?: number; coverTools?: React.ReactNode; coverSig?: string;
   /** per slide: it tells a film's story. In a Reel those come from Stories (made for a phone screen, with the same words), so none shows twice */
   storySlides?: boolean[];
   /** opened with things already on the timeline (from a template, from the Library) */
@@ -429,6 +432,8 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
     setResult(null); setPlain(null); setVoiced(null); setRaw(null); setCoverVersions([]);
   };
   /** the Reel as made, before the cover / ending (to put a different cover on without making it again) */
+  const [exported, setExported] = useState<string | null>(null);
+  const [autoScan, setAutoScan] = useState(false);
   const [raw, setRaw] = useState<typeof result>(null);
   /** what the finished Reel carries — a cover and an ending are required before it can be posted */
   const [bookended, setBookended] = useState<{ cover: boolean; end: boolean } | null>(null);
@@ -441,10 +446,10 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
     setPlain(null); setVoiced(null);
     setCoverVersions([]);
     let cards = null;
-    try { cards = await bookends.current?.build(); } catch (e) { setErr(`The cover couldn’t be drawn (${(e as Error).message}) — the Reel is without it.`); }
+    try { cards = await buildCards(); } catch (e) { setErr(`The cover couldn’t be drawn (${(e as Error).message}) — the Reel is without it.`); }
     if (cards && inside) { cards = { ...cards, cover: inside.cover ? null : cards.cover, end: inside.end ? null : cards.end, versions: inside.cover ? [] : (cards.versions || []).map(v => ({ ...v, end: inside.end ? null : v.end })) }; if (!cards.cover && !cards.end && !cards.versions?.length) cards = null; }
     setShowPlan(false);
-    if (!cards) { setResult(r); setTab('finish'); setBookended({ cover: coverInReel, end: !!inside?.end }); return; }
+    if (!cards) { setResult(r); setTab('finish'); setBookended({ cover: coverInReel, end: !!inside?.end }); return r; }
     const opts = cards.options;
     const put = async (cover: Blob | null, end: Blob | null) => {
       const fd = new FormData();
@@ -460,8 +465,9 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
     };
     const more = cards.versions || [];
     setBusy(more.length ? `Adding the cover & ending (version 1 of ${more.length + 1})…` : 'Adding the cover & ending…');
+    let main: NonNullable<typeof result> | null = null;
     try {
-      const main = await put(cards.cover, cards.end);
+      main = await put(cards.cover, cards.end);
       setResult(main);
       setTab('finish');
       setBookended({ cover: !!cards.cover || coverInReel, end: !!cards.end || !!inside?.end });
@@ -481,6 +487,7 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
     } finally {
       setBusy(null);
     }
+    return main || r;
   };
 
   useEffect(() => {
@@ -597,6 +604,7 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
   /** the design of each slide (null = only a picture), and the parts of the one that's open */
   const [designs, setDesigns] = useState<Record<string, Design | null>>({});
   const [slideParts, setSlideParts] = useState<Part[] | null>(null);
+  const [allCovers, setAllCovers] = useState(false);
   const [partOn, setPartOn] = useState<{ id: string; key: string } | null>(null);
   const drawPost = async () => {
     setDrawing(true);
@@ -616,6 +624,14 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
     return () => { clearTimeout(t); postUrlsRef.current.forEach(u => URL.revokeObjectURL(u)); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the Reel maker opens
   }, []);
+  // the post's cover was changed from here
+  const sigNow = useRef(coverSig);
+  useEffect(() => {
+    if (sigNow.current === coverSig) return;
+    const t = setTimeout(() => { sigNow.current = coverSig; void drawPost(); }, 700);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the cover changed
+  }, [coverSig]);
   const frames: PreviewFrame[] = [];
   /** slides to read the design of (the clicked one, and those you changed) */
   const toRead = new Map<string, React.ReactNode>();
@@ -626,10 +642,12 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
     if (d === undefined && !ak.startsWith('post')) toRead.set(ak, node);
     return d ? <ArtCard design={d} art={mine} back={back} middle={fitOf(id) === 'whole'} onParts={id === picked ? setSlideParts : undefined} /> : node;
   };
+  /** which design the cover and the ending are now */
+  const cardAk = { cover: `card|cover|${JSON.stringify(look?.cover)}`, end: `card|end|${JSON.stringify(look?.end)}` };
   /** the joined pieces, as far as their transitions matter (the same sum makes the video) */
   const core: JoinPiece[] = [];
   {
-    if (look?.cover && bookendsOn && !introPlan && look.coverMode !== 'over') frames.push({ key: 'cover', secs: look.coverSecs, label: 'Hook cover', node: <HookCover {...look.cover} /> });
+    if (look?.cover && bookendsOn && !introPlan && look.coverMode !== 'over') frames.push({ key: 'cover', ak: cardAk.cover, secs: look.coverSecs, label: 'Hook cover', node: slideNode('c-cover', cardAk.cover, <HookCover {...look.cover} />) });
     plan.forEach((x, n) => {
       if (isPic(x)) {
         const r = x.pic;
@@ -653,7 +671,8 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
         }
         else if (r.kind === 'intro') {
           const node = r.part === 'cover' ? look?.cover && <HookCover {...look.cover} /> : r.part === 'pre' ? look?.intro?.pre && <IntroCard {...look.intro.pre} /> : look?.intro?.post && <IntroCard {...look.intro.post} />;
-          if (node) frames.push({ key: `i-${r.part}`, secs: x.secs, label: r.part === 'cover' ? 'Hook cover' : r.part === 'pre' ? 'Pre-cover · the question' : 'Post-cover · the promise', node });
+          const ak = `card|${r.part}|${r.part === 'cover' ? cardAk.cover : JSON.stringify(r.part === 'pre' ? look?.intro?.pre : look?.intro?.post)}`;
+          if (node) frames.push({ ak, key: `i-${r.part}`, secs: x.secs, label: r.part === 'cover' ? 'Hook cover' : r.part === 'pre' ? 'Pre-cover · the question' : 'Post-cover · the promise', node: slideNode(id, ak, node) });
         } else if (r.kind === 'title' && titleFilm) frames.push({ key: `title-${n}`, secs: x.secs, label: 'Finale · the title', node: <FinaleTitle film={titleFilm} /> });
         if (frames.length > was) { const f = frames[was]; f.pid = id; core.push({ id, len: f.secs, card: !f.video, own: !!f.mediaKey, finale: r.kind === 'title' }); }
       } else {
@@ -675,7 +694,7 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
         });
       }
     });
-    if (look?.end && bookendsOn && look.endMode !== 'over') frames.push({ key: 'end', secs: look.endSecs, label: 'Ending', node: <EndCard {...look.end} /> });
+    if (look?.end && bookendsOn && look.endMode !== 'over') frames.push({ key: 'end', ak: cardAk.end, secs: look.endSecs, label: 'Ending', node: slideNode('c-end', cardAk.end, <EndCard {...look.end} />) });
   }
   // every piece with the time it starts
   const placed: Placed[] = [];
@@ -691,8 +710,8 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
   const total = mainPieces.length ? mainPieces[mainPieces.length - 1].at + mainPieces[mainPieces.length - 1].secs - mainPieces[0].at : 0;
   const overs: Over[] = [];
   if (bookendsOn && frames.length) {
-    if (look?.cover && !introPlan && look.coverMode === 'over') overs.push({ sel: 'c-cover', fx: tl.fx?.['c-cover'], key: 'cover', label: 'Hook cover', at: 0, secs: Math.min(tlTotal, look.coverSecs), node: <HookCover {...look.cover} /> });
-    if (look?.end && look.endMode === 'over') overs.push({ sel: 'c-end', fx: tl.fx?.['c-end'], key: 'end', label: 'Ending', at: Math.max(0, tlTotal - look.endSecs), secs: look.endSecs, node: <EndCard {...look.end} /> });
+    if (look?.cover && !introPlan && look.coverMode === 'over') overs.push({ sel: 'c-cover', ak: designs[cardAk.cover] === null ? undefined : cardAk.cover, fx: tl.fx?.['c-cover'], key: 'cover', label: 'Hook cover', at: 0, secs: Math.min(tlTotal, look.coverSecs), node: slideNode('c-cover', cardAk.cover, <HookCover {...look.cover} />) });
+    if (look?.end && look.endMode === 'over') overs.push({ sel: 'c-end', ak: designs[cardAk.end] === null ? undefined : cardAk.end, fx: tl.fx?.['c-end'], key: 'end', label: 'Ending', at: Math.max(0, tlTotal - look.endSecs), secs: look.endSecs, node: slideNode('c-end', cardAk.end, <EndCard {...look.end} />) });
   }
   /** a cover that's put in front afterwards: what lies on top moves with the Reel behind it */
   const lead = look?.cover && bookendsOn && !introPlan && look.coverMode !== 'over' ? look.coverSecs : 0;
@@ -707,6 +726,20 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
   const cardPart = /^[ic]-(pre|cover|post|end)$/.exec(picked || '')?.[1] as 'pre' | 'cover' | 'post' | 'end' | undefined;
   const pickedOver = overs.find(o => o.sel === picked);
   const card = cardPart && bookendsOn ? pickedOver || placed.find(f => f.sel === picked) : undefined;
+  /** the slide or cover that's open: its parts can be changed */
+  const open = pickedFrame?.ak ? { id: pickedFrame.id || pickedFrame.pid!, ak: pickedFrame.ak } : card?.ak ? { id: picked!, ak: card.ak } : null;
+  /** the cover and ending as pictures, with what you changed on them */
+  const buildCards = async () => {
+    const cards = await bookends.current?.build();
+    if (!cards) return cards ?? null;
+    const own = async (id: 'c-cover' | 'c-end', b: Blob | null) => {
+      const art = tl.art?.[id], d = designs[id === 'c-cover' ? cardAk.cover : cardAk.end];
+      if (!b || !isEdited(art) || d === null) return b;
+      if (!d) throw new Error('The cover you changed is still opening. Try again in a moment.');
+      return drawArt(d, art!);
+    };
+    return { ...cards, cover: await own('c-cover', cards.cover), end: await own('c-end', cards.end) };
+  };
   const putCard = (p: CardEdit) => bookends.current?.put?.(p);
   const cardSecs = (sel: string, v: number) => {
     const secs = Math.round(Math.max(1, Math.min(/pre|post/.test(sel) ? 8 : 5, v)) * 10) / 10;
@@ -1010,10 +1043,16 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
     else delete mine[key];
     return { ...t, art: { ...t.art, [id]: mine } };
   });
-  const partKey = partOn && pickedFrame?.id === partOn.id ? partOn.key : null;
+  const partKey = partOn && open?.id === partOn.id ? partOn.key : null;
   /** a block was clicked: everything that can be changed on it opens */
   const openEdit = (id: string) => {
     const f = placed.find(x => (x.id || x.pid) === id), l = tl.layers.find(x => x.id === id);
+    const o = overs.find(x => x.sel === id) || placed.find(x => x.sel === id && !x.pid);
+    if (o && !f?.pid) {
+      if (clock.t < o.at || clock.t >= o.at + o.secs) { clock.pause(); clock.seek(o.at + Math.min(o.secs / 2, 0.7)); }
+      setFxTab(o.ak ? 'parts' : 'looks'); setTab('edit');
+      return;
+    }
     if (!f?.pid && !l) return;
     const at = f?.at ?? l!.at, len = f?.secs ?? l!.len;
     if (clock.t < at || clock.t >= at + len) { clock.pause(); clock.seek(at + Math.min(len / 2, 0.7)); }
@@ -1025,11 +1064,11 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
   const held = useRef<{ what: Hold; id: string; key: string; was: string; part: PartEdit; fx?: Fx; at: number; len: number; text?: number } | null>(null);
   const holdOn = (what: Hold, key?: string) => {
     const l = what === 'layer' ? tl.layers.find(x => x.id === key) : undefined;
-    const f = l ? undefined : pickedFrame;
+    const f = l ? undefined : pickedFrame || (pickedOver && { ...pickedOver, pid: pickedOver.sel });
     if (!l && !f) return;
     remember();
     const from = l || f!, len = l ? l.len : f!.secs;
-    held.current = { what, id: l ? l.id : f!.pid!, key: key || '', was: slideParts?.find(p => p.key === key)?.was || '', part: (what === 'part' && tl.art?.[f!.id!]?.[key!]) || {}, fx: from.fx, at: Math.max(0, Math.min(len, clock.t - from.at)), len, text: l?.kind === 'text' ? l.textSize || 84 : undefined };
+    held.current = { what, id: l ? l.id : f!.pid!, key: key || '', was: slideParts?.find(p => p.key === key)?.was || '', part: (what === 'part' && tl.art?.[f!.pid!]?.[key!]) || {}, fx: from.fx, at: Math.max(0, Math.min(len, clock.t - from.at)), len, text: l?.kind === 'text' ? l.textSize || 84 : undefined };
   };
   const pullOn = (p: Pull) => {
     const h = held.current;
@@ -1563,7 +1602,7 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
       return { kind: 'join', name: `${f.label} → ${g.label}`, at: g.at, len: f.join?.d || 0, join: f.join, maxJoin: Math.min(f.secs, g.secs) * 0.45, afterId: f.pid, a: picOf(f), b: picOf(g) };
     }
     if (layer) return { kind: 'layer', name: layer.kind === 'text' ? `Text: ${layer.text}` : layer.name, fx: layer.fx, at: layer.at, len: layer.len, layer, isVideo: layer.kind === 'video', hasAudio: layer.hasAudio, src: layer.ref && layer.hasAudio && !layer.fx?.reverse ? { ref: layer.ref, start: layer.start, end: layer.start + layer.len / unitOf(layer.fx) } : undefined, a: layer.ref && layer.kind === 'video' ? thumbUrl(layer.ref, layer.start + 0.3) : undefined };
-    if (pickedOver) return { kind: 'card', name: pickedOver.label, fx: pickedOver.fx, at: pickedOver.at, len: pickedOver.secs };
+    if (pickedOver) return { kind: 'card', opens: !!pickedOver.ak, name: pickedOver.label, fx: pickedOver.fx, at: pickedOver.at, len: pickedOver.secs };
     if (pickedFrame) {
       const c = ownClip(pickedFrame);
       const i = placed.indexOf(pickedFrame);
@@ -1591,6 +1630,17 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
   };
   /** an added cover (before or after the Reel) is put on at the very end: effects need it over the Reel */
   const cardAdded = !!card && !pickedOver && picked!.startsWith('c-');
+  const coverUi = cardPart === 'cover' ? look?.sceneUi : undefined;
+  const partsView = open && (
+    <div className="space-y-4">
+      {coverAt >= 0 && open.ak === `post${coverAt}` && coverTools && <div className="rounded-md border border-slate-700 p-3">{coverTools}</div>}
+      {cardPart === 'cover' && (coverUi
+        ? <div className="rounded-md border border-slate-700 p-3"><SceneEditor scene={coverUi.scene} edit={coverUi.edit} words={coverUi.words} titles={coverUi.titles} onStart={remember} onChange={e => putCard({ sceneEdit: e })} onPick={() => setAllCovers(true)} /></div>
+        : look?.cover && <button onClick={() => setAllCovers(true)} className="rounded-md bg-pink-600 px-3 py-1.5 font-semibold text-white hover:bg-pink-500">All 100 covers</button>)}
+      <PartsPanel key={open.id} parts={designs[open.ak] ? slideParts : null} state={designs[open.ak] === null ? 'none' : designs[open.ak] ? 'ready' : 'loading'} art={tl.art?.[open.id]} picked={partKey} onPick={k => setPartOn(k ? { id: open.id, key: k } : null)} onStart={remember}
+        onPart={(p, c) => putPart(open.id, p.key, p.was, c)} onResetAll={() => setTl(t => { const art = { ...t.art }; delete art[open.id]; return { ...t, art }; })} />
+    </div>
+  );
   const closeTools = () => { setPicked(null); setPartPick(null); setView(v => ({ ...v, tools: 'min', big: v.big === 'tools' ? null : v.big })); };
   const fromPieces: AiPiece[] = mainPieces.filter(f => !f.pid!.startsWith('fz-')).map(f => ({ id: f.pid!, label: f.label, secs: f.secs, at: f.at, fixed: !f.id, kind: f.shot ? 'shot' : f.video ? 'video' : 'picture', hasSound: !!f.video && (f.video.volume ?? 1) > 0 }));
   const aiPieces: AiPiece[] = placed.filter(f => f.id).map(f => ({ id: f.id!, label: f.label, secs: f.secs, kind: f.shot ? 'shot' : f.video ? 'video' : 'picture', hasSound: !!f.video && (f.video.volume ?? 1) > 0, now: [f.fx?.look && `look ${f.fx.look}`, f.fx?.effects?.map(e => e.id).join('+'), f.fx?.ramp && `ramp ${f.fx.ramp}`, f.fx?.speed && `${f.fx.speed}x`, f.fx?.move, f.join?.d ? `then ${f.join.type}` : ''].filter(Boolean).join(', ') || undefined }));
@@ -1720,7 +1770,7 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
       const inside = { cover: overs.some(o => o.key === 'cover' && o.fx), end: overs.some(o => o.key === 'end' && o.fx) };
       const cardLayers: Array<Record<string, unknown>> = [];
       if (inside.cover || inside.end) {
-        const cards = await bookends.current?.build();
+        const cards = await buildCards();
         for (const o of overs) {
           const b = !o.fx ? null : o.key === 'cover' ? cards?.cover : cards?.end;
           if (!b) continue;
@@ -1781,7 +1831,7 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
         }));
         if (toQueue) {
           // the cover and ending go along, drawn now (as they are set now)
-          let cards = await bookends.current?.build().catch(() => null) ?? null;
+          let cards = await buildCards().catch(() => null);
           if (cards && inside.cover) cards = { ...cards, cover: null };
           if (cards && inside.end) cards = { ...cards, end: null };
           if (cards?.cover) fd.append('cover', cards.cover, 'cover.jpg');
@@ -1811,16 +1861,30 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
       if (toQueue) { window.dispatchEvent(new Event(QUEUE_CHANGED)); setNote('Added to the queue. It’s made in the background: close this and go on with the next post. When it’s ready, open it from “Reels” at the bottom left.'); return; }
       const blob = await res.blob();
       const at = res.headers.get('X-Reel-Cover');
-      if (res.headers.get('X-Reel-Plain-Cuts')) setErr('The transitions couldn’t be made this time, so this video has plain cuts and is a little longer than the timeline. Create it again to retry.');
-      await finish({ blob, url: URL.createObjectURL(blob), mb: blob.size / 1e6, seconds: res.headers.get('X-Reel-Seconds') || total.toFixed(1), credit: decodeURIComponent(res.headers.get('X-Reel-Credit') || ''), coverAt: introCoverAt ?? (inside.cover && look ? Math.min(look.coverSecs / 2, 1.2) : at ? Number(at) : null), inside });
+      if (res.headers.get('X-Reel-Plain-Cuts')) setErr('The transitions couldn’t be made this time, so this video has plain cuts and is a little longer than the timeline. Change anything and export again to retry.');
+      return await finish({ blob, url: URL.createObjectURL(blob), mb: blob.size / 1e6, seconds: res.headers.get('X-Reel-Seconds') || total.toFixed(1), credit: decodeURIComponent(res.headers.get('X-Reel-Credit') || ''), coverAt: introCoverAt ?? (inside.cover && look ? Math.min(look.coverSecs / 2, 1.2) : at ? Number(at) : null), inside });
     } catch (e) {
-      setErr((e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message === 'Stopped.' ? 'Stopped. Nothing was lost: change what you like and press Create video again.' : (e as Error).message);
+      setErr((e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message === 'Stopped.' ? 'Stopped. Nothing was lost: change what you like and export again.' : (e as Error).message);
     } finally {
       setBusy(null);
       setDrawTexts(false);
     }
   };
 
+  /** everything the video is made from: unchanged = the file you have is still the timeline */
+  const timelineNow = () => JSON.stringify([draftNow(), look, storyInfo, filmTrailers, extras.map(x => x.url), extrasAt, cover, coverSig, mode, trackId, file && [file.name, file.size, file.lastModified], start, volume, fadeOut, effSound, trailerVolume, carrySound, overlay, label, finale, clean, filmCards, endSlide, seconds, transition, cleanCuts, motion, motionStyle, shotSize, framing, sig, shape, fps]);
+
+  const fileName = (r: { url: string }) => `${slug}-reel${coverVersions.length > 1 ? `-${(coverVersions.find(v => v.r.url === r.url)?.label || 'version').toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : ''}.mp4`;
+  /** The timeline straight to a file: made first when something changed, then the QR code or the download by itself. */
+  const exportTo = async (where: 'phone' | 'file') => {
+    const now = timelineNow();
+    let r = result && exported === now ? result : null;
+    if (!r) { setExported(null); r = await make() || null; if (!r) return; setExported(now); }
+    if (where === 'phone') { setTab('finish'); setShowPlan(false); setAutoScan(true); return; }
+    const a = document.createElement('a');
+    a.href = r.url; a.download = fileName(r);
+    document.body.append(a); a.click(); a.remove();
+  };
   const sel = 'rounded-md bg-slate-950 border border-slate-700 px-2 py-1.5 text-xs';
   const box = 'space-y-2 rounded-lg border border-slate-700 bg-slate-950/40 p-2.5';
   const moods = [...new Set(tracks.map(t => t.mood))];
@@ -2003,12 +2067,13 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
               <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-slate-700 p-3"><span>“{card!.label}” is added {cardPart === 'end' ? 'after' : 'before'} the Reel. Effects work when it plays over the Reel.</span>
                 <button onClick={() => { remember(); putCard(cardPart === 'end' ? { endMode: 'over' } : { coverMode: 'over' }); }} className="rounded-md bg-pink-600 px-2.5 py-1 font-semibold text-white hover:bg-pink-500">Play it over the Reel</button></div>
             )}
+            {shownTab === 'edit' && cardAdded && partsView}
+            {allCovers && look?.cover && <SceneGallery theme={look.coverTheme} current={look.cover.style.replace(/^sc:/, '')} render={id => <div style={{ marginTop: -285 }}><HookCover {...look.cover!} style={`sc:${id}`} /></div>} onPick={id => { remember(); putCard({ coverStyle: `sc:${id}` }); }} onClose={() => setAllCovers(false)} />}
             {[...toRead].map(([ak, node]) => <ReadDesign key={ak} onDone={d => setDesigns(v => ({ ...v, [ak]: d }))}>{node}</ReadDesign>)}
             <ToolCtx.Provider value={{ onTry, onUsed: () => { if (scene) { setTrying(null); clock.pause(); clock.seek(scene.from); } } }}>
             {shownTab === 'from' && <ReelFrom chosen={fromReel} onChoose={setFromReel} title={filmList.length === 1 ? filmList[0].label : title} year={reelFilms.length === 1 ? reelFilms[0].year : undefined} pieces={fromPieces} texts={tl.layers.filter(l => l.kind === 'text').length} total={tlTotal} moods={moods} onApply={applySteps} />}
             {shownTab === 'edit' && !cardAdded && <ReelPro fit={pieceFit} target={proTarget} tab={fxTab} onTab={setFxTab} clock={clock} onSecs={pickedFrame?.id && !pickedFrame.video ? v => pieceSecs(pickedFrame.id!, v) : null}
-              partsView={pickedFrame?.id && pickedFrame.ak ? <PartsPanel key={pickedFrame.id} parts={designs[pickedFrame.ak] ? slideParts : null} state={designs[pickedFrame.ak] === null ? 'none' : designs[pickedFrame.ak] ? 'ready' : 'loading'} art={tl.art?.[pickedFrame.id]} picked={partKey} onPick={k => setPartOn(k ? { id: pickedFrame.id!, key: k } : null)} onStart={remember}
-                onPart={(p, c) => putPart(pickedFrame.id!, p.key, p.was, c)} onResetAll={() => setTl(t => { const art = { ...t.art }; delete art[pickedFrame.id!]; return { ...t, art }; })} /> : null}
+              partsView={partsView}
               luts={luts} onLut={l => setLuts(v => [l, ...v.filter(x => x.id !== l.id)])} beatsState={beatMsg} onStart={remember} onFx={putFx}
               onLayer={p => layer && setLayer(layer.id, p)} onJoin={j => proTarget.afterId && setJoin(proTarget.afterId, j)}
               onJoinAll={j => setTl(t => ({ ...t, joins: { ...t.joins, ...Object.fromEntries(mainPieces.slice(0, -1).map(f => [f.pid!, j])) } }))}
@@ -2282,7 +2347,7 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
             </div>
             <div className={shownTab === 'finish' ? 'grid items-start gap-4 lg:grid-cols-2' : 'hidden'}>
               <div className="min-w-0 space-y-4">
-                {!result && <p className="rounded-lg border border-slate-800 p-4 text-slate-400">Press <b className="text-white">Create video</b> next to the timeline. The QR code for your phone, the Instagram and YouTube versions, your voice-over and the caption are all here afterwards.</p>}
+                {!result && <p className="rounded-lg border border-slate-800 p-4 text-slate-400">Press <b className="text-white">Export to phone</b> or <b className="text-white">Download</b> next to the timeline. The Instagram and YouTube versions, your voice-over and the caption are here afterwards.</p>}
             {coverVersions.length > 1 && !showPlan && (
               <div className="space-y-1 rounded-md border border-emerald-900/60 bg-emerald-950/20 p-1.5 text-[11px]">
                 <div className="text-emerald-200">Same Reel, {coverVersions.length} covers — pick the one to download / post:</div>
@@ -2295,9 +2360,9 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
               </div>
             )}
 
-            {result && <VideoShareKit cover={ownCover} key={result.url} uses={{ trailer: hasShots || talks.some(m => m.talk!.trailer), ownVoice: !!talks.length || !!voiced, musicCredit: credit && !/Animated emoji/.test(credit) ? credit : undefined }} video={result.blob} shape={shape} caption={finalCaption} title={title} handle={handle || '@yourhandle'} youtube={youtube} slug={slug} only={target} onShape={target && target !== 'instagram' ? undefined : (s => allowed.includes(s) && setShape(s))} />}
+            {result && <VideoShareKit autoScan={autoScan} onAutoScan={() => setAutoScan(false)} cover={ownCover} key={result.url} uses={{ trailer: hasShots || talks.some(m => m.talk!.trailer), ownVoice: !!talks.length || !!voiced, musicCredit: credit && !/Animated emoji/.test(credit) ? credit : undefined }} video={result.blob} shape={shape} caption={finalCaption} title={title} handle={handle || '@yourhandle'} youtube={youtube} slug={slug} only={target} onShape={target && target !== 'instagram' ? undefined : (s => allowed.includes(s) && setShape(s))} />}
             {result && (
-              <a href={result.url} download={`${slug}-reel${coverVersions.length > 1 ? `-${(coverVersions.find(v => v.r.url === result.url)?.label || 'version').toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : ''}.mp4`} className="flex items-center justify-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 px-4 py-2 text-xs font-semibold text-slate-200">
+              <a href={result.url} download={fileName(result)} className="flex items-center justify-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 px-4 py-2 text-xs font-semibold text-slate-200">
                 <Download className="w-4 h-4" /> Only this video, as made ({result.mb.toFixed(1)} MB · {result.seconds} s)
               </a>
             )}
@@ -2307,16 +2372,16 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
                 <p className="font-semibold">Tip: a cover and an ending help a Reel do better.</p>
                 <p className="text-amber-200/90">
                   This Reel has no {[!bookended?.cover && 'hook cover', !bookended?.end && '“Don’t miss it” ending'].filter(Boolean).join(' or ')}.
-                  {' '}To add it: in <b>🎬 Cover &amp; ending</b> tick {[!bookended?.cover && '“Hook cover”', !bookended?.end && '“Don’t miss it ending”'].filter(Boolean).join(' and ')}, then click <b>Create video</b> again.
+                  {' '}To add it: in <b>🎬 Cover &amp; ending</b> tick {[!bookended?.cover && '“Hook cover”', !bookended?.end && '“Don’t miss it ending”'].filter(Boolean).join(' and ')}, then export again.
                 </p>
               </div>
             )}
-            {result && <p className="text-[11px] text-slate-500">Want a film song? Pick <b>No music</b> (or keep this one quiet), Create video, then <b>Send to phone</b> and add the song in Instagram — songs added there are licensed, songs baked into the video can get muted.</p>}
+            {result && <p className="text-[11px] text-slate-500">Want a film song? Pick <b>No music</b> (or keep this one quiet), then <b>Export to phone</b> and add the song in Instagram — songs added there are licensed, songs baked into the video can get muted.</p>}
               </div>
               <div className="min-w-0 space-y-4">
             {!result && (
               <div className="rounded-lg border border-fuchsia-900/60 bg-fuchsia-950/20 p-2.5 text-[11px] text-fuchsia-200">
-                🎙 <b>Voice-over &amp; webcam:</b> make the Reel first, then <b>“Add your voice &amp; face”</b> appears right here. Or record yourself under <b>Add → My videos</b> and place it on the timeline. You watch the Reel play
+                🎙 <b>Voice-over &amp; webcam:</b> export the Reel first, then <b>“Add your voice &amp; face”</b> appears right here. Or record yourself under <b>Add → My videos</b> and place it on the timeline. You watch the Reel play
                 and record your voice over it (your face in a corner is optional); the music is lowered under your voice automatically.
                 Tip: pick <b>No music</b> or quiet music if you’ll talk throughout.
               </div>
@@ -2355,8 +2420,8 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
                 <div className="flex h-full items-center justify-center"><video src={result.url} controls autoPlay playsInline className="max-h-full max-w-full rounded-lg border border-slate-800 bg-black" /></div>
               ) : talk ? <div ref={setTalkSlot} className="mx-auto h-full max-w-[420px] overflow-y-auto" />
                 : <ReelStage clock={scene ? tryClock : clock} frames={scene ? scene.frames : placed} overs={scene ? scene.overs : overs} layers={scene ? scene.layers : shownLayers} master={scene ? scene.master : tl.master} luts={lutMap} size={sizeOf} accent={accent || '#facc15'} guide={guide} selected={scene ? null : picked} onSelect={id => { setPicked(id); setMore([]); setPartPick(null); if (id && !scene) openEdit(id); }} onBoxStart={remember}
-                  part={scene ? null : partKey} art={pickedFrame?.id ? tl.art?.[pickedFrame.id] : undefined} onHold={holdOn} onPull={pullOn}
-                  onPick={p => { setPartOn(p && pickedFrame?.id ? { id: pickedFrame.id, key: p.key } : null); if (p) { setTab('edit'); setFxTab('parts'); } }}
+                  part={scene ? null : partKey} art={open ? tl.art?.[open.id] : undefined} onHold={holdOn} onPull={pullOn}
+                  onPick={p => { setPartOn(p && open ? { id: open.id, key: p.key } : null); if (p) { setTab('edit'); setFxTab('parts'); } }}
                   onBox={(id, x, y) => setTl(t => ({ ...t, layers: t.layers.map(l => (l.id === id ? { ...l, box: { ...l.box, x: Math.max(0, Math.min(1 - l.box.w, x)), y: Math.max(0, Math.min(1 - l.box.h, y)) } } : l)) }))}
                   music={!scene && usesMusic && previewSrc ? { src: previewSrc, start, at: lead, volume: effSound === 'mix' ? Math.min(volume, 0.6) * 0.45 : Math.min(1, volume * 0.7) } : null}
                   empty="Pick something under “Add to the Reel”" />}
@@ -2401,9 +2466,9 @@ export function ReelMaker({ script, ownCover, renderImages, caption, slug, slide
                   {live && <button onClick={() => { void apiFetch('/reels/film-trailers/stop', { method: 'POST' }); }} className="ml-1 shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-semibold text-slate-200 hover:bg-rose-700">Stop</button>}</span>
                   : <span className={total > 90 ? 'text-amber-300' : 'text-slate-400'}>{nothing ? 'Nothing on the main track yet' : total > 90 ? `${total.toFixed(0)} s: too long, 90 s is the limit` : tl.layers.some(l => !l.off && l.at + l.len > tlTotal + 0.3) ? 'Blocks past the end are cut off' : `about ${total.toFixed(0)} s`}</span>}
                 {canFit && !busy && <button onClick={() => fit()} title="Shows the pictures a little shorter" className="h-7 rounded-md bg-amber-600 px-2 font-semibold text-white hover:bg-amber-500">Fit to 90 s</button>}
-                {result && <button onClick={() => { setTab('finish'); setShowPlan(false); }} className="flex h-7 items-center gap-1 rounded-md bg-slate-800 px-2 font-semibold text-slate-100 hover:bg-slate-700"><Smartphone className="h-3.5 w-3.5 text-pink-400" /> To my phone</button>}
                 <button onClick={() => void make(true)} disabled={!!busy || nothing || (usesMusic && mode === 'file' && !file) || total > 90} title="Made in the background, one after another: close this and go on with the next post" className="flex h-7 items-center gap-1 rounded-md bg-slate-800 px-2 font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-40"><ListPlus className="h-3.5 w-3.5" /> Queue</button>
-                <button onClick={() => void make()} title="Turns your timeline into one video file (MP4), ready for Instagram or your phone" disabled={!!busy || nothing || (usesMusic && mode === 'file' && !file) || total > 90} className="flex h-7 items-center gap-1.5 rounded-md bg-pink-600 px-3 font-semibold text-white hover:bg-pink-500 disabled:opacity-40">{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Clapperboard className="h-3.5 w-3.5" />} {result ? 'Create again' : 'Create video'}</button>
+                <button onClick={() => void exportTo('file')} title="Your timeline as one MP4 file on this computer" disabled={!!busy || nothing || (usesMusic && mode === 'file' && !file) || total > 90} className="flex h-7 items-center gap-1 rounded-md bg-slate-800 px-2 font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-40"><Download className="h-3.5 w-3.5" /> Download</button>
+                <button onClick={() => void exportTo('phone')} title="Your timeline as one video: the QR code to scan opens by itself" disabled={!!busy || nothing || (usesMusic && mode === 'file' && !file) || total > 90} className="flex h-7 items-center gap-1.5 rounded-md bg-pink-600 px-3 font-semibold text-white hover:bg-pink-500 disabled:opacity-40">{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Smartphone className="h-3.5 w-3.5" />} Export to phone</button>
               </ReelTimeline>
             )}
         </div>
