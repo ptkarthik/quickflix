@@ -1,3 +1,4 @@
+import { keepFile } from '../reels/keep-file.util';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
@@ -252,7 +253,7 @@ export class FinderService {
           for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) { size += chunk.length; if (size > MAX_BYTES) throw new Error('too big (over 300 MB)'); fs.writeSync(fd, chunk); }
         } catch (e) { fs.closeSync(fd); fs.rmSync(tmp, { force: true }); throw e; }
         fs.closeSync(fd);
-        fs.renameSync(tmp, out);
+        keepFile(tmp, out);
         return out;
       }
       if (k >= 5 || (r && r.status !== 429 && r.status < 500)) throw new Error(`${SOURCES[x.source].name} answered ${r?.status ?? 'nothing'}`);
@@ -274,9 +275,9 @@ export class FinderService {
     if (want === 'sound' ? !p.hasAudio : !p.hasVideo) throw new Error(want === 'sound' ? 'no sound in it' : 'no picture in it');
     const secs = want === 'gif' ? Math.min(6, p.duration || x.secs) : p.duration || x.secs;
     if (!fs.existsSync(out)) {
-      const tmp = out.replace(`.${ext}`, `.part.${ext}`);
+      const tmp = out.replace(`.${ext}`, `.${crypto.randomBytes(3).toString('hex')}.part.${ext}`);
       await runFfmpeg(pieceArgs(src, { start: 0, end: secs }, tmp, { kind: want, shape: 'original', level: want !== 'sound' }, p.hasAudio), { timeoutMs: 600000 });
-      fs.renameSync(tmp, out);
+      keepFile(tmp, out);
     }
     return { path: out, kind, ext, type, secs };
   }

@@ -131,3 +131,12 @@
 /* the Reel preview's film grain and light leak */
 @keyframes pro-grain { 0% { transform: translate(0, 0); } 25% { transform: translate(-6%, 4%); } 50% { transform: translate(5%, -7%); } 75% { transform: translate(-3%, -4%); } 100% { transform: translate(4%, 6%); } }
 @keyframes pro-leak { from { background-position: 0 0; } to { background-position: 100% 0; } }
+
+/*
+ * Never fake a bold: most poster fonts (Anton, Bebas Neue, Alfa Slab One, Abril…) come in one weight, and a "bold"
+ * the browser invents thickens each letter's outline until it smears. Inherited, so it reaches every slide, Story,
+ * Reel text and cover in every section, and the exported pictures (they copy the computed styles).
+ */
+html {
+  font-synthesis-weight: none;
+}

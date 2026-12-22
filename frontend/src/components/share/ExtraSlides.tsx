@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Image as ImageIcon, ImagePlus, Plus, Search, X } from 'lucide-react';
 import { toJpeg } from '@/lib/snapshot';
 import { proxied } from '@/lib/ott';
-import { PostTheme, frameBackground, textureLayers, titleStyle } from '@/lib/themes';
+import { PostTheme, frameBackground, textureLayers, titleStyle, readableStyle, isParagraph } from '@/lib/themes';
 
 /**
  * The slides after a cover, for Trending now and On this day — the same kinds the movie carousels have:
@@ -90,7 +90,9 @@ export function ExtraSlideView({ s, theme, handle, n, total, bw }: { s: ExtraSli
       {s.big ? (
         <div style={{ position: 'absolute', left: 90, right: 90, top: 160, bottom: 180, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', textAlign: 'center', gap: 36 }}>
           {s.heading && <div style={{ color: theme.accent, fontWeight: 900, fontSize: 38, letterSpacing: 6 }}>{s.heading}</div>}
-          <div style={{ ...titleStyle(theme, s.body.length > 70 ? 84 : s.body.length > 40 ? 100 : 120), lineHeight: 1.1, fontFamily: withTamil(theme.titleFont) }}>{s.body}</div>
+          {s.body.length > 90
+            ? <div style={{ ...readableStyle(theme, s.body.length > 200 ? 46 : 54), whiteSpace: 'pre-line', fontFamily: withTamil(theme.bodyFont) }}>{s.body}</div>
+            : <div style={{ ...titleStyle(theme, s.body.length > 70 ? 84 : s.body.length > 40 ? 100 : 120), lineHeight: 1.1, fontFamily: withTamil(theme.titleFont) }}>{s.body}</div>}
           {bullets.length > 0 && <div style={{ fontSize: 40, fontWeight: 600, opacity: 0.9 }}>{bullets.join('  •  ')}</div>}
         </div>
       ) : gallery.length ? (
@@ -111,7 +113,9 @@ export function ExtraSlideView({ s, theme, handle, n, total, bw }: { s: ExtraSli
       ) : (
         <div style={{ position: 'absolute', left: 80, right: 80, top: img ? (hasText ? 800 : 1010) : 140, bottom: 150, display: 'flex', flexDirection: 'column', justifyContent: img ? 'flex-start' : 'center', gap: 34 }}>
           {s.heading && <div style={{ alignSelf: 'flex-start', color: theme.accent, fontWeight: 900, fontSize: 42, letterSpacing: 5 }}>{s.heading}</div>}
-          {s.body.trim() && <div style={{ ...titleStyle(theme, img ? 44 : long ? 48 : 62), textTransform: 'none', lineHeight: 1.25, whiteSpace: 'pre-line', fontFamily: withTamil(img ? theme.bodyFont : theme.titleFont), fontWeight: img ? 600 : undefined }}>{s.body}</div>}
+          {s.body.trim() && (img || isParagraph(s.body)
+            ? <div style={{ ...readableStyle(theme, img ? 44 : long ? 44 : 50), whiteSpace: 'pre-line', fontFamily: withTamil(theme.bodyFont) }}>{s.body}</div>
+            : <div style={{ ...titleStyle(theme, 62), textTransform: 'none', lineHeight: 1.25, whiteSpace: 'pre-line', fontFamily: withTamil(theme.titleFont) }}>{s.body}</div>)}
           {bullets.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: img ? 14 : 24 }}>
               {bullets.map((b, i) => (

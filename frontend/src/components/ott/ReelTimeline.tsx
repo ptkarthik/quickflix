@@ -16,7 +16,9 @@ export interface Dropped { item: MediaItem; part?: { start: number; end: number 
 const HEAD = 112;
 const MAIN_H = 54;
 const ROW_H = 26;
-const time = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+const time = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
+/** under a second: with hundredths */
+const short = (s: number) => s.toFixed(s < 1 ? 2 : 1);
 type Grab = 'move' | 'l' | 'r';
 /** One look, effect, move … on the Effects row: on a block (it goes along with it), or alone over any part of the Reel. */
 interface FxBlock { key: string; label: string; title: string; at: number; len: number; owner?: string; part?: FxPart; layer?: Layer; /** it can be taken off its block by dragging */ free: boolean }
@@ -262,7 +264,7 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
     <div {...(row === 'text' ? {} : drop(row))} style={{ height: ROW_H * lane[row].n }} className={`relative overflow-x-clip border-t border-slate-800/80 ${over === row ? 'bg-pink-500/15' : ''} ${shut(row)} ${isOff(row) ? 'opacity-40' : ''}`}>
       {!layers.some(l => l.row === row) && <span className="pointer-events-none absolute left-2 top-1.5 text-[10px] text-slate-600">{hint}</span>}
       {layers.filter(l => l.row === row).map(l => (
-        <div key={l.id} data-owner={l.id} style={{ left: l.at * pps, width: Math.max(10, l.len * pps), top: lane[row].of[l.id] * ROW_H + 3, height: ROW_H - 6 }} title={`${l.name} · ${l.len.toFixed(1)} s`}
+        <div key={l.id} data-owner={l.id} style={{ left: l.at * pps, width: Math.max(10, l.len * pps), top: lane[row].of[l.id] * ROW_H + 3, height: ROW_H - 6 }} title={`${l.name} · ${short(l.len)} s`}
           className={`absolute flex items-center overflow-hidden rounded text-[10px] font-medium text-white ${tone} ${l.off ? 'opacity-35' : ''} ${on(l.id) ? 'ring-2 ring-white' : aim?.owner === l.id ? 'ring-2 ring-pink-400' : ''}`}>
           <span onPointerDown={e => down(e, 'move', { layer: l })} onPointerMove={move} onPointerUp={up} className="flex h-full min-w-0 flex-1 cursor-grab touch-none items-center gap-1 px-2">
             {l.kind === 'video' || l.kind === 'gif' ? <img src={itemThumb({ ref: l.ref!, kind: l.kind, secs: l.dur })} alt="" draggable={false} className="-ml-2 h-full w-7 shrink-0 object-cover" /> : null}
@@ -303,7 +305,7 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
         <button onClick={() => clock.seek(0)} aria-label="Back to the start" title="Back to the start" className={tool}><SkipBack className="h-3.5 w-3.5" /></button>
         <Now clock={clock} total={total} />
         <span className="mx-1 h-4 w-px bg-slate-700" />
-        <button onClick={onSplit} disabled={!canSplit} title="Cut the selected video in two at the white line (S)" className={tool}><Scissors className="h-3.5 w-3.5" /> Split</button>
+        <button onClick={onSplit} disabled={!canSplit} title="Cut in two at the white line (S): a slide, video, text, sound, sticker or effect, down to one picture of the video" className={tool}><Scissors className="h-3.5 w-3.5" /> Split</button>
         <button onClick={onDelete} disabled={!selected && !part} title="Remove the selected block (Delete)" className={tool}><Trash2 className="h-3.5 w-3.5" /> Remove</button>
         <button onClick={onText} title="A text at the white line" className={tool}><Type className="h-3.5 w-3.5" /> Text</button>
         <button onClick={onAdjust} title="Looks and effects over everything, from the white line on" className={tool}><Layers2 className="h-3.5 w-3.5" /> Adjustment</button>
@@ -342,14 +344,14 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
                 const px = f.secs * pps;
                 const tone = f.mediaKey ? 'bg-emerald-800' : f.video ? 'bg-sky-800' : f.id ? 'bg-indigo-800' : 'bg-slate-700';
                 return (
-                  <div key={f.key} data-owner={f.pid && f.sel} style={{ left: f.at * pps, width: Math.max(6, px - 1) }} title={`${f.label} · ${f.secs.toFixed(1)} s`}
+                  <div key={f.key} data-owner={f.pid && f.sel} style={{ left: f.at * pps, width: Math.max(6, px - 1) }} title={`${f.label} · ${short(f.secs)} s`}
                     className={`absolute inset-y-1 flex overflow-hidden rounded text-white ${tone} ${on(f.sel) ? 'ring-2 ring-white' : aim?.owner && aim.owner === f.sel ? 'ring-2 ring-pink-400' : ''}`}>
                     <div onPointerDown={e => down(e, 'move', { frame: f })} onPointerMove={move} onPointerUp={up} className={`flex h-full min-w-0 flex-1 touch-none items-center ${f.id ? 'cursor-grab' : 'cursor-pointer'}`}>
                       {px > 18 && (f.video
                         ? f.thumb && <img src={f.thumb} alt="" draggable={false} className="h-full w-auto max-w-[70%] shrink-0 object-cover" />
                         : <div className="pointer-events-none shrink-0"><Scaled width={Math.round(((MAIN_H - 8) * size.w) / size.h)} size={size}>{f.node}</Scaled></div>)}
                       {f.video && (f.video.volume ?? 1) > 0 && !f.video.still && (() => { const r = refOfSrc(f.video.src); return r && <Wave refId={r} start={f.video.start} end={f.video.end} width={px} volume={f.video.volume ?? 1} className="text-white/30" />; })()}
-                      {px > 74 && <span className="relative min-w-0 px-1.5 text-[10px] leading-tight"><span className="line-clamp-2">{f.label}</span><span className="flex items-center gap-1 text-white/70">{f.secs.toFixed(1)} s{f.fx && <WandSparkles aria-label="has effects" className="h-2.5 w-2.5" />}</span></span>}
+                      {px > 74 && <span className="relative min-w-0 px-1.5 text-[10px] leading-tight"><span className="line-clamp-2">{f.label}</span><span className="flex items-center gap-1 text-white/70">{short(f.secs)} s{partsOf(f.fx).length > 0 && <WandSparkles aria-label="has effects" className="h-2.5 w-2.5" />}</span></span>}
                     </div>
                     {f.id ? edges({ frame: f }, !!f.video) : f.sel && /^[ic]-/.test(f.sel) ? edges({ card: { sel: f.sel, secs: f.secs } }, false) : null}
                   </div>

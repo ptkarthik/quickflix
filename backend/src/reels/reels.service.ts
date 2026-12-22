@@ -5,7 +5,9 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { EFFECTS, Effect, MOTION_STYLES, MUSIC_LIBRARY, MotionStyle, ReelOptions, TRANSITIONS, Transition, clamp, ffmpegArgs, totalSeconds } from './reels.util';
+import * as crypto from 'node:crypto';
 import * as dns from 'node:dns';
+import { keepFile } from './keep-file.util';
 import { checkVideoLink, fileNameFrom, isPrivateHost, looksLikeVideo } from './video-link.util';
 import { cleanHolds, holdSeconds, CamPos, CamShape, voiceoverArgs } from './voiceover.util';
 import { AutoStyle, analysisArgs, parseAnalysis, pickClips } from './auto-cut.util';
@@ -34,13 +36,23 @@ const pickStyle = (m: unknown): MotionStyle => (MOTION_STYLES.includes(m as Moti
 export class ReelsService {
   private readonly logger = new Logger(ReelsService.name);
   private busy = 0;
+  private readonly fetching = new Map<string, Promise<string>>();
 
   tracks() {
     return MUSIC_LIBRARY.map(({ id, title, mood, credit }) => ({ id, title, mood, credit, cached: fs.existsSync(path.join(MUSIC_DIR, `${id}.mp3`)) }));
   }
 
   /** Library track on disk (downloaded once from the author's site, then cached). */
-  async trackFile(id: string): Promise<string> {
+  trackFile(id: string): Promise<string> {
+    // the timeline and the Reel often ask for the same song at the same moment: one download for both
+    const now = this.fetching.get(id);
+    if (now) return now;
+    const p = this.fetchTrack(id).finally(() => this.fetching.delete(id));
+    this.fetching.set(id, p);
+    return p;
+  }
+
+  private async fetchTrack(id: string): Promise<string> {
     const t = MUSIC_LIBRARY.find(x => x.id === id);
     if (!t) throw new NotFoundException('Unknown track');
     const file = path.join(MUSIC_DIR, `${t.id}.mp3`);
@@ -62,8 +74,9 @@ export class ReelsService {
       }
     }
     if (!buf) throw new ServiceUnavailableException(`Couldn’t download “${t.title}” from the free music library (${why}) — try again, pick another track, or use your own music file.`);
-    fs.writeFileSync(`${file}.part`, buf);
-    fs.renameSync(`${file}.part`, file);
+    const tmp = `${file}.${crypto.randomBytes(3).toString('hex')}.part`;
+    fs.writeFileSync(tmp, buf);
+    keepFile(tmp, file);
     return file;
   }
 

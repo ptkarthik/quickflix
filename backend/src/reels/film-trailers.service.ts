@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, HttpException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { spawn } from 'node:child_process';
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
@@ -652,7 +652,7 @@ export class FilmTrailersService {
   }
 
   /** The Reel: per film (in order) an optional title card (its slide) + its shots, joined with the chosen transitions. */
-  async render(input: { cards: Buffer[]; outro?: Buffer | null; options: Record<string, unknown>; /** your music file */ audio?: { buffer: Buffer; name: string } | null; /** title & handle over the shots (PNG) */ overlay?: Buffer | null; /** pictures of texts laid over the Reel */ pics?: Buffer[]; /** finds the files the timeline points at */ media?: ResolveMedia; /** a stop button of its own (the render queue) */ stop?: Stop }): Promise<{ mp4: Buffer; seconds: number; credit: string | null; coverAt: number | null }> {
+  async render(input: { cards: Buffer[]; outro?: Buffer | null; options: Record<string, unknown>; /** your music file */ audio?: { buffer: Buffer; name: string } | null; /** title & handle over the shots (PNG) */ overlay?: Buffer | null; /** pictures of texts laid over the Reel */ pics?: Buffer[]; /** finds the files the timeline points at */ media?: ResolveMedia; /** a stop button of its own (the render queue) */ stop?: Stop }): Promise<{ mp4: Buffer; seconds: number; credit: string | null; coverAt: number | null; plainCuts?: boolean }> {
     if (!FFMPEG) throw new ServiceUnavailableException('ffmpeg is not installed.');
     // one Reel at a time (they use the whole computer): the next waits its turn
     const turn = this.turn;
@@ -664,6 +664,13 @@ export class FilmTrailersService {
       await turn;
       if (stop.stopped) throw new ServiceUnavailableException('Stopped.');
       return await this.renderNow(input, stop);
+    } catch (e) {
+      if (e instanceof HttpException) throw e;
+      this.logger.error(`Reel failed: ${(e as Error).stack || e}`);
+      const code = (e as NodeJS.ErrnoException).code;
+      throw new ServiceUnavailableException(code === 'ENOSPC' ? 'This computer’s disk is full: free some space, then try again. Your timeline is safe.'
+        : ['EPERM', 'EBUSY', 'EACCES'].includes(code || '') ? 'Windows was holding on to a file the Reel needs. Try again in a moment; your timeline is safe.'
+        : `The video couldn’t be finished: ${(e as Error).message.slice(0, 200)}. Your timeline is safe.`);
     } finally { this.waiting.delete(stop); free(); }
   }
 
@@ -675,7 +682,7 @@ export class FilmTrailersService {
   /** what's being made right now, for the Reel maker's progress line */
   progress() { return this.now; }
 
-  private async renderNow(input: Parameters<FilmTrailersService['render']>[0], stop: Stop): Promise<{ mp4: Buffer; seconds: number; credit: string | null; coverAt: number | null }> {
+  private async renderNow(input: Parameters<FilmTrailersService['render']>[0], stop: Stop): Promise<{ mp4: Buffer; seconds: number; credit: string | null; coverAt: number | null; plainCuts?: boolean }> {
     const o = input.options || {};
     // a style preset (smooth / punchy / …) or any of the slide Reel's transitions (fade, slideleft, mixed, none…)
     const style: JoinStyle = isJoinStyle(o.transition) ? o.transition : isJoinStyle(o.style) ? o.style : 'smooth';
@@ -719,17 +726,20 @@ export class FilmTrailersService {
     };
     // "sequence": the post's slides in your order, each film's shots where you want them (post slides + trailers,
     // or slides only); without it: each film's slide (optional) + its shots, as before
-    const sequence = (Array.isArray(o.sequence) ? o.sequence : []).slice(0, 120) as Array<Record<string, unknown>>;
+    const sequence = (Array.isArray(o.sequence) ? o.sequence : []).slice(0, 300) as Array<Record<string, unknown>>;
     if (sequence.length) {
       for (const x of sequence) {
         const before = segs.length;
         const fx = readFx(x?.fx);
-        if (Number.isInteger(x?.card) && input.cards[x.card as number]) segs.push({ kind: 'card', file: '', len: clamp(x.secs, 1, 15, cardSeconds), film: -1, buf: input.cards[x.card as number], finale: x.finale === true });
+        if (Number.isInteger(x?.card) && input.cards[x.card as number]) segs.push({ kind: 'card', file: '', len: clamp(x.secs, 0.01, 15, cardSeconds), film: -1, buf: input.cards[x.card as number], finale: x.finale === true });
         else if (typeof x?.media === 'string') {
           const m = await find(x.media);
-          const start = clamp(x.start, 0, m.duration, 0);
-          const end = clamp(x.end, 0, m.duration, m.duration);
-          if (end - start < 0.1) continue;
+          // even one picture of a video is a piece; at its very end it starts a little earlier, so there is a picture to show
+          const till = clamp(x.end, 0, m.duration, m.duration);
+          const from = clamp(x.start, 0, m.duration, 0);
+          if (till - from < 0.01) continue;
+          const start = Math.min(from, Math.max(0, m.duration - 0.1));
+          const end = start + till - from;
           const own = x.size === 'fill' ? 'fill' : clamp(x.size, 1, 3, 1);
           segs.push({ kind: 'clip', file: m.path, start, len: playLen(start, end, fx), end, hasAudio: m.hasAudio && !fx?.still, film: -10 - segs.length, size: own, bars: m.bars, src: m.size, own: clamp(x.volume, 0, 2, 1), duck: x.duck === true && m.hasAudio && x.volume !== 0, follow: own === 'fill' && !changesTime(fx) ? readFollow(x.follow, start) : undefined });
         } else if (Number.isInteger(x?.film) && films[x.film as number]) {
@@ -752,6 +762,8 @@ export class FilmTrailersService {
       if (films.some(f => typeof f?.trailerId === 'string' && !this.store.has(f.trailerId as string))) throw new BadRequestException('TRAILER_GONE');
       throw new BadRequestException('Add at least one trailer with shots.');
     }
+    // the halves of a split piece last whole pictures (rounded down a hair), or everything after them comes one picture late
+    for (const s of segs) if (s.fx?.part) s.len = Math.floor((Math.max(1, Math.round(s.len * make.fps!)) / make.fps!) * 1000 + 1e-6) / 1000;
     if (input.outro) segs.push({ kind: 'card', file: '', len: 2.5, film: films.length, buf: input.outro });
     const joins = finaleJoins(segs, planJoins(segs, style, o.cleanCuts !== false)).map((j, i): Join => segs[i].after || j);
     const master = readFx(o.master);
@@ -773,7 +785,7 @@ export class FilmTrailersService {
       let overlay: string | null = null;
       if (input.overlay?.length) { overlay = path.join(dir, 'overlay.png'); fs.writeFileSync(overlay, input.overlay); }
       let cardNo = 0;
-      const motionOf = segs.map(s => (s.kind === 'card' && s.freezeOf === undefined ? cardMotion(cardNo++) : undefined));
+      const motionOf = segs.map(s => (s.kind === 'card' && s.freezeOf === undefined ? cardMotion(s.fx?.part?.[0] && cardNo ? cardNo - 1 : cardNo++) : undefined)); // the halves of a split picture move alike
       const files: string[] = [];
       let done = 0;
       const step = (what: string) => { this.now = { step: what, done, total: segs.length + 2 }; };
@@ -796,11 +808,13 @@ export class FilmTrailersService {
         const own = s.kind === 'clip' ? s.size : undefined;
         if (s.kind === 'clip' && s.own !== undefined && s.fx && changesTime(s.fx)) {
           // faster, slower, backwards or frozen: that part of the file made first, then used like any clip
-          const t = timeSteps(s.file, s.start, s.end ?? s.start + s.len, s.hasAudio, s.fx, dir, `t${i}`);
+          const end = s.end ?? s.start + s.len;
+          const tiny = end - s.start < 0.2 && !s.fx.still && !s.fx.ramp; // read a little more than it shows
+          const t = timeSteps(s.file, tiny && s.fx.reverse ? Math.max(0, end - 0.2) : s.start, tiny && !s.fx.reverse ? s.start + 0.2 : end, s.hasAudio, s.fx, dir, `t${i}`);
           for (const a of t.steps) await this.ffmpeg(a, 600000, `Speed of clip ${i + 1}`, dir, make);
           Object.assign(s, { file: t.file, start: 0, hasAudio: t.hasAudio });
         }
-        await this.ffmpeg(segArgs(s, own === 'fill' ? 'fill' : own ? 'fit' : framing, s.own ?? trailerVolume, out, { overlay: s.own === undefined ? overlay : null, motion: motionOf[i], bed: beds[i], size, zoom: typeof own === 'number' ? own : clamp(o.shotZoom, 1, 3, 1), trimBars: o.trimBars !== false, subs: s.own !== undefined ? 0 : clamp(o.subs, 0, 0.3, 0), clarity: isClarity(o.clarity) ? o.clarity : 'off' }), 180000, s.kind === 'card' ? `Title card ${i + 1}` : `Shot ${i + 1}`);
+        await this.ffmpeg(segArgs(s, own === 'fill' ? 'fill' : own ? 'fit' : framing, s.own ?? trailerVolume, out, { overlay: s.own === undefined ? overlay : null, motion: motionOf[i], part: s.fx?.part, bed: beds[i], size, zoom: typeof own === 'number' ? own : clamp(o.shotZoom, 1, 3, 1), trimBars: o.trimBars !== false, subs: s.own !== undefined ? 0 : clamp(o.subs, 0, 0.3, 0), clarity: isClarity(o.clarity) ? o.clarity : 'off' }), 180000, s.kind === 'card' ? `Title card ${i + 1}` : `Shot ${i + 1}`);
         if (s.fx && (changesPicture(s.fx) || changesSound(s.fx))) {
           const styled = path.join(dir, `x${String(i).padStart(3, '0')}.mp4`);
           await this.ffmpeg(pieceArgs(out, s.len, s.fx, fxFiles, size, styled), Math.max(240000, s.len * 60000), `The look of piece ${i + 1}`, dir, make);
@@ -868,7 +882,7 @@ export class FilmTrailersService {
       this.logger.log(`[Trailers] Reel: ${films.length} film(s), ${segs.filter(s => s.kind === 'clip').length} shots, ${style}, ${seconds.toFixed(1)} s, ${(mp4.length / 1e6).toFixed(1)} MB`);
       // the Reel's cover on Instagram: the middle of the first slide (the post's cover) when the Reel starts with one
       const coverAt = segs[0]?.kind === 'card' ? Math.round((segs[0].len / 2) * 100) / 100 : null;
-      return { mp4, seconds: reelSeconds, credit, coverAt };
+      return { mp4, seconds: reelSeconds, credit, coverAt, plainCuts: joinsUsed !== joins };
     } finally {
       this.busy--;
       this.now = null;

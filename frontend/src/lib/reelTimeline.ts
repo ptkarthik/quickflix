@@ -61,6 +61,9 @@ export type RowName = 'main' | 'fx' | 'over' | 'text' | 'sound' | 'music';
 export const NO_TRACKS: Tracks = { media: [], layers: [] };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+/** the shortest a block can be: about one picture of the video */
+export const MIN_LEN = 0.033;
 let made = 0;
 export const newKey = () => `${Date.now().toString(36)}${(made++).toString(36)}`;
 
@@ -111,13 +114,13 @@ export function playAt(start: number, end: number, fx: Fx | undefined, pos: numb
 /** A drag on a block's edge or middle. `dx` in seconds. Files can't play before their start or after their end. */
 export function dragLayer(l: Layer, how: 'move' | 'l' | 'r', dx: number): Layer {
   if (how === 'move') return { ...l, at: r2(Math.max(0, l.at + dx)) };
-  if (how === 'r') return { ...l, len: r2(Math.max(0.2, Math.min(l.dur && !l.fx?.still ? (l.dur - l.start) * unitOf(l.fx) : 60, l.len + dx))) };
+  if (how === 'r') return { ...l, len: r3(Math.max(MIN_LEN, Math.min(l.dur && !l.fx?.still ? (l.dur - l.start) * unitOf(l.fx) : 60, l.len + dx))) };
   const u = unitOf(l.fx);
-  const d = Math.max(-l.at, l.dur ? -l.start * u : -60, Math.min(l.len - 0.2, dx));
-  return { ...l, at: r2(l.at + d), len: r2(l.len - d), start: l.dur ? r2(l.start + d / u) : 0 };
+  const d = Math.max(-l.at, l.dur ? -l.start * u : -60, Math.min(l.len - MIN_LEN, dx));
+  return { ...l, at: r3(l.at + d), len: r3(l.len - d), start: l.dur ? r3(l.start + d / u) : 0 };
 }
-export function dragPart(c: { start: number; end: number }, how: 'l' | 'r', dx: number, dur: number): { start: number; end: number } {
-  return how === 'l' ? { start: r2(Math.max(0, Math.min(c.end - 0.4, c.start + dx))), end: c.end } : { start: c.start, end: r2(Math.min(dur, Math.max(c.start + 0.4, c.end + dx))) };
+export function dragPart(c: { start: number; end: number }, how: 'l' | 'r', dx: number, dur: number, min = MIN_LEN): { start: number; end: number } {
+  return how === 'l' ? { start: r2(Math.max(0, Math.min(c.end - min, c.start + dx))), end: c.end } : { start: c.start, end: r2(Math.min(dur, Math.max(c.start + min, c.end + dx))) };
 }
 
 /** What the renderer gets. `lead` = seconds of a cover that's added in front afterwards. Texts carry the number of their picture. */
@@ -125,6 +128,13 @@ export function dragPart(c: { start: number; end: number }, how: 'l' | 'r', dx: 
 export interface TextState { from: number; to: number; shown: number; lit: number }
 /** `shown` counts letters for 'type', words otherwise. One state for a plain text. */
 export function textStates(l: Layer): TextState[] {
+  // half of a split text: its words go on where the other half stopped
+  const [before, after] = l.fx?.part || [0, 0];
+  if (l.words && (before || after)) {
+    const all = textStates({ ...l, len: before + l.len + after, fx: undefined }).map(s => ({ ...s, from: Math.max(0, r3(s.from - before)), to: Math.min(l.len, r3(s.to - before)) }));
+    const mine = all.filter(s => s.to - s.from > 0.005);
+    if (mine.length) return mine;
+  }
   const words = (l.text || '').split(/\s+/).filter(Boolean);
   if (!l.words || words.length < 1) return [{ from: 0, to: l.len, shown: Infinity, lit: -1 }];
   if (l.words === 'type') {
@@ -141,8 +151,8 @@ export interface TextPics { pics: number[]; box: Box }
 export function layersForRender(layers: Layer[], lead: number, size: { w: number; h: number }, picOf: (id: string) => TextPics | undefined) {
   return layers.filter(l => !l.off).flatMap((l): Array<Record<string, unknown>> => {
     const cut = Math.max(0, lead - l.at); // began under the cover
-    if (l.len - cut < 0.1) return [];
-    const base = { at: r2(Math.max(0, l.at - lead)), len: r2(l.len - cut), start: r2(l.start + (l.dur ? cut / unitOf(l.fx) : 0)), volume: l.volume, duck: l.duck && l.volume > 0, fx: l.fx };
+    if (l.len - cut < 0.01) return [];
+    const base = { at: r3(Math.max(0, l.at - lead)), len: r3(l.len - cut), start: r3(l.start + (l.dur ? cut / unitOf(l.fx) : 0)), volume: l.volume, duck: l.duck && l.volume > 0, fx: l.fx };
     if (l.kind === 'adjust') return [{ ...base, kind: 'adjust' }];
     if (l.kind === 'text') {
       const p = picOf(l.id);
@@ -150,7 +160,7 @@ export function layersForRender(layers: Layer[], lead: number, size: { w: number
       return textStates(l).flatMap((s, i) => {
         const at = l.at + s.from - lead;
         const len = s.to - s.from + Math.min(0, at);
-        return p.pics[i] === undefined || len < 0.05 ? [] : [{ ...base, kind: 'image', pic: p.pics[i], box: p.box, fit: 'contain', at: Math.max(0, at), len, from: s.from - Math.min(0, at), whole: l.len }];
+        return p.pics[i] === undefined || len < 0.01 ? [] : [{ ...base, kind: 'image', pic: p.pics[i], box: p.box, fit: 'contain', at: Math.max(0, at), len, from: s.from - Math.min(0, at), whole: l.len }];
       });
     }
     return [{ ...base, kind: l.kind, ref: l.ref, box: boxOf(l, size), round: l.round, mirror: l.mirror, fit: l.kind === 'video' ? 'cover' : 'contain' }];

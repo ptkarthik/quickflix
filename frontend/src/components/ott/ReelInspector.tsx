@@ -1,5 +1,5 @@
 'use client';
-import React from 'react';
+import React, { useState } from 'react';
 import { WandSparkles } from 'lucide-react';
 import type { Placed } from './ReelStage';
 import { PLACES, type Layer, type MediaClip, type TextLook } from '@/lib/reelTimeline';
@@ -90,9 +90,16 @@ export function ReelInspector({ layer, clip, frame, sizes, sizeDefault, card, on
       {name(frame.label)}
       {frame.video
         ? <label className={lab}>Picture <select value={frame.video.size || ''} onChange={e => { onStart(); onShotSize(e.target.value); }} className={sel}><option value="">Same as all ({sizeDefault})</option>{sizes.map(x => <option key={x.id} value={x.id}>{x.short}</option>)}</select></label>
-        : frame.id && <label className={lab}>On screen <input type="number" min={1} max={15} step={0.5} value={Number(frame.secs.toFixed(1))} onFocus={onStart} onChange={e => { const v = Number(e.target.value); if (v > 0) onSecs(v); }} className={`${sel} w-14`} /> s</label>}
+        : frame.id && <label className={lab}>On screen <SecsInput value={frame.secs} onStart={onStart} onChange={onSecs} className={`${sel} w-16`} /> s</label>}
       {words}
     </>
   );
   return null;
+}
+
+/** Seconds you can type freely ("0.", "0.05"): what you type stays while you type. */
+function SecsInput({ value, onStart, onChange, className }: { value: number; onStart: () => void; onChange: (v: number) => void; className: string }) {
+  const [text, setText] = useState<string | null>(null);
+  return <input type="number" min={0.1} max={15} step={0.1} value={text ?? String(Number(value.toFixed(value < 1 ? 2 : 1)))} onFocus={onStart} onBlur={() => setText(null)}
+    onChange={e => { setText(e.target.value); const v = Number(e.target.value); if (v >= 0.1) onChange(v); }} className={className} />;
 }

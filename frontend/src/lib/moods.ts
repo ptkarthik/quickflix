@@ -108,7 +108,7 @@ export function moodCaption(desk: Desk, items: PostItem[], o: {
   const lines = items.flatMap((r, i) => {
     const a = o.about[r.id];
     const rating = r.world ? ratingLabel(r.world) : '';
-    const why = (o.notes[r.id] || a?.why || '').trim();
+    const why = (o.notes[r.id] ?? a?.why ?? '').trim();
     return [
       `${o.numbered ? `${i + 1}.` : '🎬'} ${displayTitle(r)}${r.world?.year ? ` (${r.world.year})` : ''}${rating ? ` — ⭐ ${rating}` : ''}`,
       ...(o.story && a?.story ? [`📖 ${clip(a.story, room)}`] : []),

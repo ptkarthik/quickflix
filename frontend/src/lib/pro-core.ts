@@ -442,6 +442,8 @@ export interface Fx {
   eq?: [number, number, number]; comp?: number; reverb?: number; pitch?: number;
   /** the whole Reel: a bar that fills as it plays */
   progress?: string;
+  /** one half of a split block: seconds of the whole block before it and after it, so its movement goes on as if it was never cut */
+  part?: [number, number];
 }
 
 /** Everything from outside is checked here: unknown names dropped, numbers kept in range. */
@@ -472,10 +474,10 @@ export function readFx(raw: unknown): Fx | null {
   set('ramp', one(x.ramp, RAMPS));
   for (const k of ['reverse', 'flipH', 'flipV'] as const) if (x[k] === true) fx[k] = true;
   if (x.smooth === 'blend' || x.smooth === 'flow') fx.smooth = x.smooth;
-  set('still', num(x.still, 0.2, 15));
+  set('still', num(x.still, 0.01, 15));
   set('move', one(x.move, MOVES)); set('moveAmt', num(x.moveAmt, 10, 200));
   if (Array.isArray(x.keys)) {
-    const keys = (x.keys as Array<Record<string, unknown>>).slice(0, 30).flatMap((k): Key[] => { const t = num(k?.t, 0, 600); return t === undefined ? [] : [{ t, x: num(k.x, -2, 2) ?? 0, y: num(k.y, -2, 2) ?? 0, s: num(k.s, 0.05, 8) ?? 1, r: num(k.r, -3600, 3600) ?? 0, o: num(k.o, 0, 1) ?? 1, ...(typeof k.ease === 'string' && k.ease in EASES ? { ease: k.ease } : {}) }]; }).sort((a, b) => a.t - b.t);
+    const keys = (x.keys as Array<Record<string, unknown>>).slice(0, 30).flatMap((k): Key[] => { const t = num(k?.t, -600, 600); return t === undefined ? [] : [{ t, x: num(k.x, -2, 2) ?? 0, y: num(k.y, -2, 2) ?? 0, s: num(k.s, 0.05, 8) ?? 1, r: num(k.r, -3600, 3600) ?? 0, o: num(k.o, 0, 1) ?? 1, ...(typeof k.ease === 'string' && k.ease in EASES ? { ease: k.ease } : {}) }]; }).sort((a, b) => a.t - b.t);
     if (keys.length) fx.keys = keys;
   }
   set('enter', one(x.enter, ENTERS)); set('enterLen', num(x.enterLen, 0.1, 5)); set('leave', one(x.leave, ENTERS)); set('leaveLen', num(x.leaveLen, 0.1, 5)); set('loop', one(x.loop, LOOPS));
@@ -491,6 +493,7 @@ export function readFx(raw: unknown): Fx | null {
   { const n = num(x.pitch, -12, 12); if (n) fx.pitch = Math.round(n * 2) / 2; }
   const pan = num(x.pan, -1, 1); if (pan) fx.pan = pan;
   set('progress', color(x.progress));
+  if (Array.isArray(x.part) && x.part.length === 2) { const a = num(x.part[0], 0, 600) ?? 0, b = num(x.part[1], 0, 600) ?? 0; if (a || b) fx.part = [a, b]; }
   return Object.keys(fx).length ? fx : null;
 }
 
@@ -506,6 +509,8 @@ export function poseAt(fx: Fx | null | undefined, t: number, len: number): Pose 
     else if (i < 0) mix(k[k.length - 1]);
     else { const a = k[i - 1], b = k[i]; const e = (EASES[b.ease || 'inout'] || EASES.inout)((t - a.t) / Math.max(0.001, b.t - a.t)); mix({ x: lerp(a.x, b.x, e), y: lerp(a.y, b.y, e), s: lerp(a.s, b.s, e), r: lerp(a.r, b.r, e), o: lerp(a.o, b.o, e) }); }
   }
+  // half of a split block: where it is in the whole one (its keyframes were moved when it was cut)
+  if (fx.part) { t += fx.part[0]; len += fx.part[0] + fx.part[1]; }
   if (fx.move) mix(MOVES.find(m => m.id === fx.move)?.f(clamp(t / Math.max(0.1, len), 0, 1), t, (fx.moveAmt ?? 60) / 100));
   if (fx.loop) mix(LOOPS.find(m => m.id === fx.loop)?.f(Math.max(0, t)));
   const inL = Math.min(fx.enterLen ?? 0.45, len / 2), outL = Math.min(fx.leaveLen ?? 0.35, len / 2);
@@ -514,5 +519,28 @@ export function poseAt(fx: Fx | null | undefined, t: number, len: number): Pose 
   p.o = clamp(p.o, 0, 1);
   p.s = Math.max(0.01, p.s);
   return p;
+}
+/**
+ * A block of `len` seconds cut in two at `cut`: what each half gets. Keyframes keep their moments (some lie outside a
+ * half, so the glide between them stays exactly the same), it comes in only once and goes out only once.
+ */
+export function splitFx(fx: Fx | undefined, cut: number, len: number): [Fx, Fx] {
+  const [before, after] = fx?.part || [0, 0];
+  const whole = before + len + after;
+  const at = before + cut;
+  const part = (a: number, b: number): [number, number] => [r3(a), r3(b)];
+  const a: Fx = { ...fx, part: part(before, after + len - cut) };
+  const b: Fx = { ...fx, part: part(at, after) };
+  if (at <= whole - Math.min(fx?.leaveLen ?? 0.35, whole / 2)) { delete a.leave; delete a.leaveLen; }
+  if (at >= Math.min(fx?.enterLen ?? 0.45, whole / 2)) { delete b.enter; delete b.enterLen; }
+  delete a.fadeOut;
+  delete b.fadeIn;
+  if (fx?.keys?.length) {
+    const next = fx.keys.findIndex(k => k.t > cut);
+    a.keys = next < 0 ? fx.keys : fx.keys.slice(0, next + 1);
+    b.keys = (next < 0 ? fx.keys.slice(-1) : fx.keys.slice(Math.max(0, next - 1))).map(k => ({ ...k, t: r3(k.t - cut) }));
+  }
+  if (fx?.still) { a.still = r3(cut); b.still = r3(len - cut); }
+  return [a, b];
 }
 export const moves = (fx?: Fx | null) => !!fx && !!(fx.keys?.length || fx.move || fx.loop || fx.enter || fx.leave || fx.rotate);

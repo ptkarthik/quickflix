@@ -18,14 +18,17 @@ export const TARGET_LABEL: Record<ReelTarget, string> = {
  * video). Every video opens the Reel maker with all its editing options, in the right shape for where it goes.
  * Nothing is uploaded — each finished piece gets a QR code for your phone.
  */
-export function PlatformBar({ onVideo, carouselAnchor, carouselLabel = 'Carousel', disabledReason, extraYoutube, className = '' }: {
+export function PlatformBar({ onVideo, carouselAnchor, carouselLabel = 'Carousel', disabledReason, note, extraYoutube, className = '' }: {
   /** open the Reel maker for this target */
   onVideo: (t: ReelTarget) => void;
   /** the element holding the post's "Send to phone" (Instagram carousel / post) — scrolled to and highlighted */
   carouselAnchor?: string;
   /** "Carousel" — or "Post" for a single-picture maker */
   carouselLabel?: string;
+  /** nothing can be made yet (no slides, no picture) */
   disabledReason?: string | null;
+  /** a reminder that blocks nothing, e.g. facts not ticked yet */
+  note?: string | null;
   /** more YouTube choices (e.g. the long research video essay on Characters) */
   extraYoutube?: React.ReactNode;
   className?: string;
@@ -62,6 +65,7 @@ export function PlatformBar({ onVideo, carouselAnchor, carouselLabel = 'Carousel
         <PlaySquare className="h-4 w-4" /> YouTube <ChevronDown className="h-3.5 w-3.5" />
       </button>
       {off && <span className="self-center text-xs text-amber-400">{disabledReason}</span>}
+      {!off && note && <span className="self-center text-xs text-slate-400">{note}</span>}
 
       {open && (
         <div className="absolute left-0 top-full z-40 mt-1 w-80 rounded-xl border border-slate-700 bg-slate-950 p-1.5 shadow-2xl">

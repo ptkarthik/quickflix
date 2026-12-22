@@ -371,10 +371,18 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
     moodsApi.about(desk, moodId, idKey.split(',')).then(a => { if (!stop) setAbout(a); }, () => null);
     return () => { stop = true; };
   }, [desk, moodId, idKey]);
+  /** the app's own line for a title: why it fits the mood, or its award. It stands in the box, so it can be changed or taken out */
+  const autoNote = (id: string): string => {
+    if (moodId) return about[id]?.why || '';
+    const w = desk === 'world' && worldPresetOf(post.templateId)?.awards ? world.get(id) : null;
+    return w ? awardLabel(w) : '';
+  };
+  /** an emptied box stays empty; only a title never touched gets the app's line */
+  const noteOf = (id: string): string => notes[id] ?? autoNote(id);
   const moodExtras = (id: string): TitleSlideExtras => {
     const a = about[id];
     if (!moodId || !a) return {};
-    return { note: notes[id] || a.why || undefined };
+    return { note: noteOf(id) || undefined };
   };
 
   // ── save your edits (debounced) ──
@@ -468,8 +476,7 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
   const titleExtras = (r: PostItem, rank: number): TitleSlideExtras => {
     if (desk === 'world') {
       const pre = worldPresetOf(post.templateId);
-      const award = pre?.awards && r.world ? awardLabel(r.world) : '';
-      return { rank: numbered ? rank : undefined, note: notes[r.id] || award || undefined, ratingText: r.world ? ratingLabel(r.world, pre?.ratingBy) : undefined };
+      return { rank: numbered ? rank : undefined, note: noteOf(r.id) || undefined, ratingText: r.world ? ratingLabel(r.world, pre?.ratingBy) : undefined };
     }
     // each title says where it is: "Fri, 19 Dec · In 6 days" (coming) or "Streaming since …" + your verdict (out)
     if (desk === 'ott') {
@@ -571,7 +578,7 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
                     <button onClick={() => move(i, 1)} className="p-1 text-slate-500 hover:text-white"><ArrowDown className="w-3.5 h-3.5" /></button>
                     <button onClick={() => remove(id)} className="p-1 text-slate-500 hover:text-red-400"><X className="w-3.5 h-3.5" /></button>
                   </div>
-                  <input value={notes[id] || ''} onChange={e => setNotes({ ...notes, [id]: e.target.value })} maxLength={90}
+                  <input value={noteOf(id)} onChange={e => setNotes({ ...notes, [id]: e.target.value })} maxLength={90}
                     className="w-full rounded bg-slate-900 border border-slate-700 px-2 py-1 text-xs" placeholder="Your one-line reason (optional, shown on the slide)" />
                 </li>
               );

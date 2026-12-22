@@ -47,7 +47,7 @@ export function readLayers(raw: unknown): LayerSpec[] {
     const ref = typeof x.ref === 'string' ? x.ref : undefined;
     const pic = Number.isInteger(x.pic) && (x.pic as number) >= 0 ? (x.pic as number) : undefined;
     const len = num(x.len, 0, 600, 0);
-    if ((!ref && pic === undefined && kind !== 'adjust') || len < 0.05) return [];
+    if ((!ref && pic === undefined && kind !== 'adjust') || len < 0.01) return [];
     const b = (x.box || {}) as Record<string, unknown>;
     const w = num(b.w, 0.02, 1, 1);
     const h = num(b.h, 0.01, 1, 1);
@@ -79,7 +79,7 @@ export function placeLayers(list: ReadyLayer[], lens: number[], joins: number[],
   return list.flatMap(l => {
     const at = toReelTime(l.at, lens, joins);
     const len = r3(Math.min(l.len, total - at));
-    return len >= 0.05 ? [{ ...l, at, len }] : [];
+    return len >= 0.01 ? [{ ...l, at, len }] : [];
   });
 }
 
@@ -111,10 +111,12 @@ export function layerArgs(base: string, layers: ReadyLayer[], size: Size, total:
     }
     n++;
     const len = String(l.len);
+    /** read a little longer than it shows (a single picture would get lost); it's only shown and heard while it lasts */
+    const read = String(r3(l.len + 0.2));
     const alphaWebm = l.kind === 'gif' && l.file.endsWith('.webm');
-    if (l.kind === 'image' || (l.kind === 'gif' && l.file.endsWith('.png'))) args.push('-loop', '1', '-framerate', '30', '-t', len, '-i', l.file);
-    else if (l.kind === 'gif') args.push(...(alphaWebm ? ['-c:v', 'libvpx-vp9'] : []), '-stream_loop', '-1', '-t', len, '-i', l.file);
-    else args.push('-ss', String(r3(l.start)), '-t', len, '-i', l.file);
+    if (l.kind === 'image' || (l.kind === 'gif' && l.file.endsWith('.png'))) args.push('-loop', '1', '-framerate', '30', '-t', read, '-i', l.file);
+    else if (l.kind === 'gif') args.push(...(alphaWebm ? ['-c:v', 'libvpx-vp9'] : []), '-stream_loop', '-1', '-t', read, '-i', l.file);
+    else args.push('-ss', String(r3(l.start)), '-t', read, '-i', l.file);
     if (l.kind !== 'sound') {
       if (l.pic !== undefined) masterLook(); // texts stay clean: the Reel's look goes under them
       const fx = l.fx;
@@ -159,13 +161,13 @@ export function layerArgs(base: string, layers: ReadyLayer[], size: Size, total:
         // blended: first on a plain colour that changes nothing, then mixed with the picture below
         f.push(`color=${mix.none}:s=${size.w}x${size.h}:r=30:d=${r3(total)},format=gbrp[n${n}]`, ...poseGraph(fx, pic, `[n${n}]`, `[f${n}]`, files, place));
         f.push(`${v}format=gbrp[vb${n}]`, `[f${n}]format=gbrp[fb${n}]`);
-        f.push(`[vb${n}][fb${n}]blend=all_mode=${mix.id}:enable='between(t,${l.at},${r3(l.at + l.len)})'[o${i}]`);
+        f.push(`[vb${n}][fb${n}]blend=all_mode=${mix.id}:enable='gte(t,${l.at})*lt(t,${r3(l.at + l.len)})'[o${i}]`);
       } else f.push(...poseGraph(fx, pic, v, `[o${i}]`, files, place));
       v = `[o${i}]`;
     }
     if (l.hasAudio && l.volume > 0 && (l.kind === 'video' || l.kind === 'sound')) {
       const ms = Math.round(l.at * 1000);
-      f.push(`[${n}:a:0]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,volume=${l.volume.toFixed(2)}${soundChain(l.fx, l.len)},afade=t=in:d=0.03,afade=t=out:st=${Math.max(0, l.len - 0.08).toFixed(2)}:d=0.08,adelay=${ms}|${ms}[s${n}]`);
+      f.push(`[${n}:a:0]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,atrim=0:${len},volume=${l.volume.toFixed(2)}${soundChain(l.fx, l.len)}${l.fx?.part?.[0] ? '' : ',afade=t=in:d=0.03'}${l.fx?.part?.[1] ? '' : `,afade=t=out:st=${Math.max(0, l.len - 0.08).toFixed(2)}:d=0.08`},adelay=${ms}|${ms}[s${n}]`);
       sounds.push(`[s${n}]`);
     }
   });

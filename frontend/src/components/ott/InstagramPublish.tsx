@@ -15,6 +15,7 @@ export function InstagramPublish({
   caption,
   kind,
   disabledReason,
+  checkReason,
   onPosted,
   title,
   cover,
@@ -26,6 +27,8 @@ export function InstagramPublish({
   /** the post / title it's about (kept for callers; nothing is uploaded) */
   releaseId?: string;
   disabledReason?: string | null;
+  /** facts not ticked yet: only sending to the phone waits for it; Stories can still be made and seen */
+  checkReason?: string | null;
   /** you posted it from your phone — e.g. a ready-made post moves to "Posted" (its titles are skipped for 30 days) */
   onPosted?: (permalink: string | null) => void;
   /** the name of the post on your phone's page */
@@ -42,7 +45,7 @@ export function InstagramPublish({
     <div className="space-y-2">
       {cover && <PersonalCover ctx={cover} />}
       <div className="flex flex-wrap items-start gap-2">
-        <SendToPhone cover={cover} render={renderImages} caption={caption} title={title || kind} disabledReason={disabledReason} target="instagram-post" />
+        <SendToPhone cover={cover} render={renderImages} caption={caption} title={title || kind} disabledReason={disabledReason || checkReason} target="instagram-post" />
         {onPosted && !done && !asking && (
           <button onClick={() => setAsking(true)} className="flex items-center gap-1.5 rounded-lg border border-emerald-800/60 bg-slate-800 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-slate-700"
             title="After you've posted it from the Instagram app">
@@ -60,8 +63,8 @@ export function InstagramPublish({
         </div>
       )}
       {done && <p className="flex items-center gap-1 text-xs text-emerald-300"><CheckCircle2 className="h-3.5 w-3.5" /> Marked as posted.</p>}
-      {disabledReason && <p className="text-xs text-amber-400">{disabledReason}</p>}
-      {!disabledReason && <StoryShare renderImages={renderImages} title={title || kind} />}
+      {(disabledReason || checkReason) && <p className="text-xs text-amber-400">{disabledReason || checkReason}</p>}
+      {!disabledReason && <StoryShare renderImages={renderImages} title={title || kind} sendBlocked={checkReason} />}
     </div>
   );
 }

@@ -122,5 +122,12 @@ real('the editing tools: every one of them in the real ffmpeg', () => {
     const r = spawnSync(FF, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=0xcc8040:s=16x16,format=gbrp', '-vf', 'lut3d=file=c.cube,format=rgb24', '-frames:v', '1', '-f', 'rawvideo', '-'], { cwd: dir, windowsHide: true });
     gradePixel(stagesOf(g), c).forEach((v, i) => expect(Math.abs(r.stdout[i] / 255 - v)).toBeLessThan(0.015));
   });
+  it('joins 24 pieces with fades at the exact length, also from a folder with an odd name', () => {
+    const odd = at("it's, a [test]"); fs.mkdirSync(odd, { recursive: true });
+    const one = path.join(odd, 'a.mp4'); fs.copyFileSync(at('a.mp4'), one);
+    const n = 24;
+    expect(run(joinArgs(Array(n).fill(one), Array(n).fill(2), Array(n - 1).fill({ type: 'fade', d: 0.5 }), null, at('many.mp4'), { size }))).toBe('');
+    expect(Math.abs(frames(at('many.mp4')) - (n * 2 - (n - 1) * 0.5) * 30)).toBeLessThanOrEqual(1);
+  }, 60000);
   it('a cut needs nothing', () => { expect(run(joinArgs([at('a.mp4'), at('b.mp4')], [2, 2], [CUT], null, at('j.mp4'), { size }))).toBe(''); });
 });

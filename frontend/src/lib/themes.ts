@@ -215,10 +215,29 @@ export function resolveTheme(
 
 // ───────────────────────── rendering helpers (inline styles, export-safe) ─────────────────────────
 
-export function titleStyle(t: PostTheme, baseSize: number): React.CSSProperties {
+/** more than a short line: a paragraph or a long headline — set to be read, not as a poster title */
+export const isParagraph = (text: string | null | undefined) => !!text && (text.trim().length > 60 || text.trim().includes('\n'));
+
+/** a small, tight shadow: keeps text readable on pictures without a halo that softens the letters */
+const READ_SHADOW = '0 2px 6px rgba(0,0,0,0.55), 0 0 1px rgba(0,0,0,0.5)';
+
+/**
+ * Paragraphs on a slide (a film's story, a news summary, a long line): the theme's body font, a real weight, no title
+ * effects. A 6-line paragraph in a one-weight poster font with outline / 3D / neon effects smudges into a blur.
+ */
+export function readableStyle(t: PostTheme, size: number): React.CSSProperties {
+  return { fontFamily: t.bodyFont, fontSize: size, fontWeight: 600, lineHeight: 1.32, letterSpacing: 0, textTransform: 'none', fontStyle: 'normal', color: t.text, textShadow: READ_SHADOW, WebkitTextStroke: 0 };
+}
+
+/**
+ * The theme's title look. Pass the text to have a long one (a headline over 60 letters) keep the title font but lose
+ * the heavy effects — outline, 3D, neon on 3 lines of small letters is what reads as blurry.
+ */
+export function titleStyle(t: PostTheme, baseSize: number, text?: string | null): React.CSSProperties {
   const size = baseSize * (t.titleScale || 1);
-  const fx: React.CSSProperties =
-    t.titleEffect === 'neon' ? { textShadow: `0 0 ${size * 0.05}px #fff, 0 0 ${size * 0.18}px ${t.accent}, 0 0 ${size * 0.4}px ${t.accent}, 0 0 ${size * 0.8}px ${t.accent}aa` }
+  const long = text != null && isParagraph(text);
+  const fx: React.CSSProperties = long ? { textShadow: READ_SHADOW }
+    : t.titleEffect === 'neon' ? { textShadow: `0 0 ${size * 0.05}px #fff, 0 0 ${size * 0.18}px ${t.accent}, 0 0 ${size * 0.4}px ${t.accent}, 0 0 ${size * 0.8}px ${t.accent}aa` }
     : t.titleEffect === 'retro3d' ? { textShadow: Array.from({ length: 7 }, (_, i) => `${(i + 1) * size * 0.012}px ${(i + 1) * size * 0.012}px 0 ${i < 4 ? t.accent : '#00000099'}`).join(', ') }
     : t.titleEffect === 'double' ? { textShadow: `${-size * 0.045}px ${size * 0.045}px 0 ${t.accent}, ${size * 0.045}px ${-size * 0.03}px 0 rgba(255,255,255,0.25)` }
     :
@@ -235,6 +254,8 @@ export function titleStyle(t: PostTheme, baseSize: number): React.CSSProperties 
     textTransform: t.titleTransform,
     fontStyle: t.titleItalic ? 'italic' : 'normal',
     color: t.text,
+    // most poster fonts (Anton, Bebas, Alfa Slab…) have one weight: a faked bold smears their letters
+    fontSynthesisWeight: 'none',
     ...fx,
   };
 }

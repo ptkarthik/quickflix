@@ -18,7 +18,7 @@ function savedBrand(): { handle: string; accent: string } {
  * centred on a blurred copy with a line on top. Download or send to your phone, then post them as Stories in the app
  * (add a link / poll / music sticker there).
  */
-export function StoryShare({ renderImages, title }: { renderImages: () => Promise<Blob[]>; title: string }) {
+export function StoryShare({ renderImages, title, sendBlocked }: { renderImages: () => Promise<Blob[]>; title: string; sendBlocked?: string | null }) {
   const [open, setOpen] = useState(false);
   const [which, setWhich] = useState<'first' | 'all'>('first');
   const [top, setTop] = useState(TOPS[0]);
@@ -98,7 +98,7 @@ export function StoryShare({ renderImages, title }: { renderImages: () => Promis
           {busy ? <Loader2 className="inline w-3.5 h-3.5 animate-spin" /> : 'Preview'}
         </button>
         <button onClick={() => void download()} disabled={busy} className="flex items-center gap-1 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-50 px-2.5 py-1 text-slate-100"><Download className="w-3.5 h-3.5" /> Download</button>
-        <SendToPhone render={async () => (frames.length ? frames.map(f => f.blob) : await make())} caption="" title={`${title} — Story`} compact target="instagram-story" />
+        <SendToPhone render={async () => (frames.length ? frames.map(f => f.blob) : await make())} caption="" title={`${title} — Story`} compact disabledReason={sendBlocked} target="instagram-story" />
       </div>
       {frames.length > 0 && (
         <div className="flex gap-2 overflow-x-auto pb-1">

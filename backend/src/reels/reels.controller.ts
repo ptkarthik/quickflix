@@ -73,8 +73,8 @@ export class ReelsController {
     res.set({
       'Content-Type': 'video/mp4', 'Content-Disposition': 'attachment; filename="trailers-reel.mp4"',
       'X-Reel-Seconds': r.seconds.toFixed(1), 'X-Reel-Credit': r.credit ? encodeURIComponent(r.credit) : '',
-      'X-Reel-Cover': r.coverAt != null ? String(r.coverAt) : '',
-      'Access-Control-Expose-Headers': 'X-Reel-Seconds, X-Reel-Credit, X-Reel-Cover',
+      'X-Reel-Cover': r.coverAt != null ? String(r.coverAt) : '', 'X-Reel-Plain-Cuts': r.plainCuts ? '1' : '',
+      'Access-Control-Expose-Headers': 'X-Reel-Seconds, X-Reel-Credit, X-Reel-Cover, X-Reel-Plain-Cuts',
     });
     return new StreamableFile(r.mp4);
   }

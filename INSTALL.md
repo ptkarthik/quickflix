@@ -16,133 +16,146 @@ It has two parts that run side by side:
 
 ---
 
-## 1. What you need
+## The short version (Windows)
 
-**Computer**
+| You want to | Do this |
+|---|---|
+| Set it up on a **new computer** | Get the code (step 1), then double-click **`install.bat`** |
+| **Open the app**, any day | Double-click **`start.bat`** (or the desktop shortcut) |
+| **Close** the app | Close the "CineAI Studio" window |
+| Get a **newer version** | `git pull`, then double-click **`start.bat`** |
 
-| | Minimum | Recommended |
+The rest of this page explains each step, how to bring your data along, and what to do when something goes wrong.
+
+---
+
+## 1. Set it up on a new computer (Windows 10 / 11)
+
+**You need:** 8 GB memory (16 GB is better for Reels), 10 GB free disk space, internet, and Chrome or Edge.
+Everything else is installed for you. You don't need Docker, Python, ffmpeg or a database program.
+
+### Step 1: get the code
+
+**Without Git (easiest):**
+
+1. Open https://github.com/ptkarthik/quickflix
+2. Click the green **Code** button, then **Download ZIP**.
+3. Right-click the ZIP, choose **Extract All**, and put it somewhere short, such as `C:\CineAI`.
+   Don't start anything from inside the ZIP itself.
+
+**With Git** (better if you want updates later; get it from https://git-scm.com):
+
+```powershell
+git clone https://github.com/ptkarthik/quickflix.git C:\CineAI
+```
+
+### Step 2: double-click `install.bat`
+
+Windows may say **"Windows protected your PC"**, because the file came from the internet. Click **More info**, then **Run anyway**.
+
+It does all of this, and asks before installing any program:
+
+1. **Node.js**: installed if it's missing (say Y; Windows may ask for permission).
+2. **Microsoft Visual C++ Runtime**: only if it's missing. The Library's face finder needs it.
+3. **Packages** for the backend and frontend, including ffmpeg, which makes the videos. This takes a few minutes.
+4. **Your settings file**, `backend\.env`, from the template.
+5. **An empty database**, `backend\prisma\dev.db`.
+6. **Your TMDB key**: paste it when asked. It's free and the only key you must have:
+   sign up at https://www.themoviedb.org, open **Settings → API**, and copy the **API Key** (32 letters and numbers).
+   The installer checks that it works. You can press Enter to add it later.
+7. **A desktop shortcut**, if you want one.
+8. Offers to start the app.
+
+If it stops halfway (no internet, for example), just run it again. It continues with what's missing and never touches your data.
+
+### Step 3: the first start
+
+- Your browser opens http://localhost:3001 by itself when the app is ready.
+- If **Windows Firewall** asks about Node.js, tick **Private networks** and allow it. Your phone needs this to scan the QR code and get your videos. The phone must be on the same Wi-Fi.
+- The lists are empty at first. The app fetches ratings (about 250 MB) and film data in the background, which takes from a few minutes to an hour. You can use it meanwhile.
+
+**Moving from another computer?** Do section 2 before you start the app.
+
+---
+
+## 2. Bring your data from the old computer
+
+GitHub has only the program. Your titles, approvals, keys and library are **not** there, so copy them yourself (USB stick or cloud drive):
+
+| Copy this | What it is | If you don't |
 |---|---|---|
-| OS | Windows 10/11, macOS 12+, or Linux | Windows 11 |
-| Memory (RAM) | 8 GB | 16 GB (Reels from HD trailers use ~0.7 GB while rendering) |
-| Free disk | 5 GB | 10 GB (IMDb rating files ≈ 250 MB, database grows to ~150 MB) |
-| Internet | Needed — all data comes from free online sources | |
-| Browser | Chrome or Edge (webcam / microphone recording needs one of these) | |
+| `backend\.env` | Your keys and settings | You enter every key again |
+| `backend\prisma\dev.db` | Titles, approvals, posts, history | You start with an empty app |
+| `backend\data\` (whole folder) | Your library cuts, own sounds, Reel templates, growth numbers, plus downloads | The downloads come back by themselves; your own items don't |
+| `backend\uploads\` | Pictures you uploaded | They're missing from old posts |
+| `backend\.instagram-token.json` (if it's there) | Instagram login for analytics | You connect Instagram again |
 
-**Software** (all free)
+1. Close the app on **both** computers.
+2. On the new one, run `install.bat` first (answer **N** to "Start the app now?").
+3. Copy the files into the same places and replace what's there.
+4. Double-click `start.bat`. If the database is from an older version, it's updated and a safety copy is kept.
 
-| Install | Version | Get it | Check it |
-|---|---|---|---|
-| Node.js (includes npm) | **20 LTS or newer** (tested on 24) | https://nodejs.org | `node -v` |
-| Git | any recent | https://git-scm.com | `git --version` |
+Not moved: things your **browser** remembers, such as Reel drafts, favourite themes and your brand settings.
 
-You do **not** need to install ffmpeg (it comes with the backend), a database server (it's a single SQLite file), Docker, Python or anything else.
-`docker-compose.yml` in the repo is from an older version and isn't used.
+> Never send anyone `backend\.env` or `.instagram-token.json`, and never put them on GitHub. They hold your keys. Git already ignores them.
+
+**Backups:** close the app and copy the same files somewhere safe now and then. `dev.db` and `.env` matter most.
 
 ---
 
-## 2. Get the code
+## 3. Open the app every day
 
-```bash
-git clone https://github.com/ptkarthik/quickflix.git
-cd quickflix
+Double-click **`start.bat`**. Each time it:
+
+1. opens the app straight away if it's already running;
+2. closes an old copy that got stuck;
+3. installs new packages and updates the database if you've pulled a newer version;
+4. clears the frontend's cache when it grows over 4 GB (it can fill a disk);
+5. starts both halves, waits until they really answer, and opens the browser. This usually takes under a minute.
+
+Keep the **CineAI Studio** window open while you work. Closing it stops the app.
+If something goes wrong, the window stays open and says what. Everything the two halves print is in `logs\backend.log` and `logs\frontend.log`.
+
+---
+
+## 4. Update to a newer version
+
+**With Git:** close the app, then in the project folder:
+
+```powershell
+git pull
 ```
 
+Double-click `start.bat`. It does the rest. Before changing your database it saves a copy as `backend\prisma\dev.db.backup-before-update`.
+
+**With a ZIP:** download and extract the new one into a **new** folder, then follow section 2 to bring your data over.
+
 ---
 
-## 3. One-time setup
+## 5. By hand (macOS, Linux, or if you prefer a terminal)
 
-### 3.1 Backend
+Install Node.js **20.11 or newer** (tested on 24), get the code, then in the project folder:
+
+```bash
+node scripts/app.js install   # the first time
+node scripts/app.js start     # every day; Ctrl+C stops it
+```
+
+Or every step yourself:
 
 ```bash
 cd backend
-npm install
-```
+npm ci
+cp .env.example .env          # then put your TMDB_API_KEY in it
+npx prisma db push            # makes or updates the database
+npm run start:dev             # terminal 1: http://localhost:3000
 
-Create your settings file from the template:
-
-- Windows (PowerShell): `Copy-Item .env.example .env`
-- macOS / Linux: `cp .env.example .env`
-
-Open `backend/.env` in any text editor and fill in at least:
-
-```
-TMDB_API_KEY=your_key_here
-```
-
-(How to get keys → section 6. Everything else is optional and can be added later.)
-
-Create the database (an empty SQLite file at `backend/prisma/dev.db`):
-
-```bash
-npx prisma db push
-```
-
-### 3.2 Frontend
-
-```bash
-cd ../frontend
-npm install
-```
-
-### 3.3 The "start both" helper (root folder)
-
-```bash
-cd ..
-npm install
-```
-
----
-
-## 4. Start the app (every day)
-
-**Easiest (Windows):** double-click **`start.bat`** in the project folder.
-
-**Or from a terminal in the project folder:**
-
-```bash
-npm run dev
-```
-
-This starts the backend and the frontend together. Wait until you see both:
-
-- `Nest application successfully started` (backend)
-- `Ready in …` (frontend)
-
-Then open **http://localhost:3001** in Chrome or Edge.
-
-**Starting them separately** (two terminals) also works:
-
-```bash
-# terminal 1
-cd backend
-npm run start:dev
-
-# terminal 2
 cd frontend
-npm run dev
+npm ci
+npm run dev                   # terminal 2: http://localhost:3001
 ```
 
-**Stop:** press `Ctrl + C` in the terminal(s), or close the window.
-
-### First start — what to expect
-
-- The backend downloads IMDb's daily ratings files (~250 MB) in the background and starts collecting OTT / cinema / world data. The first full fill takes a while (minutes to an hour, depending on your connection) — the app is usable meanwhile.
-- "On this day" prepares the next 7 days (≈ 2–3 min per day) and "Trending now" refreshes every 30 minutes.
-- Pages that need a key you haven't added show a "not set up" note with the steps.
-
----
-
-## 5. Where your data lives (and backups)
-
-| What | Where | In git? |
-|---|---|---|
-| Database (titles, approvals, ratings, post history) | `backend/prisma/dev.db` | **No** — backup yourself |
-| Downloaded / cached data (IMDb files, music, critics, trends, analytics) | `backend/data/` | No (re-downloads by itself) |
-| Your keys & tokens | `backend/.env`, `backend/.instagram-token.json`, `backend/data/youtube-token.json` | **No — never share** |
-| Your theme favourites, saved headlines, layouts | the browser (localStorage) | No |
-
-**Backup:** stop the app, then copy `backend/prisma/dev.db` (and `backend/.env`) somewhere safe.
-**Restore / move to a new PC:** install as above, then put your `dev.db` into `backend/prisma/` and your `.env` into `backend/` before starting.
+`docker-compose.yml` is from an older version and isn't used.
 
 ---
 
@@ -157,7 +170,7 @@ npm run dev
 | `IG_ACCESS_TOKEN`, `IG_USER_ID` | Free | Optional, read-only: your handle + Growth analytics (the app never posts) | see 6.1 |
 | `YT_API_KEY` | Free | Watch Free site — scanning official YouTube channels | Google Cloud Console → API key (YouTube Data API v3) |
 
-After changing `.env`, restart the backend.
+After changing `backend/.env`, close the app and start it again.
 
 ### 6.1 Instagram (analytics only — optional)
 
@@ -182,28 +195,22 @@ Facebook-login tokens last about 60 days — when analytics says the token expir
 
 ---
 
-## 7. Updating to a newer version
-
-```bash
-git pull
-cd backend && npm install && npx prisma db push && cd ..
-cd frontend && npm install && cd ..
-npm run dev
-```
-
-`prisma db push` adds any new database columns and keeps your data. (Back up `dev.db` first, to be safe.)
-
----
-
-## 8. Troubleshooting
+## 7. Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| `Port 3000 is already in use` / changes don't show up | An old backend is still running. Windows PowerShell: `Get-CimInstance Win32_Process -Filter "Name='node.exe'" \| Where-Object { $_.CommandLine -match 'backend' } \| ForEach-Object { Stop-Process -Id $_.ProcessId -Force }` then start again. |
-| Frontend loads but shows errors / "Failed to fetch" | The backend isn't running (or still starting) — check its terminal for `Nest application successfully started`. |
-| `Environment variable not found: DATABASE_URL` | `backend/.env` is missing — copy `.env.example` to `.env`. |
-| `The table … does not exist` | Run `npx prisma db push` in `backend/`. |
-| "Not set up (missing …)" on a page | Add the named key(s) to `backend/.env` and restart the backend. |
+| "Windows protected your PC" | Click **More info → Run anyway**. It appears for files downloaded from the internet. |
+| The window closes by itself, or your antivirus warns about `start.bat` | Allow the project folder in your antivirus (such as 360 Total Security or Defender), then start again. |
+| "Port 3000 (or 3001) is taken by …" | Another program, or a second copy of the app in another folder, is using it. Close that one. The number shown is its PID in Task Manager → Details. |
+| "The backend stopped" / "didn't start in 5 minutes" | The last lines are shown in the window. The full text is in `logs\backend.log`. Usually starting again is enough. |
+| The app opens, but pages show "Failed to fetch" | The backend stopped. Double-click `start.bat` again; it repairs this. |
+| Packages can't be installed | Check the internet connection and that 3 GB is free, then run `install.bat` again. Still stuck: delete `backend\node_modules` and `frontend\node_modules`, and run it once more. |
+| "ffmpeg could not be downloaded" | Reels need it. Start the app again with a working connection. |
+| "The database couldn't be updated" | Nothing was removed. Your copy from before the last update is `backend\prisma\dev.db.backup-before-update`. |
+| No films, or "TMDB_API_KEY is missing" | Run `install.bat` and paste your TMDB key. |
+| The phone can't open the QR code | Use the same Wi-Fi on both, and allow Node.js on **Private networks** in Windows Firewall. |
+| "Not set up (missing …)" on a page | Add the named key to `backend\.env` (section 6) and start the app again. |
+| The disk is getting full | Start the app once: it clears its cache over 4 GB. Old `backend\prisma\dev.db.backup-…` files can also be deleted if you no longer need them. |
 | Reel making fails with "malloc failed" / runs out of memory | Close other heavy apps (many Chrome tabs), then try again. |
 | Webcam / mic not working in Make Reel | Use Chrome or Edge on `http://localhost:3001` and allow camera/microphone (icon in the address bar). |
 | Instagram: "token is invalid or expired" | Generate a new long-lived token (section 6.1). |
@@ -211,7 +218,7 @@ npm run dev
 
 ---
 
-## 9. Project map
+## 8. Project map
 
 ```
 backend/
@@ -227,12 +234,15 @@ frontend/
   src/app/…                 pages (ott, cinema, world, on-this-day, trends, growth, watch-free …)
   src/components/…          editors, Reel maker, pickers
   src/lib/…                 API calls, themes (349), headlines (206)
-start.bat, package.json     start both halves together
+start.bat                   open the app (one click)
+install.bat                 set up a new computer
+scripts/app.js              what both of them run
+logs/                       what the two halves print (made on start)
 ```
 
 ---
 
-## 10. Data sources & licences
+## 9. Data sources & licences
 
 - Movie / TV data and images: **TMDB** (attribution required — "This product uses the TMDB API but is not endorsed or certified by TMDB").
 - IMDb ratings: IMDb's official datasets — **personal and non-commercial use only** (set `IMDB_DATASETS=false` to switch off).

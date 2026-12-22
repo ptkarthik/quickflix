@@ -150,7 +150,7 @@ export function NewsPostMaker({ story, handle, onClose }: { story: Story; handle
   const hl = headline.length;
   const hSize = hl > 120 ? 58 : hl > 90 ? 66 : hl > 60 ? 78 : 92;
   const sel = 'rounded-md bg-slate-950 border border-slate-700 px-2 py-1 text-xs';
-  const disabledReason = checked ? null : 'Tick “I’ve checked the facts” first.';
+  const checkReason = checked ? null : 'Tick “I’ve checked the facts” to send it to your phone.';
 
   return createPortal(
     <div className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto bg-black/75 p-4">
@@ -250,8 +250,8 @@ export function NewsPostMaker({ story, handle, onClose }: { story: Story; handle
               <button onClick={() => setLibOpen(true)} className="flex items-center gap-1.5 rounded-md bg-gradient-to-r from-fuchsia-600 to-indigo-600 px-3 py-2 font-semibold text-white" title="Covers made for this section only">🎨 Cover library{libSpec ? ` · ${libSpec.name}` : ''}</button>
               {libSpec && <button onClick={() => setLib(null)} className="text-xs text-slate-400 underline hover:text-white">my own design</button>}
               <button onClick={download} disabled={busy} className="flex items-center gap-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 px-3 py-2 text-white">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Download JPEG</button>
-              <PlatformBar onVideo={t => setReel({ target: t })} carouselAnchor="ig-share-news" carouselLabel="Post" disabledReason={checked ? null : disabledReason || 'Tick the check above first'} />
-              <div id="ig-share-news"><InstagramPublish cover={ownCover} renderImages={renderAll} caption={caption} kind={carousel ? 'news-carousel' : 'news'} releaseId={`news:${story.id}`} disabledReason={disabledReason} /></div>
+              <PlatformBar onVideo={t => setReel({ target: t })} carouselAnchor="ig-share-news" carouselLabel="Post" note={checked ? null : 'You can make everything now. Check the facts before you post.'} />
+              <div id="ig-share-news"><InstagramPublish cover={ownCover} renderImages={renderAll} caption={caption} kind={carousel ? 'news-carousel' : 'news'} releaseId={`news:${story.id}`} checkReason={checkReason} /></div>
             </div>
             {err && <p className="text-xs text-amber-400">{err}</p>}
           </div>
@@ -271,7 +271,7 @@ export function NewsPostMaker({ story, handle, onClose }: { story: Story; handle
                 {show.emoji && !photo && <div style={{ position: 'absolute', right: -40, top: -30, fontSize: 420, opacity: 0.12, lineHeight: 1 }}>{EMOJI[story.category] || '📰'}</div>}
                 <div style={{ position: 'absolute', left: 72, right: 72, top: photo ? 700 : 150, bottom: 170, display: 'flex', flexDirection: 'column', justifyContent: photo ? 'flex-start' : 'center', gap: 30 }}>
                   {show.label && label && <div style={{ alignSelf: 'flex-start', background: theme.accent, color: '#000', fontWeight: 900, fontSize: 32, letterSpacing: 3, padding: '10px 22px', borderRadius: 10, fontFamily: withTamil(theme.bodyFont) }}>{label}</div>}
-                  <div style={{ ...titleStyle(theme, hSize), textTransform: 'none', lineHeight: 1.12, fontFamily: withTamil(theme.titleFont) }}>{headline}</div>
+                  <div style={{ ...titleStyle(theme, hSize, headline), textTransform: 'none', lineHeight: 1.12, fontFamily: withTamil(theme.titleFont) }}>{headline}</div>
                   {!carousel && points.filter(Boolean).length > 0 && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                       {points.filter(Boolean).map((p, i) => (

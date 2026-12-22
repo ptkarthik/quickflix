@@ -44,7 +44,7 @@ export function VersionsMenu<T>({ v, now, onRestore }: { v: ReturnType<typeof us
             <input value={name} onChange={e => setName(e.target.value)} placeholder="Name (optional)" aria-label="Version name" className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1" />
             <button className="flex items-center gap-1 rounded-md bg-pink-600 px-2 py-1 font-semibold text-white hover:bg-pink-500"><Save className="h-3.5 w-3.5" /> Save now</button>
           </form>
-          <p className="mt-1.5 text-[10px] text-slate-500">Each time you press Make Reel a version is kept too. Going back keeps this edit: Undo brings it back.</p>
+          <p className="mt-1.5 text-[10px] text-slate-500">Each time you press Create video a version is kept too. Going back keeps this edit: Undo brings it back.</p>
           <ul className="mt-2 max-h-72 space-y-1 overflow-y-auto">
             {!v.list.length && <li className="text-slate-500">No versions yet.</li>}
             {v.list.map(x => (

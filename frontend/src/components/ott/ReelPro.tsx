@@ -478,7 +478,7 @@ function Animate({ t, clock, set, onStart, onFx, onFollow }: { t: ProTarget; clo
         <Slide label="Turn" value={p.r} min={-360} max={360} unit="°" zero={0} onStart={onStart} onChange={v => write({ r: v })} />
         <Slide label="See-through" value={(1 - p.o) * 100} min={0} max={100} unit="%" zero={0} onStart={onStart} onChange={v => write({ o: 1 - v / 100 })} />
         {here && keys.indexOf(here) > 0 && <label className="flex items-center gap-2">Gets here <select value={here.ease || 'inout'} onChange={e => { onStart(); write({ ease: e.target.value }); }} className={sel}>{Object.keys(EASES).map(e => <option key={e} value={e}>{({ linear: 'evenly', in: 'speeding up', out: 'slowing down', inout: 'softly', back: 'a little too far', hold: 'in one jump', bounce: 'bouncing', elastic: 'like elastic' } as Record<string, string>)[e] || e}</option>)}</select></label>}
-        {keys.length > 0 && <div className="flex flex-wrap items-center gap-1">{keys.map(k => <button key={k.t} onClick={() => { clock.pause(); clock.seek(t.at + k.t); }} className={pill(k === here)}>{k.t.toFixed(2)} s</button>)}<button onClick={() => set({ keys: undefined })} className={btn}><Trash2 className="h-3 w-3" /> All</button></div>}
+        {keys.length > 0 && <div className="flex flex-wrap items-center gap-1">{keys.filter(k => k.t >= -0.001 && k.t <= t.len + 0.001).map(k => <button key={k.t} onClick={() => { clock.pause(); clock.seek(t.at + k.t); }} className={pill(k === here)}>{k.t.toFixed(2)} s</button>)}<button onClick={() => set({ keys: undefined })} className={btn}><Trash2 className="h-3 w-3" /> All</button></div>}
       </section>
     </div>
   );

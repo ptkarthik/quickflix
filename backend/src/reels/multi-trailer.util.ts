@@ -109,6 +109,8 @@ export interface SegExtra {
   /** transparent 1080×1920 PNG laid over trailer shots (title & handle on top) */
   overlay?: string | null;
   motion?: CardMotion;
+  /** half of a split piece: seconds of the whole piece before and after it — the slow move goes on, the sound isn't faded at the cut */
+  part?: [number, number];
   /** a picture's sound: the trailer carrying on under it (from `start` in `file`) */
   bed?: SoundBed | null;
   /** the video's shape (default the 9:16 Reel) */
@@ -157,13 +159,16 @@ export function soundBeds(segs: Array<{ kind: Seg['kind']; file: string; len: nu
   return out;
 }
 
-function cardMove(m: CardMotion, len: string, { w: W, h: H }: Size = REEL): string {
+function cardMove(m: CardMotion, len: string, { w: W, h: H }: Size = REEL, part?: [number, number]): string {
+  const p = part ? `(t+${part[0]})/${r3(Number(len) + part[0] + part[1])}` : `t/${len}`;
   const even = (n: number) => Math.round(n / 2) * 2;
+  // the crop is told where the middle is for every picture (it only looks at the size once, so it drifted to a corner)
+  const zoom = (k: string) => { const side = (n: number) => `trunc(${n}*${k}/2)*2`; return `scale=w='${side(W)}':h='${side(H)}':eval=frame,crop=${W}:${H}:x='(${side(W)}-${W})/2':y='(${side(H)}-${H})/2',`; };
   switch (m) {
-    case 'out': return `scale=w='trunc(${W}*(1.05-0.05*t/${len})/2)*2':h=-2:eval=frame,crop=${W}:${H},`;
-    case 'pan': return `scale=${even(W * 1.08)}:-2,crop=${W}:${H}:x='(iw-ow)*t/${len}':y='(ih-oh)/2',`;
+    case 'out': return zoom(`(1.05-0.05*${p})`);
+    case 'pan': return `scale=${even(W * 1.08)}:-2,crop=${W}:${H}:x='(iw-ow)*${p}':y='(ih-oh)/2',`;
     case 'none': return '';
-    default: return `scale=w='trunc(${W}*(1+0.05*t/${len})/2)*2':h=-2:eval=frame,crop=${W}:${H},`;
+    default: return zoom(`(1+0.05*${p})`);
   }
 }
 
@@ -190,16 +195,19 @@ export function segArgs(s: Seg, framing: 'fit' | 'fill', trailerVolume: number, 
   const { w: W, h: H } = size;
   const zoom = Math.max(1, Math.min(3, extra.zoom || 1));
   const len = r3(s.len).toString();
+  const [before, after] = extra.part || [0, 0];
+  /** sound faded in and out against clicks, but not where a piece was split */
+  const fades = (i: number, o: number) => `${before ? '' : `,afade=t=in:d=${i}`}${after ? '' : `,afade=t=out:st=${Math.max(0, s.len - o).toFixed(2)}:d=${o}`}`;
   const f: string[] = [];
   const args = ['-hide_banner', '-loglevel', 'error', '-y'];
   if (s.kind === 'clip') {
     // slow motion: less of the trailer, stretched to the shot's length (sound slowed too)
     const sp = s.speed && s.speed < 1 ? Math.max(0.5, s.speed) : 1;
-    args.push('-threads', '2', '-ss', r3(s.start).toString(), '-t', r3(s.len * sp).toString(), '-i', s.file);
+    args.push('-threads', '2', '-ss', r3(s.start).toString(), '-t', r3(Math.max(0.25, s.len * sp)).toString(), '-i', s.file); // a very short one reads on a little, so there is always a picture
     const ov = extra.overlay;
     if (ov) args.push('-i', ov);
     const v = ov ? '[v0]' : '[v]';
-    const pre = [...cleanPre(s, extra), ...(sp < 1 ? [`setpts=(PTS-STARTPTS)/${sp}`] : [])];
+    const pre = [...cleanPre(s, extra), ...(sp < 1 ? [`setpts=(PTS-STARTPTS)/${sp}`] : s.len < 0.25 ? ['setpts=PTS-STARTPTS'] : [])];
     const src = pre.length ? '[sv]' : '[0:v]';
     const post = clarityPost(extra.clarity);
     // a sharper scaler for the trailer picture (it's usually made bigger)
@@ -222,14 +230,15 @@ export function segArgs(s: Seg, framing: 'fit' | 'fill', trailerVolume: number, 
     // the title layer is drawn 1080×1920: in another shape it's fitted in the middle
     if (ov) f.push(`[1:v]format=rgba,scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black@0[ov]`, `[v0][ov]overlay=0:0:format=auto,${NORM}[v]`);
     if (pre.length) f.unshift(`[0:v]${pre.join(',')}[sv]`);
-    if (s.hasAudio) f.push(`[0:a]${sp < 1 ? `atempo=${sp},` : ''}aresample=48000,aformat=channel_layouts=stereo,volume=${trailerVolume.toFixed(2)},apad,atrim=0:${len},afade=t=in:d=0.04,afade=t=out:st=${Math.max(0, s.len - 0.06).toFixed(2)}:d=0.06[a]`);
+    if (s.hasAudio) f.push(`[0:a]${sp < 1 ? `atempo=${sp},` : ''}aresample=48000,aformat=channel_layouts=stereo,volume=${trailerVolume.toFixed(2)},apad,atrim=0:${len}${fades(0.04, 0.06)}[a]`);
     else f.push(`anullsrc=r=48000:cl=stereo,atrim=0:${len}[a]`);
   } else {
-    args.push('-loop', '1', '-framerate', '30', '-t', len, '-i', s.file);
+    // read a little longer than it shows: a single picture would get lost in the filters (the end is cut exactly by -t below)
+    args.push('-loop', '1', '-framerate', '30', '-t', r3(s.len + 0.2).toString(), '-i', s.file);
     const bed = trailerVolume > 0 ? extra.bed : null;
     if (bed) args.push('-ss', r3(bed.start).toString(), '-t', len, '-i', bed.file);
-    f.push(fitOnBlur('[0:v]', size, `,${cardMove(extra.motion || 'in', len, size)}${NORM}[v]`, 's'));
-    if (bed) f.push(`[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=${(trailerVolume * BED_VOLUME).toFixed(2)},apad,atrim=0:${len},afade=t=in:d=0.12,afade=t=out:st=${Math.max(0, s.len - 0.12).toFixed(2)}:d=0.12[a]`);
+    f.push(fitOnBlur('[0:v]', size, `,${cardMove(extra.motion || 'in', len, size, extra.part)}${NORM}[v]`, 's'));
+    if (bed) f.push(`[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=${(trailerVolume * BED_VOLUME).toFixed(2)},apad,atrim=0:${len}${fades(0.12, 0.12)}[a]`);
     else f.push(`anullsrc=r=48000:cl=stereo,atrim=0:${len}[a]`);
   }
   args.push('-filter_complex', f.join(';'), '-map', '[v]', '-map', '[a]', '-t', len, ...ENC, out);
@@ -295,12 +304,16 @@ export function planJoins(segs: Array<Seg & { own?: number }>, style: JoinStyle,
 export function joinArgs(files: string[], lens: number[], joins: Join[], music: { path: string; start: number; volume: number; fadeOut?: number; /** quieter between these seconds (you're talking) */ duck?: Array<[number, number]> } | null, out: string, look: { effect?: string | null; /** something still goes over it: a quick, nearly lossless copy */ draft?: boolean; /** fade at the end when there's no music */ fadeOut?: number; /** the video's size: every piece is made exactly this (and the same pixels / colours / sound) before joining */ size?: Size } = {}): string[] {
   const z = look.size || REEL;
   const args = ['-hide_banner', '-loglevel', 'error', '-y'];
-  files.forEach(f => args.push('-i', f));
+  // Each piece is opened by the join itself, when its turn comes. As normal inputs they are all read at once and wait in
+  // memory: a Reel of 20 and more pieces needed over 10 GB, and failed.
+  // (The last picture is held a moment and cut to length: a piece of a single picture would get lost otherwise.)
+  const src = files.map(p => `'${p.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "'\\\\\\''")}'`);
   // one clock for every input: xfade refuses inputs whose timebase differs (e.g. after a hard-cut concat)
   // every piece made identical (size, pixel shape, colour range, frame rate, sound format) — one odd piece (a frozen
   // frame from a JPEG, a trailer with unusual sound) must never break the joins
-  const f: string[] = files.map((_, i) => `[${i}:v]scale=${z.w}:${z.h}:out_range=tv,setsar=1,fps=30,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[s${i}]`);
-  files.forEach((_, i) => f.push(`[${i}:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS[n${i}]`));
+  const f: string[] = files.map((_, i) => `movie=${src[i]}:dec_threads=2,tpad=stop=3:stop_mode=clone,scale=${z.w}:${z.h}:out_range=tv,setsar=1,fps=30,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,trim=duration=${r3(lens[i])}[s${i}]`);
+  // the sound exactly as long as the picture: its file is a little longer (whole blocks), and that would push the next piece back
+  files.forEach((_, i) => f.push(`amovie=${src[i]}:dec_threads=1,aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS,apad,atrim=0:${r3(lens[i])}[n${i}]`));
   let v = '[s0]';
   let a = '[n0]';
   let acc = lens[0];
@@ -327,7 +340,7 @@ export function joinArgs(files: string[], lens: number[], joins: Join[], music: 
   f.push(`${v}${look.effect ? `${look.effect},` : ''}format=yuv420p[vout]`);
   if (music) {
     args.push('-stream_loop', '-1', '-ss', String(music.start), '-i', music.path);
-    f.push(`[${files.length}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${music.volume.toFixed(2)}${(music.duck || []).map(([x, y]) => `,volume=0.3:enable='between(t,${x},${y})'`).join('')},atrim=0:${total}[mu]`);
+    f.push(`[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=${music.volume.toFixed(2)}${(music.duck || []).map(([x, y]) => `,volume=0.3:enable='between(t,${x},${y})'`).join('')},atrim=0:${total}[mu]`);
     f.push(`${a}[mu]amix=inputs=2:duration=first:normalize=0,${fade}[aout]`);
   } else f.push(`${a}${fade}[aout]`);
   args.push('-filter_complex', f.join(';'), '-map', '[vout]', '-map', '[aout]', '-t', String(total), ...(look.draft ? ENC : FINAL), '-movflags', '+faststart', out);

@@ -3,7 +3,7 @@
 import React, { useLayoutEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, LayoutTemplate, Plus, RotateCcw, Save, Tag, Trash2, Type } from 'lucide-react';
 import { proxied } from '@/lib/ott';
-import { PostTheme, frameBackground, titleStyle } from '@/lib/themes';
+import { PostTheme, frameBackground, titleStyle, readableStyle, isParagraph } from '@/lib/themes';
 import {
   BLOCK_INFO, BlockColor, BlockPlace, BlockStyle, LookBlock, LookSurface, PLACE_LABEL, PostLook, newTextBlock, useSavedLooks, DEFAULT_ADJUST, SlideAdjust } from '@/lib/postLook';
 import { RatingPill, SLIDE_H, SLIDE_W, SlideBrand, Texture } from './OttSlides';
@@ -105,7 +105,7 @@ function drawBlock(bl: LookBlock, c: LookContent, t: PostTheme, onPic: boolean, 
       const col = colorOf(bl.color, t);
       if (bl.style === 'label') return <div style={{ display: 'inline-block', background: col, color: bl.color === 'white' || bl.color === 'accent' ? '#000' : '#fff', fontWeight: 900, fontSize: 30 * s, padding: `${8 * s}px ${20 * s}px`, borderRadius: 10, letterSpacing: 2, textTransform: 'uppercase', fontFamily: t.bodyFont }}>{text}</div>;
       if (bl.style === 'outline') return <div style={{ display: 'inline-block', border: `3px solid ${col}`, color: col, fontWeight: 800, fontSize: 30 * s, padding: `${8 * s}px ${20 * s}px`, borderRadius: 10, letterSpacing: 1.5, textTransform: 'uppercase', fontFamily: t.bodyFont }}>{text}</div>;
-      if (bl.style === 'big') return <div style={{ ...titleStyle(t, 64 * s), color: col }}>{text}</div>;
+      if (bl.style === 'big') return <div style={{ ...(isParagraph(text) ? readableStyle(t, 44 * s) : titleStyle(t, 64 * s)), color: col }}>{text}</div>;
       return <div style={{ fontSize: 34 * s, fontWeight: 600, lineHeight: 1.3, color: col, whiteSpace: 'pre-wrap' }}>{text}</div>;
     }
   }

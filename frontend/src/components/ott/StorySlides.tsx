@@ -23,7 +23,8 @@ export function StorySlide({ film, kind, text, step, steps, accent, showTitle, h
   const ac = look.label ? look.accent : accent;
   const k = STORY_KINDS.find(x => x.id === kind)!;
   const bg = img(film.poster);
-  const body: React.CSSProperties = { fontWeight: 700, lineHeight: 1.28, textShadow: '0 4px 20px rgba(0,0,0,0.8)' };
+  // a tight shadow: a wide soft one (20px) made every paragraph look out of focus
+  const body: React.CSSProperties = { fontWeight: 700, lineHeight: 1.28, textShadow: '0 2px 6px rgba(0,0,0,0.85), 0 0 2px rgba(0,0,0,0.6)' };
   const lines = (v: string[]) => v.map(s => s.trim()).filter(Boolean).slice(0, 4);
 
   let content: React.ReactNode;

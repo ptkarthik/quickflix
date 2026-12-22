@@ -93,7 +93,7 @@ export function VideoShareKit({ video, shape, caption, title, handle, youtube, o
           {shape !== '9:16' && (!only || only === 'instagram') && <button onClick={() => onShape('9:16')} className="rounded bg-slate-800 px-2 py-0.5 hover:bg-slate-700">{only === 'instagram' ? '9:16 — Instagram Reel' : '9:16 — Instagram Reel + YouTube Short'}</button>}
           {shape !== '16:9' && !only && <button onClick={() => onShape('16:9')} className="rounded bg-slate-800 px-2 py-0.5 hover:bg-slate-700">16:9 — YouTube video</button>}
           {shape !== '4:5' && (!only || only === 'instagram') && <button onClick={() => onShape('4:5')} className="rounded bg-slate-800 px-2 py-0.5 hover:bg-slate-700">4:5 — Instagram feed</button>}
-          <span className="text-slate-600">(then press Make again — this video stays downloadable: {name}.mp4)</span>
+          <span className="text-slate-600">(then make the video again — this video stays downloadable: {name}.mp4)</span>
         </div>
       )}
     </div>

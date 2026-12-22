@@ -6,7 +6,7 @@ import { PostLook, defaultLook, SlideAdjust } from '@/lib/postLook';
 import { LookContent, LookFrame } from './PostLayout';
 import { metaBits } from '@/lib/postMeta';
 import type { PostItem } from '@/lib/postDomain';
-import { PostTheme, THEME_PRESETS, frameBackground, textureLayers, titleStyle } from '@/lib/themes';
+import { PostTheme, THEME_PRESETS, frameBackground, textureLayers, titleStyle, readableStyle, isParagraph } from '@/lib/themes';
 import { Backdrop, CoverArgs, coverDesign, outroDesign } from './SlideDesigns';
 
 export const SLIDE_W = 1080;
@@ -227,7 +227,7 @@ export function ImageSlide({
       {text && (
         <>
           <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, transparent 55%, ${t.bg[1]}eb 90%)` }} />
-          <div style={{ ...titleStyle(t, 56), position: 'absolute', left: 64, right: 64, bottom: bare ? 70 : 120, lineHeight: 1.08, textAlign: 'center' }}>{text}</div>
+          <div style={{ ...(isParagraph(text) ? readableStyle(t, 44) : titleStyle(t, 56)), position: 'absolute', left: 64, right: 64, bottom: bare ? 70 : 120, lineHeight: 1.08, textAlign: 'center' }}>{text}</div>
         </>
       )}
       {!bare && <Footer brand={brand} page={page} theme={t} />}

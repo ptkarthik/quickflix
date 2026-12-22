@@ -406,7 +406,7 @@ export function DayPostMaker({ subject: input, date, handle, onClose }: { subjec
       people: ps.map(p => ({ name: p.name, role: p.occupations[0] || null, age: p.death ? null : p.age, years: p.years, died: p.death, born: p.birth, knownFor: p.knownFor.slice(0, 5).map(k => `${k.title}${k.year ? ` (${k.year})` : ''}${k.role ? ` as ${k.role}` : ''}`) })),
     };
   }, [group, subject, title, date]);
-  const disabledReason = checked ? null : 'Tick “I’ve checked the facts” first.';
+  const checkReason = checked ? null : 'Tick “I’ve checked the facts” to send it to your phone.';
   const checks = group ? (group.films.length ? group.films.map(f => `${f.title}: ${fmtDay(f.releaseDate)}${f.dateConfirmed === false ? ' ⚠ Wikidata lists another date' : f.dateConfirmed ? ' ✓ Wikidata agrees' : ''}`) : group.people.map(p => `${p.name}: ${fmtDay(group.event === 'death' ? p.death : p.birth)}${p.sourcesAgree === false ? ' ⚠ TMDB disagrees' : p.sourcesAgree ? ' ✓ TMDB agrees' : ''}`))
     : subject.type === 'film'
     ? [`TMDB date: ${fmtDay(subject.film.releaseDate)}`, subject.film.dateConfirmed === true ? '✓ Wikidata lists the same date' : subject.film.dateConfirmed === false ? `⚠ Wikidata lists ${subject.film.otherDates.map(x => fmtDay(x)).join(', ')} — not this day` : 'Not cross-checked', subject.film.indiaDate ? `India release (Wikidata): ${fmtDay(subject.film.indiaDate)}` : '']
@@ -488,8 +488,8 @@ export function DayPostMaker({ subject: input, date, handle, onClose }: { subjec
               <button onClick={() => setLibOpen(true)} className="flex items-center gap-1.5 rounded-md bg-gradient-to-r from-fuchsia-600 to-indigo-600 px-3 py-2 font-semibold text-white" title="Covers made for this section only">🎨 Cover library{libSpec ? ` · ${libSpec.name}` : ''}</button>
               {libSpec && <button onClick={() => setLib(null)} className="text-xs text-slate-400 underline hover:text-white">my own design</button>}
               <button onClick={download} disabled={busy} className="flex items-center gap-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 px-3 py-2 text-white">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Download JPEG</button>
-              <PlatformBar onVideo={t => setReel({ target: t })} carouselAnchor="ig-share-day" carouselLabel="Post" disabledReason={checked ? null : disabledReason || 'Tick the check above first'} />
-              <div id="ig-share-day"><InstagramPublish cover={ownCover} renderImages={renderAll} caption={caption} kind={`onthisday-${subject.type}${carousel ? '-carousel' : ''}`} releaseId={key} disabledReason={disabledReason} /></div>
+              <PlatformBar onVideo={t => setReel({ target: t })} carouselAnchor="ig-share-day" carouselLabel="Post" note={checked ? null : 'You can make everything now. Check the facts before you post.'} />
+              <div id="ig-share-day"><InstagramPublish cover={ownCover} renderImages={renderAll} caption={caption} kind={`onthisday-${subject.type}${carousel ? '-carousel' : ''}`} releaseId={key} checkReason={checkReason} /></div>
             </div>
             {err && <p className="text-xs text-amber-400">{err}</p>}
           </div>

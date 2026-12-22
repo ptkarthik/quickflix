@@ -1,3 +1,4 @@
+import { keepFile } from './keep-file.util';
 import { BadRequestException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { spawn } from 'node:child_process';
 import * as crypto from 'node:crypto';
@@ -227,7 +228,7 @@ export class FunService {
     const tmp = out.replace(/(\.[^.]+)$/, `.${crypto.randomBytes(3).toString('hex')}.part$1`);
     try {
       await this.ffmpeg(['-hide_banner', '-loglevel', 'error', '-y', ...args(tmp)], 120000);
-      fs.renameSync(tmp, out);
+      keepFile(tmp, out);
     } finally { fs.rmSync(tmp, { force: true }); }
   }
 
@@ -388,7 +389,7 @@ export class FunService {
       fs.writeFileSync(gif, Buffer.from(await r.arrayBuffer()));
       try {
         await this.ffmpeg(stickerArgs(gif, `${webm}.part.webm`, path.join(STICKERS, `e-${cp}.thumb.png`)), 90000);
-        fs.renameSync(`${webm}.part.webm`, webm);
+        keepFile(`${webm}.part.webm`, webm);
       } finally {
         fs.rmSync(gif, { force: true });
       }

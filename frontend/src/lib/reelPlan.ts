@@ -18,7 +18,8 @@ export type PicRef = { kind: 'post'; i: number } | { kind: 'extra'; k: number } 
   | { kind: 'intro'; part: 'pre' | 'cover' | 'post' }
   /** a video you put on the timeline */
   | { kind: 'media'; key: string };
-export type PlanPic = { pic: PicRef; secs: number };
+/** `id` = its own id, when it's a half you split off (else picId) */
+export type PlanPic = { pic: PicRef; secs: number; id?: string };
 export type PlanShots = { film: number; shots: number[] };
 export type PlanItem = PlanPic | PlanShots;
 export const isPic = (x: PlanItem): x is PlanPic => 'pic' in x;
@@ -147,6 +148,10 @@ export function planPieces(items: PlanItem[]): number {
 /** A piece's id in the timeline: p3 (post slide 4), x0 (your picture 1), s0-2 (film 1's story slide 3), sig, f1-0 (film 2's shot 1). */
 export const picId = (r: PicRef) => (r.kind === 'post' ? `p${r.i}` : r.kind === 'extra' ? `x${r.k}` : r.kind === 'story' ? `s${r.film}-${r.j}` : r.kind === 'title' ? 'title' : r.kind === 'intro' ? `i-${r.part}` : r.kind === 'media' ? `m-${r.key}` : 'sig');
 
+/** Split pictures: p0 → p0 and p0~k3x (the same picture, its own seconds, looks and place). */
+export const pieceId = (x: PlanPic) => x.id || picId(x.pic);
+export const baseId = (id: string) => id.split('~')[0];
+
 /** The Reel's start when there are slides around the cover: pre-cover, cover, post-cover (whichever are on), then the rest. */
 export function withIntro(items: PlanItem[], intro: { pre: boolean; cover: boolean; post: boolean; secs: number; preSecs?: number; postSecs?: number; coverSecs: number } | null): PlanItem[] {
   if (!intro || !(intro.pre || intro.post)) return items;
@@ -224,6 +229,8 @@ export interface PlanEdits {
   secs: Record<string, number>;
   /** moved to the end (before a closing signature) — e.g. the title slides on a mystery Reel */
   last?: string[];
+  /** pictures you split: `id` = the new half, right after `of` */
+  cuts?: Array<{ id: string; of: string }>;
 }
 export const NO_EDITS: PlanEdits = { order: null, removed: [], secs: {} };
 
@@ -247,9 +254,13 @@ function flatten(items: PlanItem[]): Piece[] {
 /** The plan with your changes applied (shots of one film next to each other are joined again). */
 export function editPlan(items: PlanItem[], e: PlanEdits): PlanItem[] {
   let list = flatten(items);
+  for (const c of e.cuts || []) {
+    const k = list.findIndex(p => p.id === c.of);
+    if (k >= 0 && list[k].pic) list.splice(k + 1, 0, { id: c.id, pic: { ...list[k].pic!, id: c.id } });
+  }
   if (e.last?.length) {
-    const moved = list.filter(p => e.last!.includes(p.id));
-    list = list.filter(p => !e.last!.includes(p.id));
+    const moved = list.filter(p => e.last!.includes(baseId(p.id)));
+    list = list.filter(p => !e.last!.includes(baseId(p.id)));
     const tail = list.length && list[list.length - 1].id === 'sig' ? list.pop()! : null;
     list.push(...moved);
     if (tail) list.push(tail);
@@ -268,7 +279,7 @@ export function editPlan(items: PlanItem[], e: PlanEdits): PlanItem[] {
   const out: PlanItem[] = [];
   for (const p of list) {
     if (gone.has(p.id)) continue;
-    if (p.pic) out.push(e.secs[p.id] ? { pic: p.pic.pic, secs: e.secs[p.id] } : p.pic);
+    if (p.pic) out.push(e.secs[p.id] ? { ...p.pic, secs: e.secs[p.id] } : p.pic);
     else {
       const prev = out[out.length - 1];
       if (prev && !isPic(prev) && prev.film === p.film) prev.shots = [...prev.shots, p.shot!];

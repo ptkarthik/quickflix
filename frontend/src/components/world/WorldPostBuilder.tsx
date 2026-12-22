@@ -273,7 +273,7 @@ export function WorldPostBuilder({ initialSingle, facets, onChanged, kind = 'mov
                 <button onClick={() => movePick(i, 1)} className="p-1 text-slate-500 hover:text-white"><ArrowDown className="w-3.5 h-3.5" /></button>
                 <button onClick={() => togglePick(t)} className="p-1 text-slate-500 hover:text-red-400"><X className="w-3.5 h-3.5" /></button>
               </div>
-              <input value={notes[t.id] || ''} onChange={e => setNotes({ ...notes, [t.id]: e.target.value })} maxLength={90}
+              <input value={notes[t.id] ?? (showAwards ? awardLabel(t) : '')} onChange={e => setNotes({ ...notes, [t.id]: e.target.value })} maxLength={90}
                 className="w-full rounded bg-slate-900 border border-slate-700 px-2 py-1 text-xs" placeholder="Your one-line reason (optional, shown on slide)" />
             </li>
           ))}
@@ -303,7 +303,7 @@ export function WorldPostBuilder({ initialSingle, facets, onChanged, kind = 'mov
         outroLine={worldCtaOf(cta).outro}
         titleExtras={(r, rank) => {
           const w = r.world!;
-          return { rank: numbered ? rank : undefined, note: notes[w.id] || (showAwards ? awardLabel(w) : '') || undefined, ratingText: ratingLabel(w, ratingBy) };
+          return { rank: numbered ? rank : undefined, note: (notes[w.id] ?? (showAwards ? awardLabel(w) : '')) || undefined, ratingText: ratingLabel(w, ratingBy) };
         }}
         includeOutro={includeOutro} setIncludeOutro={setIncludeOutro}
         hideCover={hideCover} setHideCover={setHideCover}

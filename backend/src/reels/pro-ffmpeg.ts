@@ -183,7 +183,7 @@ export function poseGraph(fx: Fx | null | undefined, a: string, base: string, b:
   const x = curveExpr(P(p => o.cx + p.x * o.size.w));
   const y = curveExpr(P(p => o.cy + p.y * o.size.h));
   return [...before, `${a}${chain.length ? chain.join(',') : 'null'}[${u}p]`,
-    `${base}[${u}p]overlay=x='(${x})-w/2':y='(${y})-h/2':eval=frame:eof_action=pass${o.always ? '' : `:enable='between(t,${r3(o.at)},${r3(o.at + o.len)})'`}${b}`];
+    `${base}[${u}p]overlay=x='(${x})-w/2':y='(${y})-h/2':eval=frame:eof_action=${o.always ? 'repeat' : 'pass'}${o.always ? '' : `:enable='gte(t,${r3(o.at)})*lt(t,${r3(o.at + o.len)})'`}${b}`];
 }
 
 /** White where the shape is (a still mask, w×h, `len` seconds). null = the whole picture. */
