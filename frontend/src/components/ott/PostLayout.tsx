@@ -6,7 +6,7 @@ import { proxied } from '@/lib/ott';
 import { PostTheme, frameBackground, titleStyle, readableStyle, isParagraph } from '@/lib/themes';
 import {
   BLOCK_INFO, BlockColor, BlockPlace, BlockStyle, LookBlock, LookSurface, PLACE_LABEL, PostLook, newTextBlock, useSavedLooks, DEFAULT_ADJUST, SlideAdjust } from '@/lib/postLook';
-import { RatingPill, SLIDE_H, SLIDE_W, SlideBrand, Texture } from './OttSlides';
+import { RatingPill, SLIDE_H, SLIDE_W, SlideBrand, Texture, useTall } from './OttSlides';
 import { META_PART_LABEL, MetaBit, MetaPart } from '@/lib/postMeta';
 
 /** The facts / words available for one title — the look decides which are drawn and where. */
@@ -173,6 +173,10 @@ export function LookFrame({
   });
   const showFooter = look.handle || (look.page && !!page);
   const footerH = showFooter ? 112 : 56;
+  /** in a Reel: the picture fills the tall screen, the text stays where it was */
+  const { pad, h: FH } = useTall();
+  /** a gradient stop, `p` % up from the slide's bottom */
+  const up = (p: number) => 100 - (((p / 100) * SLIDE_H + pad) / FH) * 100;
   const base = t.bg[1];
 
   // measure the text under the picture so the picture can make room for it
@@ -186,17 +190,17 @@ export function LookFrame({
   }, [textEl]);
 
   const footer = showFooter && (
-    <div style={{ position: 'absolute', left: 64, right: 64, bottom: 44, display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 30, fontWeight: 600, color: 'rgba(255,255,255,0.85)', fontFamily: t.bodyFont }}>
+    <div style={{ position: 'absolute', left: 64, right: 64, bottom: 44 + pad, display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 30, fontWeight: 600, color: 'rgba(255,255,255,0.85)', fontFamily: t.bodyFont }}>
       <span>{look.handle ? brand.handle : ''}</span>
       {look.page && page && <span style={{ color: 'rgba(255,255,255,0.55)', fontWeight: 500 }}>{page}</span>}
     </div>
   );
   const rankBadge = look.rank && rank !== undefined && (
-    <div style={{ position: 'absolute', top: 48, left: 56, width: 132, height: 132, borderRadius: 999, background: t.accent, color: '#000', fontSize: 76, fontWeight: 900, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 12px 30px rgba(0,0,0,0.5)', fontFamily: t.titleFont, zIndex: 2 }}>
+    <div style={{ position: 'absolute', top: 48 + pad, left: 56, width: 132, height: 132, borderRadius: 999, background: t.accent, color: '#000', fontSize: 76, fontWeight: 900, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 12px 30px rgba(0,0,0,0.5)', fontFamily: t.titleFont, zIndex: 2 }}>
       {rank}
     </div>
   );
-  const frame: React.CSSProperties = { width: SLIDE_W, height: SLIDE_H, position: 'relative', overflow: 'hidden', background: frameBackground(t), color: t.text, fontFamily: t.bodyFont };
+  const frame: React.CSSProperties = { width: SLIDE_W, height: FH, position: 'relative', overflow: 'hidden', background: frameBackground(t), color: t.text, fontFamily: t.bodyFont };
 
   if (layout === 'full' || layout === 'fit') {
     const bottom = [...at('picture-bottom'), ...at('below')];
@@ -204,19 +208,19 @@ export function LookFrame({
     // "Fit whole": the whole picture sits above the text, so the title never lands on the poster's own lettering
     const picBottom = fit ? footerH + textH + 40 : 0;
     return (
-      <div style={frame}>
-        {fit && src && <img src={src} alt="" style={{ position: 'absolute', inset: -60, width: SLIDE_W + 120, height: SLIDE_H + 120, objectFit: 'cover', filter: 'blur(40px) brightness(0.45) saturate(1.2)' }} />}
-        <div style={{ position: 'absolute', left: 0, right: 0, top: fit ? 40 : 0, bottom: picBottom, overflow: 'hidden' }}>{src && <img src={src} alt="" style={fit ? { ...imgStyle, objectFit: 'contain' } : imgStyle} />}</div>
+      <div data-tall={pad ? '' : undefined} style={frame}>
+        {fit && src && <img src={src} alt="" style={{ position: 'absolute', inset: -60, width: SLIDE_W + 120, height: FH + 120, objectFit: 'cover', filter: 'blur(40px) brightness(0.45) saturate(1.2)' }} />}
+        <div style={{ position: 'absolute', left: 0, right: 0, top: fit ? 40 + pad / 2 : 0, bottom: fit ? picBottom + pad : 0, overflow: 'hidden' }}>{src && <img src={src} alt="" style={fit ? { ...imgStyle, objectFit: 'contain' } : imgStyle} />}</div>
         {fit
-          ? <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: Math.min(SLIDE_H, (picBottom + 160) * h), background: `linear-gradient(180deg, ${base}00 0%, ${base}${hex(0.75 * s)} 35%, ${base}${hex(0.95 * s)} 100%)` }} />
-          : <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, ${base}00 ${100 - 70 * h}%, ${base}${hex((0.45 + darken / 200) * s)} ${100 - 42 * h}%, ${base}${hex(0.97 * s)} ${100 - 12 * h}%)` }} />}
+          ? <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: Math.min(FH, (picBottom + 160) * h + pad), background: `linear-gradient(180deg, ${base}00 0%, ${base}${hex(0.75 * s)} 35%, ${base}${hex(0.95 * s)} 100%)` }} />
+          : <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, ${base}00 ${up(70 * h)}%, ${base}${hex((0.45 + darken / 200) * s)} ${up(42 * h)}%, ${base}${hex(0.97 * s)} ${up(12 * h)}%)` }} />}
         <div style={{ position: 'absolute', inset: 0, background: `rgba(0,0,0,${(darken / 300) * s})` }} />
-        {at('picture-top').length > 0 && <div style={{ position: 'absolute', inset: '0 0 auto 0', height: 420, background: 'linear-gradient(180deg, rgba(0,0,0,0.7), rgba(0,0,0,0))' }} />}
+        {at('picture-top').length > 0 && <div style={{ position: 'absolute', inset: '0 0 auto 0', height: 420 + pad, background: 'linear-gradient(180deg, rgba(0,0,0,0.7), rgba(0,0,0,0))' }} />}
         <Texture theme={t} />
-        <div style={{ position: 'absolute', left: 64, right: 64, top: rankBadge ? 200 : 64, ...textMove('top') }}>
+        <div style={{ position: 'absolute', left: 64, right: 64, top: (rankBadge ? 200 : 64) + pad, ...textMove('top') }}>
           <Stack blocks={at('picture-top')} content={content} theme={t} onPic={false} center={center} />
         </div>
-        <div ref={setTextEl} style={{ position: 'absolute', left: 64, right: 64, bottom: footerH, ...textMove('bottom') }}>
+        <div ref={setTextEl} style={{ position: 'absolute', left: 64, right: 64, bottom: footerH + pad, ...textMove('bottom') }}>
           <Stack blocks={bottom} content={content} theme={t} onPic={false} center={center} />
         </div>
         {rankBadge}
@@ -236,11 +240,11 @@ export function LookFrame({
   const picTop = at('picture-top');
   const picBottom = at('picture-bottom');
   return (
-    <div style={frame}>
-      {src && <img src={src} alt="" style={{ position: 'absolute', inset: -60, width: SLIDE_W + 120, height: SLIDE_H + 120, objectFit: 'cover', filter: `blur(40px) brightness(${Math.max(0.15, 0.5 - darken / 250)}) saturate(1.2)` }} />}
-      <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, ${base}${hex(0.15 * s)} ${100 - 100 * h}%, ${base}${hex(0.6 * s)} ${100 - 50 * h}%, ${base}${hex(0.97 * s)} ${100 - 22 * h}%)` }} />
+    <div data-tall={pad ? '' : undefined} style={frame}>
+      {src && <img src={src} alt="" style={{ position: 'absolute', inset: -60, width: SLIDE_W + 120, height: FH + 120, objectFit: 'cover', filter: `blur(40px) brightness(${Math.max(0.15, 0.5 - darken / 250)}) saturate(1.2)` }} />}
+      <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, ${base}${hex(0.15 * s)} ${up(100 * h)}%, ${base}${hex(0.6 * s)} ${up(50 * h)}%, ${base}${hex(0.97 * s)} ${up(22 * h)}%)` }} />
       <Texture theme={t} />
-      <div style={{ position: 'absolute', top, left: 64, right: 64, bottom: footerH, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 34 }}>
+      <div style={{ position: 'absolute', top: top + pad, left: 64, right: 64, bottom: footerH + pad, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 34 }}>
         <div style={{ position: 'relative', flex: '0 0 auto', width: picW, height: picH, borderRadius: 26, overflow: 'hidden', boxShadow: `0 40px 80px rgba(0,0,0,0.6), 0 0 0 3px ${t.accent}55`, background: '#1e1e24' }}>
           {src ? <img src={src} alt="" style={imgStyle} /> : (
             <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: 40, ...titleStyle(t, 52), background: `linear-gradient(160deg, ${t.accent}55, #111)` }}>{content.title}</div>

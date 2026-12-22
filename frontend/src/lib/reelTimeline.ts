@@ -1,3 +1,5 @@
+import type { Art } from '@/lib/slideArt';
+import type { StoryKind } from '@/lib/reelStory';
 import { useSyncExternalStore } from 'react';
 import { API_BASE } from './api';
 import { playLen, sourceAt, speedParts, type Fx, type Join } from './pro-core';
@@ -50,6 +52,12 @@ export interface Tracks {
   fx?: Record<string, Fx>;
   /** your transitions, by the id of the piece before them */
   joins?: Record<string, Join>;
+  /** what you changed inside a slide (its words, pictures, boxes), by the piece's id */
+  art?: Record<string, Art>;
+  /** a slide or picture that shouldn't fill the screen: 'whole' on a blurred copy, by the piece's id */
+  fits?: Record<string, 'fill' | 'whole'>;
+  /** which kinds of story slides are in it (none = only the story) */
+  kinds?: StoryKind[];
   /** over the whole Reel */
   master?: Fx;
   /** markers you put on the timeline (seconds) */
@@ -79,7 +87,7 @@ export const PLACES: Array<{ id: string; label: string; box: Box; round?: boolea
 export const boxOf = (l: Pick<Layer, 'box' | 'round'>, size: { w: number; h: number }): Box => (l.round ? { ...l.box, h: (l.box.w * size.w) / size.h } : l.box);
 
 export const clipFrom = (x: MediaItem, part?: { start: number; end: number }): MediaClip => ({
-  key: newKey(), ref: x.ref, name: x.name, start: part?.start ?? 0, end: part?.end ?? x.secs, dur: x.secs, hasAudio: x.hasAudio, volume: 1, size: x.from === 'mine' ? 'fill' : '1', duck: true,
+  key: newKey(), ref: x.ref, name: x.name, start: part?.start ?? 0, end: part?.end ?? x.secs, dur: x.secs, hasAudio: x.hasAudio, volume: 1, size: 'fill', duck: true,
 });
 export function layerFrom(x: MediaItem, at: number, part?: { start: number; end: number }): Layer {
   const sound = x.kind === 'sound';
@@ -228,7 +236,8 @@ export function keepDraft(key: string, d: unknown | null) {
   try {
     const all = JSON.parse(localStorage.getItem(DRAFTS) || '{}') as Record<string, { at: number; d: unknown }>;
     if (d === null) delete all[key]; else all[key] = { at: Date.now(), d };
-    // the 15 newest
-    localStorage.setItem(DRAFTS, JSON.stringify(Object.fromEntries(Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, 15))));
+    // the 15 newest; fewer when they don't fit (pictures you put in take room)
+    const list = Object.entries(all).sort((a, b) => b[1].at - a[1].at);
+    for (const n of [15, 5, 1]) try { localStorage.setItem(DRAFTS, JSON.stringify(Object.fromEntries(list.slice(0, n)))); break; } catch { /* try with fewer */ }
   } catch { /* private window: only this time */ }
 }

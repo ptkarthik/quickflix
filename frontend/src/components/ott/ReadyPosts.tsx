@@ -11,7 +11,7 @@ import { CINEMA_DOMAIN, OTT_DOMAIN, PostItem, WORLD_DOMAIN, cinemaPostItem, worl
 import { DEFAULT_CHOICE, ThemeChoice } from '@/lib/themes';
 import { WORLD_LANGS, baseTemplate, buildInLanguages, deskLanguages, langLabel, recountText } from '@/lib/readyPosts';
 import { Desk, Dropped, ReadyInput, ReadyPost, ReadyStatus, buildCinema, buildOtt, buildWorld, cinemaMisfit, keepPeriods, ottMisfit, ottNext, readyApi, readyStage, worldScope, usable, worldMisfit, worldPresetOf } from '@/lib/readyPosts';
-import { MoodAbout, buildMoods, moodCaption, moodIdOf, moodsApi } from '@/lib/moods';
+import { MoodAbout, buildMoods, moodCaption, moodIdOf, moodsApi, ownNotes } from '@/lib/moods';
 import { useStored } from '@/lib/useStored';
 import { SlideBrand } from './OttSlides';
 import { CarouselComposer, CustomSlide, TitleSlideExtras } from './CarouselComposer';
@@ -326,7 +326,7 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
   const [kicker, setKicker] = useState(post.kicker);
   const [heading, setHeading] = useState(post.heading);
   const [sub, setSub] = useState(post.subheading);
-  const [notes, setNotes] = useState<Record<string, string>>(post.notes || {});
+  const [notes, setNotes] = useState<Record<string, string>>(() => ownNotes(post.notes));
   const [cta, setCta] = useState(post.cta || (desk === 'world' ? 'watched' : desk === 'cinema' ? 'book' : 'auto'));
   const [numbered, setNumbered] = useState(post.numbered ?? true);
   const [theme, setTheme] = useState<ThemeChoice>({ ...DEFAULT_CHOICE, base: post.themeBase || 'auto' });
@@ -361,7 +361,7 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
   const items = ids.map(itemOf).filter(Boolean) as PostItem[];
   const loading = desk === 'world' && items.length < ids.length && ids.some(id => !world.has(id));
 
-  // ── weekday mood posts: the poster slide carries only the one-line reason; the story is the next slide ──
+  // ── weekday mood posts: the poster slide carries only your one-line reason, if you type one; the story is the next slide ──
   const moodId = moodIdOf(post.templateId);
   const [about, setAbout] = useState<MoodAbout>({});
   const [moodShow, setMoodShow] = useStored('mood.show', { story: true, critics: true });
@@ -371,9 +371,8 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
     moodsApi.about(desk, moodId, idKey.split(',')).then(a => { if (!stop) setAbout(a); }, () => null);
     return () => { stop = true; };
   }, [desk, moodId, idKey]);
-  /** the app's own line for a title: why it fits the mood, or its award. It stands in the box, so it can be changed or taken out */
+  /** the app's own line for a title: its award, on award lists. It stands in the box, so it can be changed or taken out */
   const autoNote = (id: string): string => {
-    if (moodId) return about[id]?.why || '';
     const w = desk === 'world' && worldPresetOf(post.templateId)?.awards ? world.get(id) : null;
     return w ? awardLabel(w) : '';
   };

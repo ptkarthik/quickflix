@@ -18,7 +18,7 @@ import {
 import { ImageResults, OTT_DOMAIN, PostDomain, PostItem } from '@/lib/postDomain';
 import { CINEMA_CTAS, certRuntime, cinemaDateLine, cinemaSingleCaption, languagesLine, recentDateChange } from '@/lib/cinemaCaptions';
 import { WORLD_CTAS, metaLine as worldMeta, scoreLabel, worldSingleCaption } from '@/lib/world';
-import { PlatformPill, SLIDE_H, SLIDE_W, SlideBrand, TicketBadge } from './OttSlides';
+import { PlatformPill, SLIDE_H, SLIDE_W, SlideBrand, TallCtx, TicketBadge, heightOf } from './OttSlides';
 import { LookContent, LookFrame, LookPanel } from './PostLayout';
 import { PostLook, usePostLook } from '@/lib/postLook';
 import { metaBits } from '@/lib/postMeta';
@@ -41,7 +41,7 @@ import { AiCaptionBar } from './AiCaptionBar';
 
 const PREVIEW_SCALE = 0.42;
 
-type Layout = 'card' | 'full';
+type Layout = 'card' | 'full' | 'fit';
 interface Adjust { zoom: number; x: number; y: number; brightness: number; contrast: number; saturate: number; darken: number }
 const DEFAULT_ADJUST: Adjust = { zoom: 1, x: 50, y: 50, brightness: 100, contrast: 100, saturate: 100, darken: 35 };
 
@@ -316,7 +316,7 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
   const [image, setImage] = useState<string | null>(posterUrl(release.posterPath, 'w780'));
   const [imageLabel, setImageLabel] = useState(release.posterPath ? 'Current poster' : '');
   const [adjust, setAdjust] = useState<Adjust>(DEFAULT_ADJUST);
-  const [layout, setLayout] = useState<Layout>('card');
+  const [layout, setLayout] = useStored<Layout>(`single.picture.${domain.kind}`, 'full');
   // Theme: Auto = from genre + this picture's colours; or any preset / your saved theme.
   const [themeChoice, setThemeChoice] = useStored<ThemeChoice>(`single.theme.${domain.kind}`, DEFAULT_CHOICE);
   const [customThemes, addCustomTheme] = useCustomThemes();
@@ -460,7 +460,7 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
   /** The finished 1080×1350 JPEG — shared by Download and Send to phone. */
   const renderBlob = async (): Promise<Blob> => {
     if (!postRef.current) throw new Error('Preview not ready');
-    const opts = { width: SLIDE_W, height: SLIDE_H, pixelRatio: 1, includeQueryParams: true, quality: 0.95 };
+    const opts = { width: SLIDE_W, height: heightOf(postRef.current), pixelRatio: 1, includeQueryParams: true, quality: 0.95 };
     await toJpeg(postRef.current, opts).catch(() => null); // warm-up: first render sometimes drops images
     const dataUrl = await toJpeg(postRef.current, opts);
     return (await fetch(dataUrl)).blob();
@@ -491,13 +491,13 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
     images: [image, release.posterPath], sources: [{ label: displayTitle(release), load: (q?: string) => domain.images(release.id, q) }],
   };
   const renderAll = async (forReel = false): Promise<Blob[]> => {
-    if (!extraSlides || !slidesApi.current) return [await renderBlob()];
     const renderMain = async () => {
       if (!forReel) return renderBlob();
       setMainForReel(true);
       await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 150))));
       try { return await renderBlob(); } finally { setMainForReel(false); }
     };
+    if (!extraSlides || !slidesApi.current) return [await renderMain()];
     return slidesApi.current.render(renderMain, forReel);
   };
 
@@ -609,7 +609,7 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
         </Section>
         <Section title="3 · Edit picture" right={<button onClick={() => setAdjust(DEFAULT_ADJUST)} className="flex items-center gap-1 text-[11px] text-slate-500 hover:text-white"><RotateCcw className="w-3 h-3" /> Reset</button>}>
           <div className="flex rounded-lg bg-slate-950 p-1 border border-slate-800 text-xs">
-            {([['card', 'Poster card'], ['full', 'Full picture']] as const).map(([k, label]) => (
+            {([['full', 'Fill'], ['card', 'Poster'], ['fit', 'Fit whole']] as const).map(([k, label]) => (
               <button key={k} onClick={() => setLayout(k)} className={`flex-1 py-1.5 rounded-md font-medium ${layout === k ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}>{label}</button>
             ))}
           </div>
@@ -770,7 +770,7 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
           <div style={{ transform: `scale(${PREVIEW_SCALE})`, transformOrigin: 'top left' }}>
             <div ref={postRef} style={{ position: 'relative', width: SLIDE_W, height: SLIDE_H }}>
               {!mainForReel && swipePill}
-              {canvas}
+              <TallCtx.Provider value={mainForReel}>{canvas}</TallCtx.Provider>
             </div>
           </div>
         </div>

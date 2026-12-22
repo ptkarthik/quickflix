@@ -49,7 +49,7 @@ export const SECTION_INFO: Record<MoodSection, { label: string; help: string; de
 export const moodIdOf = (templateId: string) => templateId.match(/^mood-([a-z-]+)/)?.[1] || null;
 const THEME: Record<number, string[]> = { 1: ['Warm & desi', 'Festive'], 2: ['Cinematic', 'Cool'], 3: ['Neon', 'Cool'], 4: ['Vintage', 'Black & white'], 5: ['Black & white', 'Cinematic'], 6: ['Festive', 'Neon'], 0: ['Warm & desi', 'Vintage'] };
 
-/** one mood list as a ready-made post (cover, one slide per title with the reason, end slide) */
+/** one mood list as a ready-made post (cover, one slide per title, end slide) */
 export function moodPost(m: MoodList, section: MoodSection, week: string, today = todayIst(), language = ''): ReadyInput {
   const desk = SECTION_INFO[section].desk;
   const titles = m.titles.slice(0, MAX_TITLES);
@@ -63,7 +63,6 @@ export function moodPost(m: MoodList, section: MoodSection, week: string, today 
     kicker: language ? `${m.kicker} · ${langLabel(language)}` : m.kicker, heading, subheading: m.sub,
     style: desk === 'ott' ? 'picks' : desk === 'cinema' ? 'cinema-now' : 'world',
     itemIds: titles.map(t => t.id), preview: titles.map(t => ({ id: t.id, title: t.title, poster: t.posterPath })),
-    notes: Object.fromEntries(titles.map(t => [t.id, t.why])),
     themeBase: themeFor(`${desk}:${templateId}:${periodKey}`, THEME[m.day]), cta: desk === 'cinema' ? 'watch' : 'save', numbered: true,
     // OTT / Cinema lists only hold verified titles; World ones wait for your OK
     status: desk !== 'world' || titles.every(t => t.status === 'APPROVED') ? 'READY' : 'NEEDS_OK',
@@ -99,7 +98,14 @@ export const moodWeek = () => weekStart(todayIst());
 const clip = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 1).replace(/[\s,;:.–—-]+\S*$/, '')}…`);
 const DESK_TAG: Record<Desk, string> = { ott: '#OTTIndia', cinema: '#NowInCinemas', world: '#MovieRecommendation' };
 
-/** the caption of a mood post: each title with its story and why it fits; critics' outlets once, at the end, in one line */
+/**
+ * Your one-line reasons only. Posts saved earlier can still hold the app's own line ("5 reviewers found it haunting"):
+ * that one is left out, on the slide and in the caption.
+ */
+export const ownNotes = (notes?: Record<string, string> | null): Record<string, string> =>
+  Object.fromEntries(Object.entries(notes || {}).filter(([, v]) => !/^(\d+ reviewers|Reviewers) found it /.test(v)));
+
+/** the caption of a mood post: each title with its story and your reason; critics' outlets once, at the end, in one line */
 export function moodCaption(desk: Desk, items: PostItem[], o: {
   kicker: string; heading: string; sub: string; notes: Record<string, string>; about: MoodAbout; story: boolean; critics: boolean; numbered: boolean; cta: string; handle: string; extraTags: string; ai?: AiCaptionCopy | null;
 }) {
@@ -108,7 +114,7 @@ export function moodCaption(desk: Desk, items: PostItem[], o: {
   const lines = items.flatMap((r, i) => {
     const a = o.about[r.id];
     const rating = r.world ? ratingLabel(r.world) : '';
-    const why = (o.notes[r.id] ?? a?.why ?? '').trim();
+    const why = (o.notes[r.id] || '').trim();
     return [
       `${o.numbered ? `${i + 1}.` : '🎬'} ${displayTitle(r)}${r.world?.year ? ` (${r.world.year})` : ''}${rating ? ` — ⭐ ${rating}` : ''}`,
       ...(o.story && a?.story ? [`📖 ${clip(a.story, room)}`] : []),

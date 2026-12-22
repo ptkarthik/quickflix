@@ -302,7 +302,9 @@ export function DayPostMaker({ subject: input, date, handle, onClose }: { subjec
     : subject.type === 'film'
     ? [{ tmdbId: subject.film.tmdbId, kind: subject.film.kind, title: subject.film.title, year: subject.film.year, language: subject.film.language }]
     : subject.person.knownFor.slice(0, 5).map(k => ({ tmdbId: k.tmdbId, kind: k.kind, title: k.title, year: k.year, language: k.language }));
-  const [layout, setLayout] = useState<'full' | 'split'>(subject.type === 'film' ? 'full' : 'split');
+  const [layout, setLayout] = useState<'full' | 'split'>('full');
+  /** drawing it for a Reel: the picture fills the tall screen, the text keeps its place in the middle */
+  const [tall, setTall] = useState(false);
   const [posY, setPosY] = useState(subject.type === 'film' ? 50 : 20);
   const [zoom, setZoom] = useState(1);
   const [bw, setBw] = useState(subject.type === 'death' || (subject.type === 'birth' && !!subject.person.death));
@@ -344,13 +346,22 @@ export function DayPostMaker({ subject: input, date, handle, onClose }: { subjec
     setChecked(v);
   };
 
-  const render = async (): Promise<Blob> => {
+  const render = async (h = H): Promise<Blob> => {
     if (!ref.current) throw new Error('Preview not ready');
-    const opts = { width: W, height: H, pixelRatio: 1, includeQueryParams: true, quality: 0.95 };
+    const opts = { width: W, height: h, pixelRatio: 1, includeQueryParams: true, quality: 0.95 };
     await toJpeg(ref.current, opts).catch(() => null);
     return (await fetch(await toJpeg(ref.current, opts))).blob();
   };
-  const renderAll = async (): Promise<Blob[]> => [await render(), ...(carousel && extraRender.current ? await extraRender.current() : [])];
+  const extras = async () => (carousel && extraRender.current ? extraRender.current() : []);
+  const renderAll = async (): Promise<Blob[]> => [await render(), ...(await extras())];
+  const renderForReel = async (): Promise<Blob[]> => {
+    if (layout !== 'full' || libSpec) return renderAll();
+    setTall(true);
+    await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 150))));
+    let main: Blob;
+    try { main = await render(1920); } finally { setTall(false); }
+    return [main, ...(await extras())];
+  };
   const download = async () => {
     setBusy(true);
     setErr(null);
@@ -380,8 +391,9 @@ export function DayPostMaker({ subject: input, date, handle, onClose }: { subjec
       {show.line && line && <div style={{ fontFamily: theme.bodyFont, fontSize: 30, color: theme.text, opacity: 0.8, maxWidth: 940, lineHeight: 1.3 }}>{line}</div>}
     </div>
   );
+  const pad = tall ? (1920 - H) / 2 : 0;
   const footer = (show.handle || show.date) && (
-    <div style={{ position: 'absolute', left: 48, right: 48, bottom: 36, display: 'flex', justifyContent: 'space-between', fontFamily: theme.bodyFont, fontSize: 28, fontWeight: 700, color: theme.text, opacity: 0.9 }}>
+    <div style={{ position: 'absolute', left: 48, right: 48, bottom: 36 + pad, display: 'flex', justifyContent: 'space-between', fontFamily: theme.bodyFont, fontSize: 28, fontWeight: 700, color: theme.text, opacity: 0.9 }}>
       <span style={{ color: theme.accent }}>{show.handle ? handle : ''}</span>
       <span>{show.date ? fmtDay(date, false).toUpperCase() : ''}</span>
     </div>
@@ -497,13 +509,13 @@ export function DayPostMaker({ subject: input, date, handle, onClose }: { subjec
           <div className="lg:sticky lg:top-4 self-start space-y-2" style={{ width: W * SCALE }}>
             <div style={{ width: W * SCALE, height: H * SCALE }}>
             <div style={{ transform: `scale(${SCALE})`, transformOrigin: 'top left', width: W, height: H }}>
-              <div ref={ref} style={{ width: W, height: H, position: 'relative', overflow: 'hidden', background: frameBackground(theme) }}>
+              <div ref={ref} style={{ width: W, height: H + 2 * pad, position: 'relative', overflow: 'hidden', background: frameBackground(theme) }}>
                 {libSpec && <div style={{ position: 'absolute', inset: 0, zIndex: 50 }}><CoverArt spec={libSpec} domain={DOMAINS.onthisday} c={coverContent} /></div>}
                 {layout === 'full' ? (
                   <>
                     {img && <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}><img src={proxied(img)!} alt="" crossOrigin="anonymous" style={imgStyle} /></div>}
-                    <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, transparent 30%, ${theme.bg[1]}dd 68%, ${theme.bg[1]} 100%)` }} />
-                    <div style={{ position: 'absolute', left: 48, right: 48, bottom: 120 }}>{texts}</div>
+                    <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, transparent ${tall ? 36 : 30}%, ${theme.bg[1]}dd ${tall ? 63 : 68}%, ${theme.bg[1]} ${tall ? 85 : 100}%)` }} />
+                    <div style={{ position: 'absolute', left: 48, right: 48, bottom: 120 + pad }}>{texts}</div>
                   </>
                 ) : (
                   <>
@@ -523,7 +535,7 @@ export function DayPostMaker({ subject: input, date, handle, onClose }: { subjec
         </div>
       </div>
       {libOpen && <CoverPicker domain="onthisday" content={coverContent} current={lib?.spec || null} onPick={c => setLib(c.spec ? c : null)} onClose={() => setLibOpen(false)} />}
-      {reel && <ReelMaker ownCover={ownCover} target={reel ? reel.target : undefined} renderImages={renderAll} caption={caption} slideCount={total} trailerTitles={trailerTitles} title={title} handle={handle} accent={theme.accent} kind={`onthisday-${group ? `group-${group.event}` : subject.type}`} script={scriptSubject} reelCtx={group ? (group.films.length ? { event: 'anniversary', years: group.films.every(f => f.years === group.films[0].years) ? group.films[0].years : null } : { event: group.event === 'death' ? 'remembrance' : 'birthday' }) : subject.type === 'film' ? { event: 'anniversary', years: subject.film.years } : { person: subject.person.name, event: subject.type === 'birth' ? 'birthday' : 'remembrance', years: subject.type === 'birth' ? (subject.person.death ? null : subject.person.age) : subject.person.years }} releaseId={key} slug={title.replace(/[^\w]+/g, '-').toLowerCase()} youtube={{ kind: `onthisday-${subject.type}`, slideTexts: [title], facts: subject.type === 'film' ? [{ text: `${subject.film.title}${subject.film.year ? ` (${subject.film.year})` : ''} released ${subject.film.releaseDate || ''}${subject.film.language ? ` · ${subject.film.language}` : ''}${subject.film.genres ? ` · ${subject.film.genres}` : ''}`, source: 'TMDB', url: `https://www.themoviedb.org/${subject.film.kind}/${subject.film.tmdbId}` }] : [{ text: `${subject.person.name} — born ${subject.person.birth || 'unknown'}${subject.person.death ? `, died ${subject.person.death}` : ''}; ${subject.person.occupations.join(', ')}`, source: 'Wikidata', url: `https://www.wikidata.org/wiki/${subject.person.wikidataId}` }, ...subject.person.knownFor.slice(0, 6).map(k => ({ text: `${subject.person.name} in ${k.title}${k.year ? ` (${k.year})` : ''}`, source: 'TMDB' }))], film: subject.type === 'film' ? { title: subject.film.title, year: subject.film.year ? String(subject.film.year) : null } : null, pictures: [{ slide: 1, status: pictureStatus(img) }, ...shownSlides.map((x, i) => ({ slide: i + 2, status: pictureStatus(x.image || null) }))] }} onClose={() => setReel(false)}
+      {reel && <ReelMaker ownCover={ownCover} target={reel ? reel.target : undefined} renderImages={renderForReel} caption={caption} slideCount={total} trailerTitles={trailerTitles} title={title} handle={handle} accent={theme.accent} kind={`onthisday-${group ? `group-${group.event}` : subject.type}`} script={scriptSubject} reelCtx={group ? (group.films.length ? { event: 'anniversary', years: group.films.every(f => f.years === group.films[0].years) ? group.films[0].years : null } : { event: group.event === 'death' ? 'remembrance' : 'birthday' }) : subject.type === 'film' ? { event: 'anniversary', years: subject.film.years } : { person: subject.person.name, event: subject.type === 'birth' ? 'birthday' : 'remembrance', years: subject.type === 'birth' ? (subject.person.death ? null : subject.person.age) : subject.person.years }} releaseId={key} slug={title.replace(/[^\w]+/g, '-').toLowerCase()} youtube={{ kind: `onthisday-${subject.type}`, slideTexts: [title], facts: subject.type === 'film' ? [{ text: `${subject.film.title}${subject.film.year ? ` (${subject.film.year})` : ''} released ${subject.film.releaseDate || ''}${subject.film.language ? ` · ${subject.film.language}` : ''}${subject.film.genres ? ` · ${subject.film.genres}` : ''}`, source: 'TMDB', url: `https://www.themoviedb.org/${subject.film.kind}/${subject.film.tmdbId}` }] : [{ text: `${subject.person.name} — born ${subject.person.birth || 'unknown'}${subject.person.death ? `, died ${subject.person.death}` : ''}; ${subject.person.occupations.join(', ')}`, source: 'Wikidata', url: `https://www.wikidata.org/wiki/${subject.person.wikidataId}` }, ...subject.person.knownFor.slice(0, 6).map(k => ({ text: `${subject.person.name} in ${k.title}${k.year ? ` (${k.year})` : ''}`, source: 'TMDB' }))], film: subject.type === 'film' ? { title: subject.film.title, year: subject.film.year ? String(subject.film.year) : null } : null, pictures: [{ slide: 1, status: pictureStatus(img) }, ...shownSlides.map((x, i) => ({ slide: i + 2, status: pictureStatus(x.image || null) }))] }} onClose={() => setReel(false)}
         films={group?.films.length ? group.films.map(f => ({ title: f.title, year: f.year ? String(f.year) : undefined, genres: f.genres, date: f.releaseDate, poster: f.posterPath, overview: f.overview, kind: 'world' as const, tmdbId: f.tmdbId, tmdbKind: f.kind, language: f.language }))
           : group ? group.people.flatMap(p => p.knownFor.slice(0, 1)).map(k => ({ title: k.title, year: k.year ? String(k.year) : undefined, poster: k.poster, kind: 'world' as const, tmdbId: k.tmdbId, tmdbKind: k.kind, language: k.language }))
           : subject.type === 'film' ? [{ title: subject.film.title, year: subject.film.year ? String(subject.film.year) : undefined, genres: subject.film.genres, date: subject.film.releaseDate, poster: subject.film.posterPath, kind: 'world', tmdbId: subject.film.tmdbId, tmdbKind: subject.film.kind, language: subject.film.language }]

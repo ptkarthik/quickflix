@@ -81,7 +81,7 @@ export default function LibraryPage() {
         </>
       )}
       {view === 'cut' && <CutStudio id={cutId} onId={keepCut} onKept={reload} onPhone={() => setPhone(true)}
-        reel={{ label: 'Make a Reel', run: async refs => { const media = []; for (const ref of refs) media.push({ ...clipFrom(await call<MediaItem>('/reel-media/use', { body: { ref } })), size: '1' }); setReel({ initial: { media, layers: [] } }); } }} />}
+        reel={{ label: 'Make a Reel', run: async refs => { const media = []; for (const ref of refs) media.push(clipFrom(await call<MediaItem>('/reel-media/use', { body: { ref } }))); setReel({ initial: { media, layers: [] } }); } }} />}
       {view === 'free' && <FreeFinder onAdded={reload} onCut={found => cutFrom({ found })} />}
       {reel && <ReelMaker key={reel.initial ? 'cut' : 'new'} initial={reel.initial} renderImages={async () => []} caption="" slug="library-reel" slideCount={0} slideLabels={[]} films={[]} title="My Reel" kind="library" handle={brand.handle} accent={brand.accent} onClose={() => setReel(null)} />}
       {phone && <PhoneImport onClose={() => setPhone(false)} onAdded={() => { reload(); setView('mine'); }} onCut={name => { setPhone(false); cutOrSay({ phone: name }); }} />}

@@ -12,11 +12,12 @@ import { cinemaLanguages } from '@/lib/cinema';
 import { displayTitle, fmtDate, languageLabel, posterUrl, proxied } from '@/lib/ott';
 import { genreList, lengthLabel, streamingIn } from '@/lib/world';
 import { PostTheme, frameBackground, textureLayers, titleStyle } from '@/lib/themes';
-import { OutroSlide, SLIDE_H, SLIDE_W, SlideBrand } from './OttSlides';
+import { OutroSlide, SLIDE_H, SLIDE_W, SlideBrand, TallCtx, heightOf, useTall } from './OttSlides';
 import { BACKDROPS, OUTRO_DESIGNS, OUTRO_SUBS, outroSubFor, resolveBackdrop, resolveOutro } from './SlideDesigns';
 import { SignatureCard, SignatureFields, useSignature } from './ReelSignature';
 import { hookIdeas, mysteryHooks, reelFilmOf } from '@/lib/reelHooks';
 import { appStory } from '@/lib/reelStory';
+import { useFilmLines } from '@/lib/filmLines';
 
 /* 'why' | 'ratings' | 'review' are older kinds — still drawn if saved, no longer offered. */
 export type InfoKind = 'story' | 'highlights' | 'take' | 'where' | 'text' | 'end' | 'photo' | 'why' | 'ratings' | 'review'
@@ -358,8 +359,9 @@ export function TitleSlides({ domainKind, release, extra, rating, review, image,
             const node = refs.current[id];
             const sl = state.slides.find(x => x.id === id);
             if (!node || (sl && isEmptyInfo(sl))) continue;
-            await toJpeg(node, opts).catch(() => null);
-            out.push(await (await fetch(await toJpeg(node, opts))).blob());
+            const o = { ...opts, height: heightOf(node) };
+            await toJpeg(node, o).catch(() => null);
+            out.push(await (await fetch(await toJpeg(node, o))).blob());
           }
           return out;
         } finally {
@@ -406,7 +408,7 @@ export function TitleSlides({ domainKind, release, extra, rating, review, image,
                       <button onClick={() => setEditing(e => (e === id ? null : id))} className="block text-left">
                         <div style={{ transform: `scale(${S})`, transformOrigin: 'top left', width: SLIDE_W, height: SLIDE_H }}>
                           <div ref={el => { refs.current[id] = el; }}>
-                            <TitleSlideNode slide={s} release={release} rating={rating} image={image} theme={theme} brand={brand} page={pageOf(id)} />
+                            <TallCtx.Provider value={reel}><TitleSlideNode slide={s} release={release} rating={rating} image={image} theme={theme} brand={brand} page={pageOf(id)} /></TallCtx.Provider>
                           </div>
                         </div>
                       </button>
@@ -502,16 +504,18 @@ export function InfoSlideEditor({ slide: s, release, list, rating, domainKind, o
   const stage = slideStage(release);
   const ratingIdeas = Object.values(knownRatings(release, extra)).map(x => x?.chip).filter(Boolean) as string[];
   const film = reelFilmOf({ ...release, originalYear: release.originalYear ?? release.world?.year ?? null, overview: release.world?.overview || release.overview, genres: release.world?.genres || release.genres }, displayTitle(release));
-  const pool = s.kind === 'feel' ? FEEL_IDEAS : s.kind === 'poll' ? [...(release.cinema ? [...CINEMA_POLL[stage], ...CINEMA_POLL_IDEAS] : STAGE_COPY[stage].pollAnswers), ...POLL_IDEAS] : s.kind === 'ratings' ? ratingIdeas
+  /** what critics and viewers say about this very film */
+  const { lines: critic, busy: reading } = useFilmLines([film], s.kind === 'why' || s.kind === 'audience' || s.kind === 'feel');
+  const own = critic[film.title];
+  const pool = s.kind === 'feel' ? [...(own?.feel || []), ...FEEL_IDEAS] : s.kind === 'poll' ? [...(release.cinema ? [...CINEMA_POLL[stage], ...CINEMA_POLL_IDEAS] : STAGE_COPY[stage].pollAnswers), ...POLL_IDEAS] : s.kind === 'ratings' ? ratingIdeas
     : s.kind === 'similar' || s.kind === 'date' || s.kind === 'details' ? [] : [...(reviewLines || []), ...genreIdeas, ...facts];
   const ideas = pool.filter((f, k, a) => a.indexOf(f) === k && !s.bullets.includes(f));
-  /** one-tap lines for the heading / main text of the new kinds */
   const films = list && list.length > 1 ? list.map(x => reelFilmOf(x, displayTitle(x))) : [film];
   const lineIdeas: string[] = s.kind === 'hook' ? [...(s.mystery && films.length === 1 ? mysteryHooks(films) : hookIdeas(films)).map(h => h.text)]
     : s.kind === 'bigscreen' ? BIGSCREEN_IDEAS
     : s.kind === 'verdict' ? (release.cinema ? [ticketVerdict(rating ?? release.myRating), ...TICKET_VERDICTS] : [verdictOf(rating ?? release.myRating), ...VERDICT_CHOICES, ...VERDICTS]).filter((x, i, a) => x && a.indexOf(x) === i)
-      : s.kind === 'why' ? [appStory(film).why]
-        : s.kind === 'audience' ? [appStory(film).audience]
+      : s.kind === 'why' ? [...(own?.why || []), appStory(film).why]
+        : s.kind === 'audience' ? [...(own?.audience || []), appStory(film).audience]
           : s.kind === 'poll' ? [STAGE_COPY[stage].pollBody, 'Comment your answer 👇', 'Comment the number 👇', 'Tell me in the comments 💬'].filter((x, i, a) => a.indexOf(x) === i) : [];
   const lineTarget: 'heading' | 'body' = s.kind === 'hook' ? 'heading' : 'body';
   return (
@@ -552,7 +556,7 @@ export function InfoSlideEditor({ slide: s, release, list, rating, domainKind, o
                 )}
                 {lineIdeas.length > 0 && (
                   <div className="flex flex-wrap gap-1">
-                    <span className="text-slate-500">{lineTarget === 'heading' ? 'Hook ideas:' : 'Ideas:'}</span>
+                    <span className="text-slate-500">{lineTarget === 'heading' ? 'Hook ideas:' : reading ? 'Reading what critics say…' : 'Ideas:'}</span>
                     {lineIdeas.slice(0, 10).map(l => <button key={l} onClick={() => onUpdate(lineTarget === 'heading' ? { heading: s.kind === 'hook' ? l.toUpperCase() : l } : { body: l })} className="rounded-full bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-slate-300">{l}</button>)}
                   </div>
                 )}
@@ -639,6 +643,7 @@ function InfoSlideView({ slide, release, rating, image, theme: t, brand, page }:
   slide: InfoSlide; release: PostItem; rating: number | null; image: string | null; theme: PostTheme; brand: SlideBrand; page: string;
 }) {
   const st = styleOf(slide);
+  const { pad, h: FH } = useTall();
   const photo = slide.kind === 'photo';
   const pic = proxied((photo && slide.image) || image || posterUrl(release.posterPath, 'w780'));
   const thumb = proxied(posterUrl(release.posterPath, 'w342') || image);
@@ -654,23 +659,23 @@ function InfoSlideView({ slide, release, rating, image, theme: t, brand, page }:
   const big = slide.kind === 'verdict' || slide.kind === 'hook';
   const poll = slide.kind === 'poll';
   return (
-    <div style={{ width: SLIDE_W, height: SLIDE_H, position: 'relative', overflow: 'hidden', background: photo ? '#000' : frameBackground(t), color: photo ? '#fff' : t.text, textShadow: photo ? '0 2px 14px rgba(0,0,0,0.7)' : undefined, fontFamily: `${t.bodyFont}, var(--font-tamil)` }}>
+    <div data-tall={pad ? '' : undefined} style={{ width: SLIDE_W, height: FH, position: 'relative', overflow: 'hidden', background: photo ? '#000' : frameBackground(t), color: photo ? '#fff' : t.text, textShadow: photo ? '0 2px 14px rgba(0,0,0,0.7)' : undefined, fontFamily: `${t.bodyFont}, var(--font-tamil)` }}>
       {photo && pic && (
         <>
-          {st.fit === 'fit' && <img src={pic} alt="" style={{ position: 'absolute', inset: -60, width: SLIDE_W + 120, height: SLIDE_H + 120, objectFit: 'cover', filter: 'blur(40px) brightness(0.45)' }} />}
-          <img src={pic} alt="" style={{ position: 'absolute', inset: 0, width: SLIDE_W, height: SLIDE_H, objectFit: st.fit === 'fit' ? 'contain' : 'cover' }} />
+          {st.fit === 'fit' && <img src={pic} alt="" style={{ position: 'absolute', inset: -60, width: SLIDE_W + 120, height: FH + 120, objectFit: 'cover', filter: 'blur(40px) brightness(0.45)' }} />}
+          <img src={pic} alt="" style={{ position: 'absolute', inset: 0, width: SLIDE_W, height: FH, objectFit: st.fit === 'fit' ? 'contain' : 'cover' }} />
           {(st.shade > 0 || text || slide.heading) && (
             <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, rgba(0,0,0,${st.shade / 200}) 0%, rgba(0,0,0,${st.shade / 100}) 45%, rgba(0,0,0,${Math.min(0.85, st.shade / 100 + (text || slide.heading ? 0.45 : 0.15))}) 100%)` }} />
           )}
         </>
       )}
-      {mystery && pic && <img src={pic} alt="" style={{ position: 'absolute', inset: -160, width: SLIDE_W + 320, height: SLIDE_H + 320, objectFit: 'cover', filter: 'blur(70px) brightness(0.3) saturate(1.3)' }} />}
-      {!mystery && !photo && pic && st.bg === 'blur' && <img src={pic} alt="" style={{ position: 'absolute', inset: -60, width: SLIDE_W + 120, height: SLIDE_H + 120, objectFit: 'cover', filter: 'blur(36px) brightness(0.32) saturate(1.2)' }} />}
-      {!mystery && !photo && pic && st.bg === 'clear' && <img src={pic} alt="" style={{ position: 'absolute', inset: 0, width: SLIDE_W, height: SLIDE_H, objectFit: 'cover', filter: 'brightness(0.42)' }} />}
+      {mystery && pic && <img src={pic} alt="" style={{ position: 'absolute', inset: -160, width: SLIDE_W + 320, height: FH + 320, objectFit: 'cover', filter: 'blur(70px) brightness(0.3) saturate(1.3)' }} />}
+      {!mystery && !photo && pic && st.bg === 'blur' && <img src={pic} alt="" style={{ position: 'absolute', inset: -60, width: SLIDE_W + 120, height: FH + 120, objectFit: 'cover', filter: 'blur(36px) brightness(0.32) saturate(1.2)' }} />}
+      {!mystery && !photo && pic && st.bg === 'clear' && <img src={pic} alt="" style={{ position: 'absolute', inset: 0, width: SLIDE_W, height: FH, objectFit: 'cover', filter: 'brightness(0.42)' }} />}
       {!photo && st.bg !== 'plain' && <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, ${t.bg[0]}88, ${t.bg[1]}dd)` }} />}
       {!photo && textureLayers(t).map((s, i) => <div key={i} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', ...s }} />)}
       {st.header && !mystery && (
-        <div style={{ position: 'absolute', left: 72, right: 72, top: 64, display: 'flex', alignItems: 'center', gap: 24, justifyContent: center ? 'center' : 'flex-start' }}>
+        <div style={{ position: 'absolute', left: 72, right: 72, top: 64 + pad, display: 'flex', alignItems: 'center', gap: 24, justifyContent: center ? 'center' : 'flex-start' }}>
           {thumb && <img src={thumb} alt="" style={{ width: 92, height: 138, objectFit: 'cover', borderRadius: 12, boxShadow: '0 10px 30px rgba(0,0,0,0.5)' }} />}
           <div style={{ minWidth: 0 }}>
             <div style={{ ...titleStyle(t, 44), lineHeight: 1.05, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 760 }}>{displayTitle(release)}</div>
@@ -679,7 +684,7 @@ function InfoSlideView({ slide, release, rating, image, theme: t, brand, page }:
         </div>
       )}
       <div style={{
-        position: 'absolute', left: 72, right: 72, top, bottom: 140, display: 'flex', flexDirection: 'column', gap: 34,
+        position: 'absolute', left: 72, right: 72, top: top + pad, bottom: 140 + pad, display: 'flex', flexDirection: 'column', gap: 34,
         justifyContent: st.valign === 'middle' ? 'center' : st.valign === 'bottom' ? 'flex-end' : 'flex-start',
         alignItems: center ? 'center' : 'flex-start', textAlign: center ? 'center' : 'left', transform: st.y ? `translateY(${st.y}px)` : undefined,
       }}>
@@ -717,7 +722,7 @@ function InfoSlideView({ slide, release, rating, image, theme: t, brand, page }:
           </div>
         )}
       </div>
-      <div style={{ position: 'absolute', left: 72, right: 72, bottom: 56, display: 'flex', justifyContent: 'space-between', fontSize: 30, fontWeight: 700 }}>
+      <div style={{ position: 'absolute', left: 72, right: 72, bottom: 56 + pad, display: 'flex', justifyContent: 'space-between', fontSize: 30, fontWeight: 700 }}>
         <span style={{ color: t.accent }}>{brand.handle}</span>
         <span style={{ opacity: 0.6 }}>{page}</span>
       </div>

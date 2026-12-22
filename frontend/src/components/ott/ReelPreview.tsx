@@ -9,6 +9,8 @@ export interface PreviewFrame {
   id?: string;
   secs: number;
   label: string;
+  /** which design it is (a slide that can be opened into its parts) */
+  ak?: string;
   /** a 1080×1920 node (pictures, story slides, cover, ending) */
   node?: React.ReactNode;
   /** its small picture on the timeline (videos) */
@@ -27,12 +29,16 @@ export interface PreviewFrame {
 const W = 1080;
 const H = 1920;
 
-/** A 1080×1350 picture (a post slide / your picture) as the Reel shows it: centred on a blurred copy of itself. */
-export function FitPicture({ src }: { src: string }) {
+/**
+ * A post slide / your picture as the Reel shows it. A tall one fills the screen; a shorter one lies on a blurred copy of
+ * itself. `fill`: covers the screen (its sides are cut). `middle`: only the middle 1080×1350 of a tall slide.
+ */
+export function FitPicture({ src, fill = false, middle = false }: { src: string; fill?: boolean; middle?: boolean }) {
   return (
     <div style={{ width: W, height: H, position: 'relative', overflow: 'hidden', background: '#000' }}>
       <img src={src} alt="" style={{ position: 'absolute', inset: -40, width: W + 80, height: H + 80, objectFit: 'cover', filter: 'blur(30px) brightness(0.8)' }} />
-      <img src={src} alt="" style={{ position: 'absolute', left: 0, top: '50%', width: W, transform: 'translateY(-50%)' }} />
+      {fill ? <img src={src} alt="" style={{ position: 'absolute', inset: 0, width: W, height: H, objectFit: 'cover' }} />
+        : <img src={src} alt="" style={{ position: 'absolute', left: 0, top: '50%', width: W, maxWidth: 'none', transform: 'translateY(-50%)', clipPath: middle ? `inset(${(H - 1350) / 2}px 0)` : undefined }} />}
     </div>
   );
 }

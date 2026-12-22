@@ -79,7 +79,7 @@ export function ReelInspector({ layer, clip, frame, sizes, sizeDefault, card, on
     <>
       {more}
       {name(clip.name)}
-      <span className="shrink-0 tabular-nums text-slate-400">{(frame?.secs ?? clip.end - clip.start).toFixed(1)} s</span>
+      <span className="shrink-0 tabular-nums text-slate-400">{(v => v.toFixed(v < 1 ? 2 : 1))(frame?.secs ?? clip.end - clip.start)} s</span>
       <label className={lab}>Picture <select value={clip.size} onChange={e => { onStart(); onClip({ size: e.target.value }); }} className={sel}>{sizes.map(x => <option key={x.id} value={x.id === 'fit' ? '1' : x.id}>{x.short}</option>)}</select></label>
       {clip.hasAudio ? <>{slider('Volume', clip.volume, 0, 1.5, 0.05, pct(clip.volume), v => onClip({ volume: v }))}{tick('Quieter music', clip.duck, v => onClip({ duck: v }), 'The music gets lower while this plays')}</> : <span className="text-slate-500">no sound</span>}
     </>

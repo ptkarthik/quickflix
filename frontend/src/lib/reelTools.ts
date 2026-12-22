@@ -50,7 +50,7 @@ export function partsOf(fx?: Fx | null): FxPart[] {
   if (fx.grade) out.push({ key: 'grade', label: 'Colour', tab: 'colour', clear: { grade: undefined }, free: { grade: fx.grade } });
   for (const e of fx.effects || []) out.push({ key: `e-${e.id}`, label: label(EFFECT_LIST, e.id), tab: 'effects', clear: { effects: fx.effects!.filter(x => x.id !== e.id) }, free: { effects: [e] } });
   if (fx.move) out.push({ key: 'move', label: label(MOVES, fx.move), tab: 'animate', clear: { move: undefined, moveAmt: undefined }, free: { move: fx.move, moveAmt: fx.moveAmt } });
-  if (fx.keys?.length) out.push({ key: 'keys', label: `${fx.keys.length} keyframes`, tab: 'animate', clear: { keys: undefined } });
+  if (fx.keys?.length) out.push({ key: 'keys', label: fx.keys.length > 1 ? `${fx.keys.length} keyframes` : 'Place', tab: fx.keys.length > 1 ? 'animate' : 'place', clear: { keys: undefined } });
   if (fx.enter) out.push({ key: 'enter', label: `In: ${label(ENTERS, fx.enter)}`, tab: 'animate', clear: { enter: undefined, enterLen: undefined }, side: 'enter', secs: fx.enterLen ?? 0.45 });
   if (fx.leave) out.push({ key: 'leave', label: `Out: ${label(ENTERS, fx.leave)}`, tab: 'animate', clear: { leave: undefined, leaveLen: undefined }, side: 'leave', secs: fx.leaveLen ?? 0.35 });
   if (fx.loop) out.push({ key: 'loop', label: label(LOOPS, fx.loop), tab: 'animate', clear: { loop: undefined } });

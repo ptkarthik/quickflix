@@ -10,8 +10,9 @@ import { LookDefs, TransitionTile } from './ProView';
 import { FONTS } from './ReelStage';
 import { ToolBtn } from './ReelTool';
 import type { TextDesign, Tool } from '@/lib/reelTools';
+import { placeOf, placed } from '@/lib/slideArt';
 
-export type ProTab = 'transition' | 'looks' | 'colour' | 'effects' | 'speed' | 'animate' | 'cutout' | 'sound' | 'text';
+export type ProTab = 'parts' | 'place' | 'transition' | 'looks' | 'colour' | 'effects' | 'speed' | 'animate' | 'cutout' | 'sound' | 'text';
 export interface Lut { id: string; name: string; matrix: number[] }
 /** What the panel changes: a transition, a piece of the main track, something on top, or the whole Reel. */
 export interface ProTarget {
@@ -26,31 +27,33 @@ export interface ProTarget {
   /** its file and the part of it (to listen to it, to write its captions) */
   src?: { ref: string; start: number; end: number };
   join?: Join; maxJoin?: number; afterId?: string;
+  /** a slide: its texts and pictures can be changed one by one */
+  opens?: boolean;
   /** pictures of the two pieces around a transition / of the piece */
   a?: string; b?: string;
 }
 
-const TAB_NAMES: Record<ProTab, string> = { transition: 'Transitions', looks: 'Looks', colour: 'Colour', effects: 'Effects', speed: 'Speed', animate: 'Move', cutout: 'Cut-out & blend', sound: 'Sound', text: 'Text' };
+const TAB_NAMES: Record<ProTab, string> = { parts: 'Words & pictures', place: 'Place & size', transition: 'Transitions', looks: 'Looks', colour: 'Colour', effects: 'Effects', speed: 'Speed', animate: 'Move', cutout: 'Cut-out & blend', sound: 'Sound', text: 'Text' };
 export function proTabs(t: ProTarget): ProTab[] {
   if (t.kind === 'join') return ['transition'];
   if (t.kind === 'reel') return [...(t.afterId ? ['transition' as const] : []), 'looks', 'colour', 'effects', 'animate', 'text'];
-  if (t.kind === 'piece') return ['looks', 'colour', 'effects', ...(t.isVideo ? ['speed' as const] : []), 'animate', ...(t.hasAudio ? ['sound' as const] : []), ...(t.afterId ? ['transition' as const] : [])];
+  if (t.kind === 'piece') return [...(t.opens ? ['parts' as const] : []), 'place', 'looks', 'colour', 'effects', ...(t.isVideo ? ['speed' as const] : []), 'animate', ...(t.hasAudio ? ['sound' as const] : []), ...(t.afterId ? ['transition' as const] : [])];
   if (t.kind === 'card') return ['looks', 'colour', 'effects', 'animate'];
   const l = t.layer!;
   if (l.kind === 'sound') return ['sound'];
-  if (l.kind === 'text') return ['text', 'animate', 'cutout'];
+  if (l.kind === 'text') return ['text', 'place', 'animate', 'cutout'];
   if (l.kind === 'adjust') return ['looks', 'colour', 'effects', 'animate'];
-  return ['looks', 'colour', 'effects', ...(l.kind === 'video' ? ['speed' as const] : []), 'animate', 'cutout', ...(l.hasAudio ? ['sound' as const] : [])];
+  return ['place', 'looks', 'colour', 'effects', ...(l.kind === 'video' ? ['speed' as const] : []), 'animate', 'cutout', ...(l.hasAudio ? ['sound' as const] : [])];
 }
 
-const head = 'text-[11px] font-semibold text-slate-400';
-const sel = 'h-7 rounded-md border border-slate-700 bg-slate-950 px-1.5 text-xs text-slate-100';
-const btn = 'flex h-7 items-center gap-1 rounded-md bg-slate-800 px-2 font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40';
+export const head = 'text-[11px] font-semibold text-slate-400';
+export const sel = 'h-7 rounded-md border border-slate-700 bg-slate-950 px-1.5 text-xs text-slate-100';
+export const btn = 'flex h-7 items-center gap-1 rounded-md bg-slate-800 px-2 font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40';
 const tile = (on: boolean) => `overflow-hidden rounded-md border text-left text-[11px] ${on ? 'border-pink-500 bg-pink-600/20 text-white' : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'}`;
-const pill = (on: boolean) => `h-7 rounded-md px-2.5 text-xs ${on ? 'bg-pink-600 font-semibold text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`;
+export const pill = (on: boolean) => `h-7 rounded-md px-2.5 text-xs ${on ? 'bg-pink-600 font-semibold text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`;
 const groups = <T extends { group: string }>(l: T[]) => [...new Set(l.map(x => x.group))].map(g => ({ g, items: l.filter(x => x.group === g) }));
 
-function Slide({ label, value, min, max, step = 1, unit = '', zero, onStart, onChange }: { label: string; value: number; min: number; max: number; step?: number; unit?: string; /** double click puts this back */ zero?: number; onStart: () => void; onChange: (v: number) => void }) {
+export function Slide({ label, value, min, max, step = 1, unit = '', zero, onStart, onChange }: { label: string; value: number; min: number; max: number; step?: number; unit?: string; /** double click puts this back */ zero?: number; onStart: () => void; onChange: (v: number) => void }) {
   const shown = step < 1 ? value.toFixed(step < 0.1 ? 2 : 1) : String(Math.round(value));
   return (
     <label className="grid grid-cols-[84px_1fr_48px] items-center gap-2" onDoubleClick={() => { if (zero !== undefined) { onStart(); onChange(zero); } }} title={zero !== undefined ? 'Double-click to reset' : undefined}>
@@ -60,7 +63,7 @@ function Slide({ label, value, min, max, step = 1, unit = '', zero, onStart, onC
     </label>
   );
 }
-function Colour({ label, value, onStart, onChange }: { label: string; value: string; onStart: () => void; onChange: (v: string) => void }) {
+export function Colour({ label, value, onStart, onChange }: { label: string; value: string; onStart: () => void; onChange: (v: string) => void }) {
   return <label className="flex items-center gap-1.5"><input type="color" aria-label={label} value={value} onPointerDown={onStart} onChange={e => onChange(e.target.value)} className="h-7 w-8 cursor-pointer rounded border border-slate-700 bg-transparent" /> {label}</label>;
 }
 
@@ -94,7 +97,13 @@ function Designs({ onPick }: { onPick: (d: TextDesign, name: string) => void }) 
   );
 }
 /** Everything an editing program has for one block, next to the timeline. */
-export function ReelPro({ target, tab, onTab, clock, luts, onLut, beatsState, onStart, onFx, onLayer, onJoin, onJoinAll, onCopy, onPaste, onAll, onFreeze, onDetach, onTrimTo, onWhole, onCaptions, onPasteCaptions, onBeats, onCutToBeats, onAddText, onFollow }: {
+export function ReelPro({ fit, target, tab, onTab, clock, luts, onLut, beatsState, onStart, onFx, onLayer, onJoin, onJoinAll, onCopy, onPaste, onAll, onFreeze, onDetach, onTrimTo, onWhole, onCaptions, onPasteCaptions, onBeats, onCutToBeats, onAddText, onFollow, partsView, onSecs }: {
+  /** fill the screen or fit whole (slides, pictures, clips, shots) */
+  fit?: PieceFit | null;
+  /** the parts of the clicked slide */
+  partsView?: React.ReactNode;
+  /** how long a picture shows */
+  onSecs?: ((v: number) => void) | null;
   /** text: it moves along with the person in the video under it */
   onFollow?: (() => Promise<string>) | null;
   target: ProTarget;
@@ -147,7 +156,9 @@ export function ReelPro({ target, tab, onTab, clock, luts, onLut, beatsState, on
           {tabs.map(t => <button key={t} role="tab" aria-selected={now === t} onClick={() => onTab(t)} className={pill(now === t)}>{t === 'transition' && target.kind === 'piece' ? 'Transition after' : TAB_NAMES[t]}</button>)}
         </div>
       )}
-      <p className="mb-2 text-slate-400">{now === 'colour' ? 'Move a slider: the preview follows.' : <>Point at anything to see it in the preview. Click to use it {now === 'transition' ? (target.kind === 'reel' ? 'where the white line is nearest' : 'here') : target.kind === 'reel' ? 'on the whole Reel' : 'on this block'}, or drag it onto the timeline.</>}</p>
+      {now === 'parts' && partsView}
+      {now === 'place' && <Place fit={fit} t={target} clock={clock} set={set} onStart={onStart} onFx={onFx} onLayer={onLayer} onSecs={onSecs} />}
+      {now !== 'parts' && now !== 'place' && <p className="mb-2 text-slate-400">{now === 'colour' ? 'Move a slider: the preview follows.' : <>Point at anything to see it in the preview. Click to use it {now === 'transition' ? (target.kind === 'reel' ? 'where the white line is nearest' : 'here') : target.kind === 'reel' ? 'on the whole Reel' : 'on this block'}, or drag it onto the timeline.</>}</p>}
       {now === 'transition' && <Transitions t={target} onStart={onStart} onJoin={onJoin} onJoinAll={onJoinAll} />}
       {now === 'looks' && <Looks t={target} luts={luts} onLut={onLut} set={set} onStart={onStart} onFx={onFx} />}
       {now === 'colour' && <ColourTools fx={fx} set={set} onStart={onStart} onFx={onFx} target={target} clock={clock} />}
@@ -432,6 +443,44 @@ function Speed({ t, set, onStart, onFx, onFreeze, onTrimTo }: { t: ProTarget; se
 }
 
 const REST = { x: 0, y: 0, s: 1, r: 0, o: 1 };
+/** Where a block sits in the picture. Also by dragging it in the preview. */
+/** the picture fills the screen, or lies whole on a blurred copy of itself ('' = another size) */
+export interface PieceFit { now: 'fill' | 'whole' | ''; set: (v: 'fill' | 'whole', all: boolean) => void }
+function Place({ fit, t, clock, set, onStart, onFx, onLayer, onSecs }: { fit?: PieceFit | null; t: ProTarget; clock: Clock; set: (p: Partial<Fx>) => void; onStart: () => void; onFx: (p: Partial<Fx>) => void; onLayer: (p: Partial<Layer>) => void; onSecs?: ((v: number) => void) | null }) {
+  const fx = t.fx || {};
+  const at = useClock(clock, c => Math.round(Math.max(0, Math.min(t.len, c.t - t.at)) * 20) / 20);
+  const p = placeOf(fx, at, t.len);
+  const put = (c: Partial<typeof REST>) => onFx(placed(fx, at, t.len, c));
+  const box = t.layer && t.layer.kind !== 'text' ? t.layer.box : null;
+  return (
+    <div className="space-y-4">
+      {fit && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 font-semibold text-slate-200">Picture</span>
+          <button aria-pressed={fit.now === 'fill'} onClick={() => fit.set('fill', false)} className={pill(fit.now === 'fill')}>Fill the screen</button>
+          <button aria-pressed={fit.now === 'whole'} onClick={() => fit.set('whole', false)} className={pill(fit.now === 'whole')} title="Nothing cut off, on a blurred copy of itself">Fit whole</button>
+          {fit.now && <button onClick={() => fit.set(fit.now as 'fill' | 'whole', true)} className={btn} title="Slides, your pictures, clips and trailer shots">Same for the whole Reel</button>}
+        </div>
+      )}
+      <p className="text-slate-400">Or do it in the preview: drag it to move it, drag the corner to resize it, drag the round handle to turn it.{(fx.keys?.length || 0) > 1 && ' It moves between keyframes, so this changes it at the white line.'}</p>
+      <div className="grid gap-x-8 gap-y-1.5 lg:grid-cols-2">
+        <Slide label="Left / right" value={p.x * 100} min={-100} max={100} unit="%" zero={0} onStart={onStart} onChange={v => put({ x: v / 100 })} />
+        <Slide label="Up / down" value={p.y * 100} min={-100} max={100} unit="%" zero={0} onStart={onStart} onChange={v => put({ y: v / 100 })} />
+        <Slide label="Size" value={p.s * 100} min={10} max={400} unit="%" zero={100} onStart={onStart} onChange={v => put({ s: v / 100 })} />
+        <Slide label="Turn" value={p.r} min={-180} max={180} unit="°" zero={0} onStart={onStart} onChange={v => put({ r: v })} />
+        <Slide label="Visible" value={p.o * 100} min={0} max={100} unit="%" zero={100} onStart={onStart} onChange={v => put({ o: v / 100 })} />
+        {onSecs && <Slide label="On screen" value={t.len} min={0.1} max={15} step={0.1} unit=" s" onStart={onStart} onChange={onSecs} />}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button onClick={() => { onStart(); put({ x: 0, y: 0 }); if (box) onLayer({ box: { ...box, x: (1 - box.w) / 2, y: (1 - box.h) / 2 } }); }} className={btn}>In the middle</button>
+        {([['Left', { x: -0.25 }], ['Right', { x: 0.25 }], ['Top', { y: -0.25 }], ['Bottom', { y: 0.25 }]] as const).map(([l, c]) => <button key={l} onClick={() => { onStart(); put(c); }} className={btn}>{l}</button>)}
+        <button onClick={() => set({ flipH: !fx.flipH || undefined })} className={pill(!!fx.flipH)}>Flip sideways</button>
+        <button onClick={() => set({ flipV: !fx.flipV || undefined })} className={pill(!!fx.flipV)}>Upside down</button>
+        <button onClick={() => set({ keys: undefined, flipH: undefined, flipV: undefined })} className={btn}><RotateCcw className="h-3.5 w-3.5" /> As it was</button>
+      </div>
+    </div>
+  );
+}
 function Animate({ t, clock, set, onStart, onFx, onFollow }: { t: ProTarget; clock: Clock; set: (p: Partial<Fx>) => void; onStart: () => void; onFx: (p: Partial<Fx>) => void; onFollow?: (() => Promise<string>) | null }) {
   const [follow, setFollow] = useState<{ busy: boolean; msg: string }>({ busy: false, msg: '' });
   const fx = t.fx || {};

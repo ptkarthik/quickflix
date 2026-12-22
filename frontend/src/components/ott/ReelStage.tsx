@@ -4,6 +4,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BLENDS, shapeCss, sourceAt, type Fx, type Join } from '@/lib/pro-core';
 import { boxOf, itemThumb, layerSource, mediaUrl, textStates, useClock, type Clock, type Layer, type TextState } from '@/lib/reelTimeline';
 import { FxWrap, transitionView } from './ProView';
+import { opened, partAt, type Art, type OpenSlide, type Part } from '@/lib/slideArt';
 import { Scaled, Shot, type FrameSize, type PreviewFrame } from './ReelPreview';
 
 /** A piece of the main track with the time it starts, its looks and the transition after it. */
@@ -50,10 +51,74 @@ export function TextCard({ l, size, accent, state }: { l: Layer; size: FrameSize
   );
 }
 
+/** What is dragged in the preview: a part of the slide, the whole block, or something on top. */
+export type Hold = 'part' | 'piece' | 'layer';
+export type Pull = { how: 'move'; /** of the picture's width and height */ x: number; y: number } | { how: 'size'; k: number } | { how: 'turn'; deg: number };
+
+function Knob({ how, onHold, onPull }: { how: 'size' | 'turn'; onHold: () => void; onPull: (p: Pull) => void }) {
+  const from = useRef<{ x: number; y: number; d: number; a: number } | null>(null);
+  return (
+    <span role="button" aria-label={how === 'size' ? 'Resize' : 'Turn'} title={how === 'size' ? 'Drag to resize' : 'Drag to turn'}
+      className={`pointer-events-auto absolute h-4 w-4 touch-none border-2 border-pink-500 bg-white ${how === 'size' ? '-bottom-0.5 -right-0.5 group-data-[small]/h:-bottom-3 group-data-[small]/h:-right-3 cursor-nwse-resize rounded-sm' : 'left-1/2 top-1 -translate-x-1/2 group-data-[small]/h:-top-6 cursor-grab rounded-full'}`}
+      onPointerDown={e => {
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        const r = e.currentTarget.parentElement!.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+        from.current = { x, y, d: Math.max(6, Math.hypot(e.clientX - x, e.clientY - y)), a: Math.atan2(e.clientY - y, e.clientX - x) };
+        onHold();
+      }}
+      onPointerMove={e => {
+        const f = from.current;
+        if (!f) return;
+        if (how === 'size') { onPull({ how, k: Math.hypot(e.clientX - f.x, e.clientY - f.y) / f.d }); return; }
+        let g = ((Math.atan2(e.clientY - f.y, e.clientX - f.x) - f.a) * 180) / Math.PI;
+        if (g > 180) g -= 360;
+        if (g < -180) g += 360;
+        onPull({ how, deg: g });
+      }}
+      onPointerUp={() => { from.current = null; }} />
+  );
+}
+
+/** The frame around what is selected, with a corner to resize it and a round handle to turn it. */
+function Handles({ find, box, onPull, onHold }: { find: () => Element | null | undefined; box: React.RefObject<HTMLDivElement | null>; onHold: () => void; onPull: (p: Pull) => void }) {
+  const me = useRef<HTMLDivElement>(null);
+  const look = useRef(find);
+  useEffect(() => { look.current = find; });
+  useEffect(() => {
+    let id = 0;
+    const go = () => {
+      id = requestAnimationFrame(go);
+      const el = look.current(), b = box.current, m = me.current;
+      if (!m || !b) return;
+      if (!el) { m.style.display = 'none'; return; }
+      const r = el.getBoundingClientRect(), o = b.getBoundingClientRect();
+      const l = Math.max(1, r.left - o.left), t = Math.max(1, r.top - o.top), x = Math.min(o.width - 1, r.right - o.left), y = Math.min(o.height - 1, r.bottom - o.top);
+      m.toggleAttribute('data-small', y - t < 90 && t > 26 && x < o.width - 14);
+      Object.assign(m.style, { display: 'block', left: `${l}px`, top: `${t}px`, width: `${Math.max(8, x - l)}px`, height: `${Math.max(8, y - t)}px` });
+    };
+    go();
+    return () => cancelAnimationFrame(id);
+  }, [box]);
+  return (
+    <div ref={me} data-handles style={{ position: 'absolute', display: 'none' }} className="group/h pointer-events-none z-[8] rounded-sm ring-2 ring-pink-500">
+      <Knob how="size" onHold={onHold} onPull={onPull} />
+      <Knob how="turn" onHold={onHold} onPull={onPull} />
+    </div>
+  );
+}
+
 const activeLayers = (layers: Layer[], t: number) => layers.filter(l => !l.off && t >= l.at - 0.01 && t < l.at + l.len);
 
 /** The Reel as it will play, at the white line: the main track, what lies on top, the sounds and the music. */
-export function ReelStage({ clock, frames, overs, layers, master, luts, size, accent, music, guide, selected, onSelect, onBox, onBoxStart, empty }: {
+export function ReelStage({ clock, frames, overs, layers, master, luts, size, accent, music, guide, selected, onSelect, onBox, onBoxStart, empty, part, art, onPick, onHold, onPull }: {
+  /** the chosen part of the selected slide, and that slide's changes */
+  part: string | null;
+  art?: Art;
+  onPick: (p: Part | null) => void;
+  /** a drag begins / goes on */
+  onHold: (w: Hold, key?: string) => void;
+  onPull: (p: Pull) => void;
   clock: Clock;
   frames: Placed[];
   overs: Over[];
@@ -111,12 +176,12 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
     const bd = l.fx?.border && !l.fx.chroma && l.kind === 'video' ? (l.fx.border * w) / 1080 : 0;
     return (
       <div key={l.id} onClick={e => e.stopPropagation()}
-        onPointerDown={e => { e.stopPropagation(); onSelect(l.id); onBoxStart(); e.currentTarget.setPointerCapture(e.pointerId); drag.current = { id: l.id, x: e.clientX, y: e.clientY, bx: l.box.x, by: l.box.y }; }}
-        onPointerMove={e => { const d = drag.current; if (d?.id === l.id) onBox(l.id, whole ? 0 : d.bx + (e.clientX - d.x) / w, d.by + (e.clientY - d.y) / h); }}
+        onPointerDown={e => { e.stopPropagation(); onSelect(l.id); if (whole) onHold('layer', l.id); else onBoxStart(); e.currentTarget.setPointerCapture(e.pointerId); drag.current = { id: l.id, x: e.clientX, y: e.clientY, bx: l.box.x, by: l.box.y }; }}
+        onPointerMove={e => { const d = drag.current; if (d?.id !== l.id) return; if (whole) { if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 2) onPull({ how: 'move', x: (e.clientX - d.x) / w, y: (e.clientY - d.y) / h }); } else onBox(l.id, d.bx + (e.clientX - d.x) / w, d.by + (e.clientY - d.y) / h); }}
         onPointerUp={() => { drag.current = null; }}
-        title="Drag to move it"
+        title="Drag to move it" data-layer={l.id}
         style={{ position: 'absolute', left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%`, mixBlendMode: BLENDS.find(x => x.id === l.fx?.blend)?.css as React.CSSProperties['mixBlendMode'] }}
-        className={`cursor-move touch-none ${selected === l.id ? 'outline outline-2 outline-pink-500' : ''}`}>
+        className={`cursor-move touch-none `}>
         <FxWrap fx={l.fx} clock={clock} at={l.at} len={l.len} stage={stage} uid={l.id} lut={lutOf(l.fx)} style={whole ? undefined : { clipPath: clip, overflow: 'hidden', background: bd ? l.fx?.borderColor : undefined }}>
           {whole
             ? <div style={{ position: 'absolute', left: 0, top: -b.y * h, width: w, height: h, pointerEvents: 'none' }}><div style={{ transform: `scale(${w / size.w})`, transformOrigin: 'top left', width: size.w, height: size.h }}><TextLive l={l} clock={clock} size={size} accent={accent} /></div></div>
@@ -140,7 +205,7 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
     const timed = v && f.fx && (f.fx.speed || f.fx.ramp || f.fx.reverse || f.fx.still);
     const at = () => sourceAt(v!.start, v!.end, f.fx, Math.max(0, clock.t - f.at));
     return (
-      <Joining key={f.key} clock={clock} f={f} before={frames[k - 1]} next={frames[k + 1]} shown={now}>
+      <Joining key={f.key} cur={k === i} clock={clock} f={f} before={frames[k - 1]} next={frames[k + 1]} shown={now}>
         <FxWrap fx={f.fx} clock={clock} at={f.at} len={f.secs} stage={stage} uid={`p${f.key.replace(/[^\w-]/g, '')}`} lut={lutOf(f.fx)}>
           {v
             ? <Shot v={f.fx?.still ? { ...v, still: true } : v} width={w} size={size} blurred playing={now && playing} sync={timed
@@ -159,23 +224,47 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
     else if (on) picture.push(item(l));
   }
 
-  /** the cover or ending on top, else the piece under the white line; once more = nothing selected */
-  const pick = () => {
+  const screen = useRef<HTMLDivElement>(null);
+  const nowEl = () => screen.current?.querySelector('[data-now]') || null;
+  const slideNow = (): OpenSlide | null => { const el = nowEl()?.querySelector('[data-slide]'); return (el && opened.get(el)) || null; };
+  const hold = useRef<{ x: number; y: number; id: number; what: Hold; part: Part | null; moving: boolean } | null>(null);
+  /** a press on the picture: the block under it, or (once it's selected) the part of the slide there; dragging moves it */
+  const press = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    clock.pause();
     const o = overs.filter(x => clock.t >= x.at && clock.t < x.at + x.secs).pop();
-    const id = o?.sel || frames[i]?.sel || null;
-    onSelect(id === selected ? null : id);
+    const f = frames[i];
+    const id = o?.sel || f?.sel || null;
+    if (!id) { onSelect(null); return; }
+    const slide = o ? null : slideNow();
+    const hit = slide ? partAt(slide, e.clientX, e.clientY, art) : null;
+    if (id !== selected) { onSelect(id); if (!hit) return; }
+    if (o || !f?.pid) return;
+    onPick(hit);
+    hold.current = { x: e.clientX, y: e.clientY, id: e.pointerId, what: hit ? 'part' : 'piece', part: hit, moving: false };
+  };
+  const pull = (e: React.PointerEvent) => {
+    const g = hold.current;
+    if (!g) return;
+    const x = e.clientX - g.x, y = e.clientY - g.y;
+    if (!g.moving) { if (Math.hypot(x, y) < 4) return; g.moving = true; e.currentTarget.setPointerCapture(g.id); onHold(g.what, g.part?.key); }
+    onPull({ how: 'move', x: x / w, y: y / h });
   };
   const overNow = overs.find(o => o.sel === selected && onTop.split(' ').includes(o.key));
-  const ring = !!selected && (overNow ? true : !onTop && frames[i]?.sel === selected);
+  const ring = !!selected && !!overNow;
+  const layerOn = layers.find(l => l.id === selected && l.kind !== 'sound' && l.kind !== 'adjust' && live.includes(l.id));
+  const pieceOn = !playing && !onTop && !!frames[i]?.pid && frames[i].sel === selected;
 
   return (
     <div ref={box} className="flex h-full min-h-0 w-full items-center justify-center">
-      <div style={{ width: w, height: h }} className="relative isolate overflow-hidden rounded-lg border border-slate-800 bg-black" onClick={pick} title="Click to select what's on screen">
+      <div ref={screen} style={{ width: w, height: h }} className="relative isolate touch-none overflow-hidden rounded-lg border border-slate-800 bg-black" onPointerDown={press} onPointerMove={pull} onPointerUp={() => { hold.current = null; }} title="Click anything to change it, drag to move it">
         {!frames.length && !layers.length && <div className="flex h-full items-center justify-center px-5 text-center text-xs text-slate-500">{empty}</div>}
         <FxWrap fx={master} clock={clock} at={0} len={Math.max(0.1, total)} stage={stage} uid="master" lut={lutOf(master)}>{picture}</FxWrap>
         {layers.filter(l => l.kind === 'text' && live.includes(l.id)).map(item)}
         {master?.progress && <Progress clock={clock} total={total} color={master.progress} />}
         {overs.filter(o => onTop.split(' ').includes(o.key)).map(o => <div key={o.key} className="pointer-events-none absolute inset-0"><FxWrap fx={o.fx} clock={clock} at={o.at} len={o.secs} stage={stage} uid={o.sel} lut={lutOf(o.fx)}><Scaled width={w} size={size}>{o.node}</Scaled></FxWrap></div>)}
+        {!playing && layerOn && <Handles key={layerOn.id} box={screen} find={() => { const l = screen.current?.querySelector(`[data-layer="${layerOn.id}"]`); return l?.querySelector('[data-text]') || l; }} onHold={() => onHold('layer', layerOn.id)} onPull={onPull} />}
+        {pieceOn && <Handles key={part || 'piece'} box={screen} find={() => (part ? slideNow()?.el(part) : nowEl()?.firstElementChild)} onHold={() => onHold(part ? 'part' : 'piece', part || undefined)} onPull={onPull} />}
         {ring && <div className="pointer-events-none absolute inset-0 z-[5] rounded-lg ring-2 ring-inset ring-pink-500" />}
         {layers.filter(l => live.includes(l.id) && l.kind === 'sound').map(l => <LayerSound key={l.id} l={l} clock={clock} n={n} playing={playing} />)}
         {music && musicOn && <MusicSound {...music} clock={clock} n={n} playing={playing} />}
@@ -192,7 +281,7 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
 }
 
 /** One piece while it comes in over the one before, and while the next one comes in over it. */
-function Joining({ clock, f, before, next, shown, children }: { clock: Clock; f: Placed; before?: Placed; next?: Placed; shown: boolean; children: React.ReactNode }) {
+function Joining({ clock, f, before, next, shown, cur, children }: { cur: boolean; clock: Clock; f: Placed; before?: Placed; next?: Placed; shown: boolean; children: React.ReactNode }) {
   const look = useClock(clock, c => {
     const p1 = before?.join?.d ? (c.t - f.at) / before.join.d : 1;
     if (p1 >= 0 && p1 < 1) { const v = transitionView(before!.join!.type, p1); return JSON.stringify([v.b, v.veil]); }
@@ -202,7 +291,7 @@ function Joining({ clock, f, before, next, shown, children }: { clock: Clock; f:
   const [css, veil] = look ? (JSON.parse(look) as [React.CSSProperties, { c: string; o: number } | undefined]) : [{}, undefined];
   return (
     <>
-      <div className="absolute inset-0 overflow-hidden" style={{ visibility: shown ? 'visible' : 'hidden', ...css }} aria-hidden={!shown}>{children}</div>
+      <div data-now={cur || undefined} className="absolute inset-0 overflow-hidden" style={{ visibility: shown ? 'visible' : 'hidden', ...css }} aria-hidden={!shown}>{children}</div>
       {veil && shown && <div className="pointer-events-none absolute inset-0 z-[3]" style={{ background: veil.c, opacity: veil.o }} />}
     </>
   );

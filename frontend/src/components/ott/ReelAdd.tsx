@@ -1,6 +1,7 @@
 'use client';
-import React from 'react';
+import React, { useState } from 'react';
 import { ArrowLeft, Check, Trash2 } from 'lucide-react';
+import { PeekHover, type Peek } from './Peek';
 
 /** One thing that can go in the Reel. */
 export interface AddItem {
@@ -12,12 +13,16 @@ export interface AddItem {
   now?: string;
   /** put it in (when it isn't yet) and open its settings */
   onOpen: () => void;
+  /** what's inside, shown when you point at it */
+  peek?: Peek[];
   /** take it out again */
   onRemove?: () => void;
 }
 
 /** "Add": everything a Reel can be made of, in one menu. Whatever you pick lands on the same timeline. */
 export function ReelAdd({ groups }: { groups: Array<{ name: string; items: AddItem[] }> }) {
+  const [over, setOver] = useState<{ id: string; at: DOMRect } | null>(null);
+  const shown = over && groups.flatMap(g => g.items).find(x => x.id === over.id);
   return (
     <div className="space-y-4">
       {groups.filter(g => g.items.length).map(g => (
@@ -25,7 +30,7 @@ export function ReelAdd({ groups }: { groups: Array<{ name: string; items: AddIt
           <h4 className="mb-1.5 font-semibold text-slate-400">{g.name}</h4>
           <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))' }}>
             {g.items.map(({ id, Icon, name, hint, now, onOpen, onRemove }) => (
-              <div key={id} data-add={id} className={`flex items-stretch rounded-lg border ${now ? 'border-pink-600/70 bg-pink-950/20' : 'border-slate-700 bg-slate-950/40'}`}>
+              <div key={id} data-add={id} onPointerEnter={e => setOver({ id, at: e.currentTarget.getBoundingClientRect() })} onPointerLeave={() => setOver(null)} className={`flex items-stretch rounded-lg border ${now ? 'border-pink-600/70 bg-pink-950/20' : 'border-slate-700 bg-slate-950/40'}`}>
                 <button onClick={onOpen} className="flex min-w-0 flex-1 items-start gap-2.5 rounded-lg p-2.5 text-left hover:bg-slate-800/70">
                   <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${now ? 'text-pink-400' : 'text-slate-400'}`} />
                   <span className="min-w-0">
@@ -39,6 +44,7 @@ export function ReelAdd({ groups }: { groups: Array<{ name: string; items: AddIt
           </div>
         </section>
       ))}
+      {over && shown?.peek?.length ? <PeekHover items={shown.peek} at={over.at} note={shown.now ? 'Click to see and change each one.' : 'Not in the Reel yet. Click to add.'} /> : null}
     </div>
   );
 }

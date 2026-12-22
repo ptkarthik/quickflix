@@ -42,7 +42,7 @@ export interface PlanInput {
     endSlide: boolean;
   };
   /** story slides per film (title + how many slides), or null when off */
-  story: { films: Array<{ title: string; cards: number }>; secs: number } | null;
+  story: { films: Array<{ title: string; cards: number; /** which slides (each kind has its own fixed number) */ js?: number[] }>; secs: number } | null;
   /** films with trailer shots (label, its post slide, each shot's length), or null when off */
   shots: Array<{ label: string; slide: number; lens: number[] }> | null;
   /** the signature card, or null */
@@ -103,7 +103,7 @@ export function buildPlan(p: PlanInput): PlanItem[] {
     p.story.films.forEach((f, fi) => {
       if (!f.cards) return;
       const key = filmKey(f.title);
-      const add: Card[] = Array.from({ length: f.cards }, (_, j) => ({ pic: { kind: 'story', film: fi, j }, secs: p.story!.secs, film: key }));
+      const add: Card[] = Array.from({ length: f.cards }, (_, j) => ({ pic: { kind: 'story', film: fi, j: f.js?.[j] ?? j }, secs: p.story!.secs, film: key }));
       let at = -1;
       cards.forEach((c, i) => { if (c.film === key) at = i; });
       const pos = at >= 0 ? at + 1 : endAt;

@@ -1,6 +1,6 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- slides are rasterised by html-to-image; next/image would break export */
-import React from 'react';
+import React, { createContext, useContext } from 'react';
 import { OttRelease, displayTitle, fmtDate, languageLabel, platformStyle, posterUrl, proxied, proxiedPoster } from '@/lib/ott';
 import { PostLook, defaultLook, SlideAdjust } from '@/lib/postLook';
 import { LookContent, LookFrame } from './PostLayout';
@@ -11,6 +11,13 @@ import { Backdrop, CoverArgs, coverDesign, outroDesign } from './SlideDesigns';
 
 export const SLIDE_W = 1080;
 export const SLIDE_H = 1350;
+/** In a Reel a slide fills the whole phone screen: the picture grows to 1080×1920, the text keeps its place in the middle 1080×1350 (Instagram's buttons cover the rest). */
+export const TALL_H = 1920;
+export const TallCtx = createContext(false);
+/** how much taller above and below, and the height it makes */
+export const useTall = (can = true) => { const on = useContext(TallCtx) && can; return on ? { pad: (TALL_H - SLIDE_H) / 2, h: TALL_H } : { pad: 0, h: SLIDE_H }; };
+/** the height a drawn slide must be saved with */
+export const heightOf = (el: HTMLElement) => (el.matches('[data-tall]') || el.querySelector('[data-tall]') ? TALL_H : SLIDE_H);
 
 export interface SlideBrand {
   handle: string;
@@ -41,9 +48,9 @@ export function Texture({ theme }: { theme: PostTheme }) {
   );
 }
 
-function Footer({ brand, page, theme }: { brand: SlideBrand; page?: string; theme: PostTheme }) {
+function Footer({ brand, page, theme, up = 0 }: { brand: SlideBrand; page?: string; theme: PostTheme; up?: number }) {
   return (
-    <div style={{ position: 'absolute', left: 64, right: 64, bottom: 48, display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 30, fontWeight: 600, color: 'rgba(255,255,255,0.85)', fontFamily: theme.bodyFont }}>
+    <div style={{ position: 'absolute', left: 64, right: 64, bottom: 48 + up, display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 30, fontWeight: 600, color: 'rgba(255,255,255,0.85)', fontFamily: theme.bodyFont }}>
       <span>{brand.handle}</span>
       {page && <span style={{ color: 'rgba(255,255,255,0.55)', fontWeight: 500 }}>{page}</span>}
     </div>
@@ -220,17 +227,19 @@ export function ImageSlide({
 }) {
   const t = theme ?? brandTheme(brand);
   const url = proxied(src) || '';
+  // a finished design is never cropped
+  const { pad, h } = useTall(!bare);
   return (
-    <div style={frameStyle(t)}>
-      {fit === 'contain' && <img src={url} alt="" style={{ position: 'absolute', inset: -60, width: SLIDE_W + 120, height: SLIDE_H + 120, objectFit: 'cover', filter: 'blur(40px) brightness(0.45)' }} />}
+    <div data-tall={pad ? '' : undefined} style={{ ...frameStyle(t), height: h }}>
+      {fit === 'contain' && <img src={url} alt="" style={{ position: 'absolute', inset: -60, width: SLIDE_W + 120, height: h + 120, objectFit: 'cover', filter: 'blur(40px) brightness(0.45)' }} />}
       <img src={url} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: fit }} />
       {text && (
         <>
           <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, transparent 55%, ${t.bg[1]}eb 90%)` }} />
-          <div style={{ ...(isParagraph(text) ? readableStyle(t, 44) : titleStyle(t, 56)), position: 'absolute', left: 64, right: 64, bottom: bare ? 70 : 120, lineHeight: 1.08, textAlign: 'center' }}>{text}</div>
+          <div style={{ ...(isParagraph(text) ? readableStyle(t, 44) : titleStyle(t, 56)), position: 'absolute', left: 64, right: 64, bottom: (bare ? 70 : 120) + pad, lineHeight: 1.08, textAlign: 'center' }}>{text}</div>
         </>
       )}
-      {!bare && <Footer brand={brand} page={page} theme={t} />}
+      {!bare && <Footer brand={brand} page={page} theme={t} up={pad} />}
     </div>
   );
 }

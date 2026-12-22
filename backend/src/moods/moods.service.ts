@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { PrismaService } from '../prisma/prisma.service';
 import { CriticsService } from '../extras/critics.service';
 import { TrendsService } from '../trends/trends.service';
+import { abroadVoices } from './lines.util';
 import { Agreement, DAY_NAMES, INDIAN, MOODS, Mood, Voice, agreementOf, criticVoices, fitsKind, ratingsAgree, shortStory, weekMix, whyLine } from './moods.util';
 
 const DIR = path.join(process.cwd(), 'data', 'moods');
@@ -181,6 +182,71 @@ export class MoodsService implements OnApplicationBootstrap, OnModuleDestroy {
     }
     this.save();
     if (stale.length) this.logger.log(`[Moods] read reviews of ${this.progress.done} titles in ${Math.round((Date.now() - t0) / 1000)} s`);
+  }
+
+  /** what critics and viewers wrote about these films; the ones not read yet are read now */
+  async voicesOf(films: Array<{ title: string; year: number | null; kind: string; tmdbId?: number; language: string | null }>): Promise<Voice[][]> {
+    const plain = (t: string) => t.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '');
+    const found = await Promise.all(films.map(async f => {
+      let id = f.tmdbId;
+      if (!id) {
+        // only the same film: same title, and the same year when we know it
+        const j = await this.tmdb(`/search/${f.kind === 'tv' ? 'tv' : 'movie'}`, { query: f.title });
+        const hits = ((j?.results || []) as Array<{ id: number; title?: string; name?: string; release_date?: string; first_air_date?: string }>).filter(r => plain(r.title || r.name || '') === plain(f.title) && (!f.year || Math.abs(Number((r.release_date || r.first_air_date || '').slice(0, 4)) - f.year) <= 1));
+        if (hits.length === 1 || (hits.length && f.year)) id = hits[0].id;
+      }
+      if (!id) return null;
+      const key = `${f.kind}:${id}`;
+      const e = this.voices.get(key);
+      if (e && !e.partial) return { f, id, key, done: true };
+      const j = await this.tmdb(`/${f.kind}/${id}`, { append_to_response: 'reviews,external_ids' });
+      const viewers: Voice[] | null = j ? (j.reviews?.results || []).map((r: { author?: string; content?: string }, x: number) => ({ who: `viewer ${r.author || x}`, critic: false, text: String(r.content || '').slice(0, 1500) })) : null;
+      return { f, id, key, done: false, imdb: j?.external_ids?.imdb_id as string | undefined, viewers };
+    }));
+    const todo = found.filter(x => x && !x.done);
+    if (todo.length) {
+      const articles = await this.articles(todo.flatMap(x => (x!.imdb ? [x!.imdb] : [])));
+      await Promise.all(todo.map(async x => {
+        const { f, key, imdb, viewers } = x!;
+        const a = articles?.get(imdb || '');
+        const voices: Voice[] = [...(a ? criticVoices(a.text, f.title) : []), ...(viewers || [])];
+        // newer films: critics in the news as well (old reviews aren't in there)
+        if (voices.filter(v => v.critic).length < 6 && (f.year || 0) >= new Date().getFullYear() - 2) {
+          const c = await this.critics.get('lines', key.replace(':', '-'), { title: f.title, year: f.year, kind: f.kind === 'tv' ? 'tv' : 'movie', language: f.language, wikiTitle: a?.title || null }, false).catch(() => null);
+          for (const r of c?.reviews || []) if (!voices.some(v => v.who.toLowerCase() === r.outlet.toLowerCase())) voices.push({ who: r.outlet, critic: true, text: [r.oneLiner, r.headline].filter(Boolean).join('. ') });
+        }
+        const partial = !articles || !viewers;
+        const old = this.voices.get(key);
+        if (partial && old && old.voices.length >= voices.length) return;
+        this.voices.set(key, { at: Date.now(), url: a?.title ? `https://en.wikipedia.org/wiki/${encodeURIComponent(a.title.replace(/ /g, '_'))}` : null, voices, ...(partial ? { partial: true } : {}) });
+      }));
+      this.save();
+    }
+    return found.map(x => (x && this.voices.get(x.key)?.voices) || []);
+  }
+
+  /** critics quoted in the film's articles in other languages: its own language, then French, German, Spanish and Italian */
+  async abroad(films: Array<{ tmdbId?: number; kind: string; language: string | null }>): Promise<Voice[][]> {
+    const imdb = await Promise.all(films.map(async f => (f.tmdbId ? ((await this.tmdb(`/${f.kind}/${f.tmdbId}`, { append_to_response: 'external_ids' })) as { external_ids?: { imdb_id?: string }; original_language?: string } | null) : null)));
+    const ids = imdb.map(j => (/^tt\d+$/.test(j?.external_ids?.imdb_id || '') ? j!.external_ids!.imdb_id! : ''));
+    const own = [...new Set(imdb.map((j, i) => films[i].language || j?.original_language || ''))].filter(l => /^[a-z]{2}$/.test(l) && !['en', 'fr', 'de', 'es', 'it'].includes(l)).slice(0, 4);
+    const out: Voice[][] = films.map(() => []);
+    if (!ids.some(Boolean)) return out;
+    const langs = [...own, 'fr', 'de', 'es', 'it'];
+    const q = `SELECT ?imdb ?lang ?name WHERE { VALUES ?imdb { ${ids.filter(Boolean).map(x => `"${x}"`).join(' ')} } VALUES (?lang ?site) { ${langs.map(l => `("${l}" <https://${l}.wikipedia.org/>)`).join(' ')} } ?f wdt:P345 ?imdb . ?a schema:about ?f ; schema:isPartOf ?site ; schema:name ?name . }`;
+    const j = await this.json(`https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(q)}`, { ...UA, Accept: 'application/sparql-results+json' });
+    const rows = ((j?.results?.bindings || []) as Array<Record<'imdb' | 'lang' | 'name', { value: string }>>).map(b => ({ imdb: b.imdb.value, lang: b.lang.value, name: b.name.value }));
+    for (const lang of langs) {
+      const mine = rows.filter(r => r.lang === lang);
+      if (!mine.length) continue;
+      const p = await this.json(`https://${lang}.wikipedia.org/w/api.php?${new URLSearchParams({ action: 'query', prop: 'revisions', rvprop: 'content', rvslots: 'main', format: 'json', formatversion: '2', titles: [...new Set(mine.map(r => r.name))].join('|') })}`);
+      for (const pg of (p?.query?.pages || []) as Array<{ title: string; revisions?: Array<{ slots?: { main?: { content?: string } } }> }>) {
+        const text = pg.revisions?.[0]?.slots?.main?.content;
+        mine.filter(r => r.name === pg.title).forEach(r => { if (text) out[ids.indexOf(r.imdb)]?.push(...abroadVoices(text, lang)); });
+      }
+      await sleep(250);
+    }
+    return out;
   }
 
   private save() {

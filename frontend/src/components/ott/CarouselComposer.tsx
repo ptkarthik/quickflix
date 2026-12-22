@@ -15,7 +15,7 @@ import { ExtrasMap, TitleExtra, extrasApi, ratingChips, withOneLiners } from '@/
 import { ExtrasPanel } from './ExtrasPanel';
 import { AiCaptionCopy, displayTitle, languageLabel, posterUrl, proxiedPoster } from '@/lib/ott';
 import type { PostDomain, PostItem } from '@/lib/postDomain';
-import { CoverSlide, ImageSlide, OutroSlide, SLIDE_H, SLIDE_W, SlideBrand, TitleSlide } from './OttSlides';
+import { CoverSlide, ImageSlide, OutroSlide, SLIDE_H, SLIDE_W, SlideBrand, TallCtx, TitleSlide, heightOf } from './OttSlides';
 import { InstagramPublish } from './InstagramPublish';
 import { HashtagChips } from './HashtagChips';
 import { ReelMaker, musicMoodFor } from './ReelMaker';
@@ -146,7 +146,8 @@ export function CarouselComposer({
   const setThemeChoice = (t: ThemeChoice) => (onTheme ? onTheme(t) : setStoredTheme(t));
   /** Per-slide theme override: slide key → theme base id ('auto' | preset | custom). */
   const [slideThemes, setSlideThemes] = useStored<Record<string, string>>(`carousel.slideThemes.${domain.kind}`, {}, titleKeysOnly);
-  /** Per-slide picture fit for title slides: poster card (default) / fill the slide / fit the whole picture. */
+  /** The picture on every title slide: fills the slide (default) / poster card / the whole picture; and slides with their own choice. */
+  const [allFit, setAllFit] = useStored<'card' | 'full' | 'fit'>(`carousel.fitAll.${domain.kind}`, 'full');
   const [slideFit, setSlideFit] = useStored<Record<string, 'card' | 'full' | 'fit'>>(`carousel.fit.${domain.kind}`, {}, titleKeysOnly);
   /** Per-slide fine-tuning + optional own layout (what's shown / where) for one slide. */
   const [slideAdjust, setSlideAdjust] = useState<Record<string, SlideAdjust>>({});
@@ -423,7 +424,7 @@ export function CarouselComposer({
   const outroNode = (id: string) => <OutroSlide design={id} backdrop={outroBg} sub={outroSub} brand={brand} line={endLine} theme={themeOf('outro')} />;
 
   // Reels reuse these slides, but "Swipe for all N →", page numbers (2/5) and "swipe" wording are carousel-only.
-  const slideViews: SlideView[] = keys.map((k, i) => {
+  const slideList: SlideView[] = keys.map((k, i) => {
     // Worked out from the current order every render, so moving / adding / removing slides renumbers at once.
     const titleKeys = keys.filter(x => x.startsWith('t:'));
     const page = reelMode || pageMode === 'off' ? ''
@@ -451,9 +452,12 @@ export function CarouselComposer({
     const chips = ratingChips(r, extras[r.id]);
     return {
       key: k, kind: 'title', label: displayTitle(r),
-      node: <TitleSlide item={withPicture(r)} brand={brand} page={page} theme={theme} {...props} oneLiner={extras[r.id]?.oneLiner} ratingChips={chips.length ? chips : undefined} look={slideLooks[k] || look} layout={slideFit[k] || 'card'} adjust={slideAdjust[k]} />,
+      node: <TitleSlide item={withPicture(r)} brand={brand} page={page} theme={theme} {...props} oneLiner={extras[r.id]?.oneLiner} ratingChips={chips.length ? chips : undefined} look={slideLooks[k] || look} layout={slideFit[k] || allFit} adjust={slideAdjust[k]} />,
     };
   });
+
+  /** in a Reel the pictures fill the tall screen */
+  const slideViews = slideList.map(v => ({ ...v, node: <TallCtx.Provider value={reelMode}>{v.node}</TallCtx.Provider> }));
 
   const renderOpts = { width: SLIDE_W, height: SLIDE_H, pixelRatio: 1, includeQueryParams: true };
   /** All slides as JPEG blobs, in order (for one-click posting). */
@@ -463,7 +467,7 @@ export function CarouselComposer({
     const nodes = slideRefs.current.slice(0, totalSlides).filter((n, i) => n && !skip.has(i)) as HTMLDivElement[];
     if (nodes[0]) await toJpeg(nodes[0], renderOpts).catch(() => null); // warm-up
     const out: Blob[] = [];
-    for (const n of nodes) out.push(await (await fetch(await toJpeg(n, { ...renderOpts, quality: 0.95 }))).blob());
+    for (const n of nodes) out.push(await (await fetch(await toJpeg(n, { ...renderOpts, height: heightOf(n), quality: 0.95 }))).blob());
     return out;
   };
 
@@ -577,6 +581,13 @@ export function CarouselComposer({
           <label className={`flex items-center gap-1.5 text-xs ${storyFits ? 'text-slate-300' : 'text-slate-500'}`} title={storyFits ? 'Each title’s story on its own slide, right after its poster' : `Instagram allows ${MAX_SLIDES} slides — story slides fit up to ${MAX_WITH_STORY} titles`}>
             <input type="checkbox" checked={storyOn} disabled={!storyFits} onChange={e => setStoryWanted(e.target.checked)} /> Story as next slide{storyFits ? '' : ` (up to ${MAX_WITH_STORY} titles)`}
           </label>
+          <label className="flex items-center gap-1.5 text-xs text-slate-400" title="The picture on every title slide (you can still change one slide below it)">Pictures
+            <select value={allFit} onChange={e => { setAllFit(e.target.value as typeof allFit); setSlideFit({}); }} className="rounded-md bg-slate-950 border border-slate-700 px-2 py-1 text-xs text-slate-200">
+              <option value="full">Fill the slide</option>
+              <option value="card">Poster in a frame</option>
+              <option value="fit">Fit whole</option>
+            </select>
+          </label>
           <label className="flex items-center gap-1.5 text-xs text-slate-400">Page numbers
             <select value={pageMode} onChange={e => changePageMode(e.target.value as 'titles' | 'all' | 'off')} className="rounded-md bg-slate-950 border border-slate-700 px-2 py-1 text-xs text-slate-200">
               <option value="titles">Titles only (1/{slideItems.length || 'n'}) — matches ranks</option>
@@ -618,10 +629,10 @@ export function CarouselComposer({
                 <div className="space-y-1" style={{ width: SLIDE_W * PREVIEW_SCALE }}>
                   {themeSelect}
                   <div className="flex gap-1 text-[11px]">
-                    {([['card', 'Poster'], ['full', 'Fill'], ['fit', 'Fit whole']] as const).map(([f, label]) => (
+                    {([['full', 'Fill'], ['card', 'Poster'], ['fit', 'Fit whole']] as const).map(([f, label]) => (
                       <button key={f} onClick={() => setSlideFit(m => ({ ...m, [s.key]: f }))}
                         title={f === 'card' ? 'Poster in a frame' : f === 'full' ? 'Picture fills the whole slide (edges cropped)' : 'Whole picture, nothing cropped (blurred edges)'}
-                        className={`flex-1 rounded px-1.5 py-0.5 ${(slideFit[s.key] || 'card') === f ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'}`}>{label}</button>
+                        className={`flex-1 rounded px-1.5 py-0.5 ${(slideFit[s.key] || allFit) === f ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'}`}>{label}</button>
                     ))}
                   </div>
                   <button onClick={() => setAdjustFor(a => (a === s.key ? null : s.key))}
@@ -755,7 +766,7 @@ export function CarouselComposer({
           const view = slideViews.find(v => v.key === adjustFor);
           if (!view) return null;
           const a = slideAdjust[adjustFor] || DEFAULT_ADJUST;
-          const fit = slideFit[adjustFor] || 'card';
+          const fit = slideFit[adjustFor] || allFit;
           const titleKeys = slideViews.filter(v => v.kind === 'title').map(v => v.key);
           const slider = (label: string, k: keyof SlideAdjust, min: number, max: number, step: number, fmt: (v: number) => string) => (
             <label className="grid grid-cols-[92px_1fr_44px] items-center gap-2 text-xs">
@@ -780,7 +791,7 @@ export function CarouselComposer({
               <section className="space-y-2">
                 <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Picture</h4>
                 <div className="flex gap-1 text-xs">
-                  {([['card', 'Poster'], ['full', 'Fill'], ['fit', 'Fit whole']] as const).map(([f, label]) => (
+                  {([['full', 'Fill'], ['card', 'Poster'], ['fit', 'Fit whole']] as const).map(([f, label]) => (
                     <button key={f} onClick={() => setSlideFit(m => ({ ...m, [adjustFor]: f }))} className={`flex-1 rounded px-2 py-1 ${fit === f ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300'}`}>{label}</button>
                   ))}
                 </div>

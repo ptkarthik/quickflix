@@ -1,11 +1,11 @@
 'use client';
 import React, { useState } from 'react';
-import { ChevronDown, ChevronUp, Maximize2, Minimize2, Minus, PanelLeftOpen, X } from 'lucide-react';
+import { Maximize2, Minimize2, Minus, PanelLeftOpen, X } from 'lucide-react';
 
 /** The Reel maker's panels: tools (left), stage (the preview), rows (the timeline). */
-export interface ReelView { tools: 'open' | 'min'; stage: 'open' | 'min'; rows: 'open' | 'min'; big: null | 'tools' | 'stage' | 'rows'; full: boolean; /** sizes you dragged (pixels) */ stageW?: number; rowsH?: number }
+export interface ReelView { tools: 'open' | 'min'; stage: 'open' | 'min'; big: null | 'tools' | 'stage' | 'rows'; full: boolean; /** sizes you dragged (pixels) */ stageW?: number; rowsH?: number }
 const KEY = 'reelView.v1';
-const START: ReelView = { tools: 'open', stage: 'open', rows: 'open', big: null, full: false };
+const START: ReelView = { tools: 'open', stage: 'open', big: null, full: false };
 
 export function useReelView() {
   const [view, set] = useState<ReelView>(() => { try { return { ...START, ...JSON.parse(localStorage.getItem(KEY) || '{}'), tools: 'open', big: null }; } catch { return START; } });
@@ -15,12 +15,12 @@ export function useReelView() {
 
 const b = 'rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white';
 /** Minimise, maximise and close, the same on every panel. */
-export function PanelButtons({ name, big, small, onMin, onBig, onClose }: { name: string; big: boolean; /** it is minimised now (the same button opens it) */ small?: boolean; onMin: () => void; onBig: () => void; onClose?: () => void }) {
-  const min = small ? `Open ${name}` : `Minimise ${name}`;
+export function PanelButtons({ name, big, onMin, onBig, onClose }: { name: string; big: boolean; /** none: this panel always stays */ onMin?: () => void; onBig: () => void; onClose?: () => void }) {
+  const min = `Minimise ${name}`;
   const max = big ? `${name[0].toUpperCase()}${name.slice(1)} back to normal` : `Maximise ${name}`;
   return (
     <span className="ml-auto flex shrink-0 items-center">
-      <button onClick={onMin} aria-label={min} title={min} className={b}>{small ? <ChevronUp className="h-3.5 w-3.5" /> : name === 'the timeline' ? <ChevronDown className="h-3.5 w-3.5" /> : <Minus className="h-3.5 w-3.5" />}</button>
+      {onMin && <button onClick={onMin} aria-label={min} title={min} className={b}><Minus className="h-3.5 w-3.5" /></button>}
       <button onClick={onBig} aria-label={max} title={max} aria-pressed={big} className={b}>{big ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}</button>
       {onClose && <button onClick={onClose} aria-label={`Close ${name}`} title="Finished here: close it (Esc)" className={b}><X className="h-4 w-4" /></button>}
     </span>
