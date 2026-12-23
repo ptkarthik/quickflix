@@ -3,7 +3,7 @@ import { API_BASE, apiFetch } from './api';
 /** A link + QR code the phone opens (same Wi-Fi, 24 hours). */
 export interface PhonePack { urls: string[]; qr: string | null; expiresAt: string; count: number }
 
-const said = (e: unknown) => ((e as Error)?.message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error)?.message || 'Something went wrong.');
+const said = (e: unknown) => ((e as Error)?.message === 'Failed to fetch' ? 'The app isn’t running. Open start.bat, wait until it says it’s running, then try again.' : (e as Error)?.message || 'Something went wrong.');
 export { said as errorText };
 
 /** JSON call to the backend; throws its own message. */

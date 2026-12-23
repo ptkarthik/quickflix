@@ -14,7 +14,7 @@ export function FreeAiChain() {
   const [err, setErr] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const load = async () => {
-    try { const r = await apiFetch('/ott/ai/providers'); setList(await r.json()); setErr(null); } catch { setErr('Backend not reachable.'); }
+    try { const r = await apiFetch('/ott/ai/providers'); setList(await r.json()); setErr(null); } catch { setErr('The app isn’t running. Open start.bat, wait until it says it’s running, then try again.'); }
   };
   // eslint-disable-next-line react-hooks/set-state-in-effect -- read the status once
   useEffect(() => { load(); }, []);

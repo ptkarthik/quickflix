@@ -173,23 +173,35 @@ async function start() {
 
   fs.mkdirSync(LOGS, { recursive: true });
   const parts = [
-    { name: 'backend', dir: BACK, args: [path.join('node_modules', '@nestjs', 'cli', 'bin', 'nest.js'), 'start', '--watch'], url: API },
-    { name: 'frontend', dir: FRONT, args: [path.join('node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '-p', '3001'], url: APP },
+    { name: 'backend', dir: BACK, args: [path.join('node_modules', '@nestjs', 'cli', 'bin', 'nest.js'), 'start', '--watch'], url: API, port: 3000 },
+    { name: 'frontend', dir: FRONT, args: [path.join('node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '-p', '3001'], url: APP, port: 3001 },
   ];
   let closing = false;
   const closeAll = () => { closing = true; parts.forEach(p => p.child && p.child.exitCode === null && kill(p.child.pid)); };
   let failed;
   const crash = new Promise((_, no) => { failed = no; });
   crash.catch(() => undefined);
-  for (const p of parts) {
-    p.log = path.join(LOGS, `${p.name}.log`);
-    const out = fs.openSync(p.log, 'w');
+  let running = false;
+  const launch = (p, again) => {
+    const out = fs.openSync(p.log, again ? 'a' : 'w');
     // the full path, so that a copy left behind can be told apart from other programs
     p.child = spawn(process.execPath, [path.join(p.dir, p.args[0]), ...p.args.slice(1)], { cwd: p.dir, stdio: ['ignore', out, out] });
     fs.closeSync(out);
     p.child.on('error', e => failed(new Stop(`The ${p.name} couldn't start: ${e.message}`)));
-    p.child.on('exit', () => { if (!closing) failed(new Stop(`The ${p.name} stopped. Its last lines (all of them: logs\\${p.name}.log):\n${lastLines(p.log)}`)); });
-  }
+    p.child.on('exit', () => void stopped(p));
+  };
+  /** one half stopped by itself: it is started again and the other half stays on. Not endlessly: 3 times in 10 minutes */
+  const stopped = async p => {
+    if (closing) return;
+    p.stops = [...(p.stops || []).filter(t => Date.now() - t < 10 * 60000), Date.now()];
+    if (!running || p.stops.length > 3) { failed(new Stop(`The ${p.name} stopped. Its last lines (all of them: logs\\${p.name}.log):\n${lastLines(p.log)}`)); return; }
+    say(`The ${p.name} stopped. Starting it again...`);
+    // a part of it can be left behind and still hold the port
+    programs().filter(x => x.ours && x.port === p.port).forEach(x => kill(x.pid));
+    await wait(1500);
+    if (!closing) launch(p, true);
+  };
+  for (const p of parts) { p.log = path.join(LOGS, `${p.name}.log`); launch(p); }
   process.on('SIGINT', () => { closeAll(); process.exit(0); });
   process.on('SIGTERM', () => { closeAll(); process.exit(0); });
   process.on('exit', closeAll);
@@ -205,6 +217,7 @@ async function start() {
   };
   try {
     await Promise.race([crash, Promise.all(parts.map(ready))]);
+    running = true;
     process.title = 'CineAI Studio (keep open)'; // Next.js puts its own name there
     openBrowser();
     say();

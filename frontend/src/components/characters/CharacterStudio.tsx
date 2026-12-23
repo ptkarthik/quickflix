@@ -101,7 +101,7 @@ export function CharacterStudio({ kind, id, personId, character }: { kind: 'movi
     try {
       apply(await charactersApi.profile({ kind, id, personId, character, ...opts }), !!(opts.rewrite || opts.refresh));
     } catch (e) {
-      setErr((e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message);
+      setErr((e as Error).message === 'Failed to fetch' ? 'The app isn’t running. Open start.bat, wait until it says it’s running, then try again.' : (e as Error).message);
     } finally {
       setBusy(null);
     }
@@ -314,7 +314,7 @@ export function CharacterStudio({ kind, id, personId, character }: { kind: 'movi
       // the first time it comes in, and you haven't changed the slides yet: the Research deck (the scene-by-scene arc stays one click away)
       if (!refresh && !userEdited.current && r.insights.length >= 4) applyDeckRef.current?.('research', r);
     } catch (e) {
-      setIntelErr((e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message);
+      setIntelErr((e as Error).message === 'Failed to fetch' ? 'The app isn’t running. Open start.bat, wait until it says it’s running, then try again.' : (e as Error).message);
     } finally { setIntelBusy(false); }
   }, [kind, id, personId, character]);
   // read the reviews once per character (cached after the first time)
@@ -356,7 +356,7 @@ export function CharacterStudio({ kind, id, personId, character }: { kind: 'movi
       setWebPics(imgs);
       setWebMsg(imgs.length ? `${imgs.length} found — check each one shows ${profile?.character} before using it.` : j.error || 'Nothing found — try other words.');
     } catch {
-      setWebMsg('Backend not reachable.');
+      setWebMsg('The app isn’t running. Open start.bat, wait until it says it’s running, then try again.');
     }
   };
   const upload = (f: File | undefined) => {

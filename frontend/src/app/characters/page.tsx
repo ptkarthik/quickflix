@@ -26,7 +26,7 @@ export default function CharactersPage() {
   const run = async <T,>(f: () => Promise<T>): Promise<T | null> => {
     setBusy(true);
     setErr(null);
-    try { return await f(); } catch (e) { setErr((e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message); return null; } finally { setBusy(false); }
+    try { return await f(); } catch (e) { setErr((e as Error).message === 'Failed to fetch' ? 'The app isn’t running. Open start.bat, wait until it says it’s running, then try again.' : (e as Error).message); return null; } finally { setBusy(false); }
   };
   const search = useCallback(async (text: string) => {
     if (!text.trim()) return;

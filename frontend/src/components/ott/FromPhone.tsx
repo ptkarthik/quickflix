@@ -33,7 +33,7 @@ export function FromPhone({ onVideo, disabled }: { onVideo: (f: File) => void; d
       onVideo(new File([blob], `phone-${new Date(f.at).toISOString().slice(0, 16).replace(/[:T]/g, '-')}${f.name.slice(f.name.lastIndexOf('.'))}`, { type: blob.type || 'video/mp4' }));
       setOpen(false);
     } catch (e) {
-      setErr((e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message);
+      setErr((e as Error).message === 'Failed to fetch' ? 'The app isn’t running. Open start.bat, wait until it says it’s running, then try again.' : (e as Error).message);
     } finally {
       setLoading(null);
     }
@@ -53,7 +53,7 @@ export function FromPhone({ onVideo, disabled }: { onVideo: (f: File) => void; d
           const fresh = b.files.find(f => !seen.current!.has(f.name));
           if (fresh) { seen.current.add(fresh.name); void bringIn(fresh); }
         }
-      } catch { if (!stop) setErr('Backend not reachable.'); }
+      } catch { if (!stop) setErr('The app isn’t running. Open start.bat, wait until it says it’s running, then try again.'); }
     };
     void tick();
     const t = setInterval(tick, 3000);

@@ -1854,7 +1854,7 @@ export function ReelMaker({ coverAt = -1, coverTools, coverSig, script, ownCover
       if (res.headers.get('X-Reel-Plain-Cuts')) setErr('The transitions couldn’t be made this time, so this video has plain cuts and is a little longer than the timeline. Change anything and export again to retry.');
       return await finish({ blob, url: URL.createObjectURL(blob), mb: blob.size / 1e6, seconds: res.headers.get('X-Reel-Seconds') || total.toFixed(1), credit: decodeURIComponent(res.headers.get('X-Reel-Credit') || ''), coverAt: introCoverAt ?? (inside.cover && look ? Math.min(look.coverSecs / 2, 1.2) : at ? Number(at) : null), inside });
     } catch (e) {
-      setErr((e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message === 'Stopped.' ? 'Stopped. Nothing was lost: change what you like and export again.' : (e as Error).message);
+      setErr((e as Error).message === 'Failed to fetch' ? 'The app isn’t running, so the video couldn’t be made. Open start.bat, wait until it says it’s running, then press the button again. Your timeline is kept.' : (e as Error).message === 'Stopped.' ? 'Stopped. Nothing was lost: change what you like and export again.' : (e as Error).message);
     } finally {
       setBusy(null);
       setDrawTexts(false);

@@ -341,7 +341,7 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
       if (want.cutaways && !byHand) await matchPictures(a, next, visuals);
     } catch (e) {
       autoRun.current = false;
-      setErr((e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message);
+      setErr((e as Error).message === 'Failed to fetch' ? 'The app isn’t running. Open start.bat, wait until it says it’s running, then try again.' : (e as Error).message);
     } finally {
       setBusy(null);
     }
@@ -470,7 +470,7 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
       const got = (b.texts || []).map((x, n) => ({ key: textKey++, at: x.at, dur: x.dur, text: x.text, style: (n % 2 ? 'accent' : 'pill') as TextStyleId, pos: 'top' as TextPos, size: 'm' as TextSize }));
       if (!got.length) setErr('No texts were found to add — add your own with “+ Text”.');
       setTexts(ts => [...ts.filter(x => !got.some(g => Math.abs(g.at - x.at) < 1)), ...got].sort((a, b2) => a.at - b2.at));
-    } catch (e) { setErr((e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message); } finally { setTexting(false); }
+    } catch (e) { setErr((e as Error).message === 'Failed to fetch' ? 'The app isn’t running. Open start.bat, wait until it says it’s running, then try again.' : (e as Error).message); } finally { setTexting(false); }
   };
   /** ✨ let the AI arrange everything again from its analysis (film pictures, captions, hook, reactions) */
   const aiArrange = () => {
@@ -629,7 +629,7 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
       const blob = await res.blob();
       onResult({ blob, url: URL.createObjectURL(blob), mb: blob.size / 1e6, seconds: res.headers.get('X-Reel-Seconds') || keptSeconds.toFixed(1), credit: decodeURIComponent(res.headers.get('X-Reel-Credit') || '') });
     } catch (e) {
-      setErr((e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message);
+      setErr((e as Error).message === 'Failed to fetch' ? 'The app isn’t running. Open start.bat, wait until it says it’s running, then try again.' : (e as Error).message);
     } finally {
       setBusy(null);
     }
@@ -794,7 +794,7 @@ export function TalkReelEditor({ renderImages, slideLabels, trailer, trailerClip
                   setAn(a => (a ? { ...a, plan: { ...a.plan, fun: d.fun, tone: d.tone, toneWhy: d.toneWhy } } : a));
                   setFunOn(true);
                   setMoments(aiMoments(d.fun));
-                } catch (x) { setErr((x as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (x as Error).message); } finally { setRetoning(false); }
+                } catch (x) { setErr((x as Error).message === 'Failed to fetch' ? 'The app isn’t running. Open start.bat, wait until it says it’s running, then try again.' : (x as Error).message); } finally { setRetoning(false); }
               }}>
               {!an.plan.tone && <option value="">—</option>}
               {TONES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}

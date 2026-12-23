@@ -37,7 +37,7 @@ export function ShortKitPanel({ ctx, caption, handle, onChange, format = 'short'
       const t = format === 'video' ? k.title.replace(/\s*#shorts/gi, '').trim() : k.title;
       const d = format === 'video' ? k.description.replace(/#Shorts\s*/g, '').trim() : k.description;
       setKit(k); setTitle(t); setDesc(d); onChange({ title: t, description: d });
-    } catch (e) { setErr((e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message); } finally { setBusy(false); }
+    } catch (e) { setErr((e as Error).message === 'Failed to fetch' ? 'The app isn’t running. Open start.bat, wait until it says it’s running, then try again.' : (e as Error).message); } finally { setBusy(false); }
   };
   // eslint-disable-next-line react-hooks/set-state-in-effect -- check the post once when the Short is ready
   useEffect(() => { run(); }, []); // eslint-disable-line react-hooks/exhaustive-deps

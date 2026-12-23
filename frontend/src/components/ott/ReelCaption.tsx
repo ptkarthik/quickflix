@@ -49,7 +49,7 @@ export function ReelCaption({ caption, films, handle, credit, onCaption }: {
         setMsg({ t: `Rewritten${j.model ? ` (${String(j.model).replace(/^groq:/, 'backup: ')})` : ''} — ${j.kept ?? 0} fact line(s) kept exactly as they were. Edit freely.` });
       } else setMsg({ t: j.message || 'The AI had nothing to change.', err: true });
     } catch (e) {
-      setMsg({ t: (e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message, err: true });
+      setMsg({ t: (e as Error).message === 'Failed to fetch' ? 'The app isn’t running. Open start.bat, wait until it says it’s running, then try again.' : (e as Error).message, err: true });
     } finally {
       setBusy(false);
     }

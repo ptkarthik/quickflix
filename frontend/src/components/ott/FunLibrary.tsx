@@ -146,7 +146,7 @@ export function FunLibrary({ cat, kind, onPick = () => undefined, onClose = () =
       if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { message?: string }).message || `HTTP ${r.status}`);
       setUploading(null);
       void poll();
-    } catch (e) { setUploading(null); setErr((e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message); }
+    } catch (e) { setUploading(null); setErr((e as Error).message === 'Failed to fetch' ? 'The app isn’t running. Open start.bat, wait until it says it’s running, then try again.' : (e as Error).message); }
   };
   const [uploading, setUploading] = useState<string | null>(null);
   const setMood = async (id: string, mood: string) => {

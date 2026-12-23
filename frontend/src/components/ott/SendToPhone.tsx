@@ -69,7 +69,7 @@ export function SendToPhone({ render, caption, title, compact = false, disabledR
       if (!res.ok) throw new Error((body as { message?: string }).message || `Failed (${res.status})`);
       setSent({ ...(body as Omit<Sent, 'target' | 'covers'>), target, covers: added.count });
     } catch (e) {
-      setErr(e instanceof Event || !(e as Error)?.message ? 'A picture couldn’t be loaded — pick another picture and try again.' : (e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message);
+      setErr(e instanceof Event || !(e as Error)?.message ? 'A picture couldn’t be loaded — pick another picture and try again.' : (e as Error).message === 'Failed to fetch' ? 'The app isn’t running. Open start.bat, wait until it says it’s running, then try again.' : (e as Error).message);
     } finally {
       setBusy(false);
     }

@@ -149,7 +149,7 @@ function Workspace({ film, who, stills, tab, brand }: { film: FilmInfo; who: Cas
   const total = frames.reduce((n, f) => n + f.seconds, 0);
   const chapters = useMemo(() => frameChapters(frames), [frames]);
 
-  const run = async <T,>(msg: string, fn: () => Promise<T>) => { setBusy(msg); setErr(null); try { return await fn(); } catch (e) { setErr((e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message); return null; } finally { setBusy(null); } };
+  const run = async <T,>(msg: string, fn: () => Promise<T>) => { setBusy(msg); setErr(null); try { return await fn(); } catch (e) { setErr((e as Error).message === 'Failed to fetch' ? 'The app isn’t running. Open start.bat, wait until it says it’s running, then try again.' : (e as Error).message); return null; } finally { setBusy(null); } };
   const writeEssay = (refresh = false) => base && run('Writing the script from the checked research… (1–2 minutes the first time)', async () => { setEssay(await youtubeApi.essay({ ...base, lang, minutes, handle, refresh })); setVideo(null); });
   const loadMoney = () => run('Reading Wikipedia & TMDB for the money…', async () => setMoney(await youtubeApi.money(film.kind, film.id)));
   const makeKit = () => base && run('Writing titles, description and tags…', async () => {

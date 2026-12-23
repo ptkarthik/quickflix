@@ -75,7 +75,7 @@ export function FilmShots({ films, value, onChange, cut, onCut, trailerTitles = 
       const t = await addFilmTrailer({ ...src, film: label }, cut, msg => setLoading(l => ({ ...l, [label]: msg })));
       onChange(v => ({ ...v, [label]: t }));
     } catch (e) {
-      setRowErr(x => ({ ...x, [label]: (e as Error).message === 'Failed to fetch' ? 'Backend not reachable.' : (e as Error).message }));
+      setRowErr(x => ({ ...x, [label]: (e as Error).message === 'Failed to fetch' ? 'The app isn’t running. Open start.bat, wait until it says it’s running, then try again.' : (e as Error).message }));
     } finally {
       setLoading(l => { const n = { ...l }; delete n[label]; return n; });
       setOpened(null);
