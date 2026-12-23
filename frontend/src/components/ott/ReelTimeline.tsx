@@ -237,7 +237,8 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
     ...blocksOf('reel', 'the whole Reel', 0, total, master, true),
     ...frames.filter(f => f.fx && f.sel).flatMap((f, i, l) => (l.findIndex(x => x.sel === f.sel) === i ? blocksOf(f.sel!, f.label, f.at, f.secs - (f.join?.d || 0), f.fx, true) : [])),
     ...overs.flatMap(o => blocksOf(o.sel, o.label, o.at, o.secs, o.fx, false)),
-    ...layers.filter(l => l.row !== 'fx').flatMap(l => blocksOf(l.id, l.kind === 'text' ? `“${l.text}”` : l.name, l.at, l.len, l.fx, false)),
+    // what auto-fill put on has its own movement: shown when you click it, or the row would be full of them
+    ...layers.filter(l => l.row !== 'fx' && (!l.auto || on(l.id))).flatMap(l => blocksOf(l.id, l.kind === 'text' ? `“${l.text}”` : l.name, l.at, l.len, l.fx, false)),
     ...ofRow('fx').map(l => ({ key: l.id, label: adjustName(l), title: 'over everything here', at: l.at, len: l.len, layer: l, free: true })),
   ];
   const lane = { fx: lanes(fxBlocks.map(b => ({ id: b.key, at: b.at, len: b.len }))), over: lanes(ofRow('over')), text: lanes(ofRow('text')), sound: lanes(ofRow('sound')) };

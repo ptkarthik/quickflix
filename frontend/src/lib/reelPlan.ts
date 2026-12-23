@@ -14,8 +14,8 @@
 export type PicRef = { kind: 'post'; i: number } | { kind: 'extra'; k: number } | { kind: 'story'; film: number; j: number } | { kind: 'sig' }
   /** the finale's title card (the film of the last shot, on black) */
   | { kind: 'title'; film: number }
-  /** the start: the slide before the cover, the cover, the slide after it */
-  | { kind: 'intro'; part: 'pre' | 'cover' | 'post' }
+  /** the start: the slide before the cover, the cover, the slide after it; and the ending */
+  | { kind: 'intro'; part: 'pre' | 'cover' | 'post' | 'end' }
   /** a video you put on the timeline */
   | { kind: 'media'; key: string };
 /** `id` = its own id, when it's a half you split off (else picId) */
@@ -152,14 +152,14 @@ export const picId = (r: PicRef) => (r.kind === 'post' ? `p${r.i}` : r.kind === 
 export const pieceId = (x: PlanPic) => x.id || picId(x.pic);
 export const baseId = (id: string) => id.split('~')[0];
 
-/** The Reel's start when there are slides around the cover: pre-cover, cover, post-cover (whichever are on), then the rest. */
-export function withIntro(items: PlanItem[], intro: { pre: boolean; cover: boolean; post: boolean; secs: number; preSecs?: number; postSecs?: number; coverSecs: number } | null): PlanItem[] {
-  if (!intro || !(intro.pre || intro.post)) return items;
+/** The Reel's start when there are slides around the cover, or it stands in for the post's own cover slide: pre-cover, cover, post-cover (whichever are on), then the rest. */
+export function withIntro(items: PlanItem[], intro: { pre: boolean; cover: boolean; post: boolean; secs: number; preSecs?: number; postSecs?: number; coverSecs: number; end?: boolean; endSecs?: number } | null): PlanItem[] {
+  if (!intro || !(intro.pre || intro.cover || intro.post || intro.end)) return items;
   const start: PlanItem[] = [];
   if (intro.pre) start.push({ pic: { kind: 'intro', part: 'pre' }, secs: intro.preSecs ?? intro.secs });
   if (intro.cover) start.push({ pic: { kind: 'intro', part: 'cover' }, secs: intro.coverSecs });
   if (intro.post) start.push({ pic: { kind: 'intro', part: 'post' }, secs: intro.postSecs ?? intro.secs });
-  return [...start, ...items];
+  return [...start, ...items, ...(intro.end ? [{ pic: { kind: 'intro', part: 'end' }, secs: intro.endSecs ?? intro.secs } satisfies PlanItem] : [])];
 }
 
 /* ───────────── the trailer finale: the shots end like a real trailer ───────────── */

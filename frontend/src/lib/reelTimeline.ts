@@ -45,6 +45,8 @@ export interface Layer {
   hasAudio: boolean; volume: number; box: Box; round: boolean; mirror: boolean; duck: boolean; /** hidden or muted, but still there */ off?: boolean;
   text?: string; look?: TextLook; textSize?: number; style?: TextStyle; words?: WordMode; /** when each word is said (seconds into the text) */ timing?: number[];
   fx?: Fx;
+  /** put there by auto-fill: for which film and what; where it was put (moved by you = it stays where you left it); away = its film isn't on the timeline now */
+  auto?: { id: string; at: number; len: number; need?: number; away?: boolean };
 }
 export interface Tracks {
   media: MediaClip[]; layers: Layer[];

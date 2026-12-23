@@ -90,7 +90,7 @@ export interface BookendControl {
   put?: (p: CardEdit) => void;
 }
 export type CardEdit = Partial<Pick<Prefs, 'coverOn' | 'endOn' | 'preOn' | 'postOn' | 'coverSecs' | 'endSecs' | 'preSecs' | 'postSecs' | 'coverMode' | 'endMode' | 'preText' | 'postText' | 'coverStyle' | 'scene' | 'teaseText'>> & { /** the cover editor's changes (its design and words too) */ sceneEdit?: SceneEdit; hook?: Hook | null; endText?: string | null };
-export interface IntroCards { pre: Blob | null; cover: Blob | null; post: Blob | null; secs: number; coverSecs: number }
+export interface IntroCards { pre: Blob | null; cover: Blob | null; post: Blob | null; end?: Blob | null; secs: number; coverSecs: number }
 
 /* ───────────── pre-cover / post-cover slides ───────────── */
 export type IntroStyle = 'punch' | 'chat' | 'poster' | 'progress';
@@ -574,7 +574,9 @@ export interface BookendLook {
   intro: { pre: IntroProps | null; post: IntroProps | null; secs: number; preSecs?: number; postSecs?: number } | null;
 }
 
-export function ReelBookends({ films: given, handle, accent = '#facc15', controlRef, firstSlide, onLook, storyOn = false, ctx: ctxIn, shown = true }: {
+export function ReelBookends({ films: given, handle, accent = '#facc15', controlRef, firstSlide, onLook, storyOn = false, ctx: ctxIn, shown = true, coverInReel = false, endInReel = false }: {
+  /** the cover is a block of the Reel itself (it stands in for the post's cover slide), not laid on afterwards */
+  coverInReel?: boolean; endInReel?: boolean;
   /** on screen now (the designs are only drawn then) */
   shown?: boolean;
   films: ReelFilm[];
@@ -758,8 +760,8 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
     setPrefs({ scene: look, ...(id ? { coverStyle: `sc:${id}` as CoverStyle } : {}) });
   };
   const put = ({ sceneEdit: se, hook: h, endText: e, ...p }: CardEdit) => { if (se) putScene(se); if (h !== undefined) setHook(h); if (e !== undefined) setEndText(e); if (Object.keys(p).length) setPrefs(p); };
-  const latest = useRef({ prefs, shot, versions, nameOf, introOn, hook, endText, put });
-  useEffect(() => { latest.current = { prefs, shot, versions, nameOf, introOn, hook, endText, put }; });
+  const latest = useRef({ prefs, shot, versions, nameOf, introOn, coverInReel, endInReel, hook, endText, put });
+  useEffect(() => { latest.current = { prefs, shot, versions, nameOf, introOn, coverInReel, endInReel, hook, endText, put }; });
   useEffect(() => {
     controlRef.current = {
       state: () => {
@@ -768,26 +770,28 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
       },
       put: p => latest.current.put(p),
       build: async () => {
-        const { prefs: p, shot: s, versions: vs, nameOf: nm, introOn: io } = latest.current;
+        const { prefs: p, shot: s, versions: vs, nameOf: nm, introOn, coverInReel: own, endInReel: ownEnd } = latest.current;
+        const io = introOn || own;
         if (!p.coverOn && !p.endOn) return null;
         // with slides around it, the cover is already in the Reel — only the ending is added here
-        const [cover, end] = [p.coverOn && !io ? await s(coverRef.current) : null, p.endOn ? await s(endRef.current) : null];
-        if (!cover && !end) return null;
+        const [cover, end] = [p.coverOn && !io ? await s(coverRef.current) : null, p.endOn && !ownEnd ? await s(endRef.current) : null];
+        if (!cover && !end && !vs.length) return null;
         const more: NonNullable<BookendCards['versions']> = [];
         for (const v of vs) {
           const r = versionRefs.current[v];
           if (!r?.cover) continue;
           more.push({ label: nm(v), cover: await s(r.cover), end: p.endOn ? await s(r.end) : null });
         }
-        return { cover, end, label: p.coverOn ? nm(p.coverStyle) : 'Ending only', versions: more, options: { coverSecs: p.coverSecs, coverMode: p.coverMode, endSecs: p.endSecs, endMode: p.endMode } };
+        return { cover, end, label: p.coverOn ? nm(p.coverStyle) : 'Ending only', versions: more, options: { coverSecs: p.coverSecs, coverMode: own ? 'over' : p.coverMode, endSecs: p.endSecs, endMode: ownEnd ? 'over' : p.endMode } };
       },
       buildIntro: async () => {
-        const { prefs: p, shot: s, introOn: io } = latest.current;
-        if (!io) return null;
+        const { prefs: p, shot: s, introOn: io, coverInReel: own, endInReel: ownEnd } = latest.current;
+        if (!io && !(own && p.coverOn) && !(ownEnd && p.endOn)) return null;
         return {
           pre: p.preOn ? await s(preRef.current) : null,
           cover: p.coverOn ? await s(coverRef.current) : null,
           post: p.postOn ? await s(postRef.current) : null,
+          end: p.endOn && ownEnd ? await s(endRef.current) : null,
           secs: p.introSecs, coverSecs: p.coverSecs,
         };
       },
@@ -977,10 +981,10 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
                 <label className="flex items-center gap-1">Show
                   <select value={prefs.coverSecs} onChange={e => setPrefs({ coverSecs: Number(e.target.value) })} className={sel}>{withOwn([1.5, 2, 2.5, 3], prefs.coverSecs).map(s => <option key={s} value={s}>{s} s</option>)}</select>
                 </label>
-                <select value={prefs.coverMode} onChange={e => setPrefs({ coverMode: e.target.value as Mode })} className={sel}>
+                {!coverInReel && <select value={prefs.coverMode} onChange={e => setPrefs({ coverMode: e.target.value as Mode })} className={sel}>
                   <option value="over">over the Reel’s start (sound keeps playing)</option>
                   <option value="add">before the Reel (adds time, quiet)</option>
-                </select>
+                </select>}
               </div>
             </div>
           )}
@@ -1042,10 +1046,10 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
                 <label className="flex items-center gap-1">Show
                   <select value={prefs.endSecs} onChange={e => setPrefs({ endSecs: Number(e.target.value) })} className={sel}>{withOwn([2, 2.5, 3, 4], prefs.endSecs).map(s => <option key={s} value={s}>{s} s</option>)}</select>
                 </label>
-                <select value={prefs.endMode} onChange={e => setPrefs({ endMode: e.target.value as Mode })} className={sel}>
+                {!endInReel && <select value={prefs.endMode} onChange={e => setPrefs({ endMode: e.target.value as Mode })} className={sel}>
                   <option value="over">over the Reel’s last seconds (sound keeps playing)</option>
                   <option value="add">after the Reel (adds time, quiet)</option>
-                </select>
+                </select>}
                 {!films.some(f => whereLine(f)) && <span className="text-[11px] text-slate-500">No platform / date for this title — the ending shows your handle only.</span>}
               </div>
             </div>

@@ -45,6 +45,27 @@ function build(d: Design): HTMLElement {
   return t.cloneNode(true) as HTMLElement;
 }
 
+/** Where the words of a slide are, as parts of its width and height (nothing on the page changes). */
+export function wordBoxes(d: Design): Array<{ x: number; y: number; w: number; h: number }> {
+  const host = document.createElement('div');
+  host.style.cssText = `position:fixed;left:-40000px;top:0;width:${d.w}px;height:${d.h}px;pointer-events:none`;
+  document.body.appendChild(host);
+  try {
+    const root = build(d);
+    host.appendChild(root);
+    const o = root.getBoundingClientRect();
+    const out: Array<{ x: number; y: number; w: number; h: number }> = [];
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (!n.textContent?.trim() || n.parentElement?.closest('style')) continue;
+      const r = document.createRange();
+      r.selectNodeContents(n);
+      for (const b of r.getClientRects()) if (b.width > 2 && b.height > 2) out.push({ x: (b.left - o.left) / d.w, y: (b.top - o.top) / d.h, w: b.width / d.w, h: b.height / d.h });
+    }
+    return out;
+  } catch { return []; } finally { host.remove(); }
+}
+
 /** One opened slide on the page. */
 export class OpenSlide {
   root: HTMLElement;
