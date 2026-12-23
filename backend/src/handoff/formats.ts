@@ -13,6 +13,13 @@ export type Format = 'tall' | 'wide' | 'square' | 'feed';
 export const SIZE: Record<Format, [number, number]> = { tall: [1080, 1920], wide: [1920, 1080], square: [1080, 1080], feed: [1080, 1350] };
 export const FORMAT_NAME: Record<Format, string> = { tall: 'Instagram Reel + YouTube Short', wide: 'YouTube video 16x9', square: 'Instagram feed 1x1', feed: 'Instagram feed 4x5' };
 
+/** Which files to make. "places" given = exactly the sizes asked for; else 9:16 is always there. */
+export function wantedFormats(b: { places?: string; sizes?: string; wide?: string }): Format[] {
+  if (b.sizes === undefined) return b.wide === '0' ? ['tall'] : ['tall', 'wide'];
+  const asked = (Object.keys(SIZE) as Format[]).filter(f => String(b.sizes).split(',').includes(f));
+  return b.places && asked.length ? asked : ['tall', ...asked.filter(f => f !== 'tall')];
+}
+
 /** Is a picture of this size already in that format? */
 export const fits = (w: number, h: number, f: Format) => Math.abs(w / h - SIZE[f][0] / SIZE[f][1]) < 0.02;
 

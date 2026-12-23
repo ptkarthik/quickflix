@@ -1,6 +1,6 @@
 'use client';
 import type { PersonalCtx } from '@/lib/personalCover';
-import { PlatformBar, type ReelTarget } from '@/components/share/PlatformBar';
+import { PlatformBar } from '@/components/share/PlatformBar';
 import { pictureStatus, postFacts } from '@/lib/youtube';
 import { ClickToScroll } from './ClickToScroll';
 import { useStored } from '@/lib/useStored';
@@ -339,7 +339,7 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
   const [imageStatusFull, setImageStatus] = useState<{ url: string | null; state: 'checking' | 'ok' | 'error' }>({ url: image, state: 'checking' });
   const imageStatus = imageStatusFull.url === image ? imageStatusFull.state : 'checking';
   const [copied, setCopied] = useState(false);
-  const [reelOpen, setReelOpen] = useState<false | { target: ReelTarget }>(false);
+  const [reelOpen, setReelOpen] = useState(false);
   const [lib, setLib] = useState<CoverChoice | null>(null);
   const [libOpen, setLibOpen] = useState(false);
   const [editedCaption, setEditedCaption] = useState<string | null>(null);
@@ -696,14 +696,14 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
               <Plus className="w-4 h-4" /> {extraSlides > 0 ? `Add ${extraSlides + 1} slides to carousel` : 'Add to carousel'}
             </button>
           )}
-          <PlatformBar onVideo={t => setReelOpen({ target: t })} carouselAnchor="ig-share-single" carouselLabel="Post / carousel" disabledReason={imageStatus === 'error' ? 'Pick a picture that loads first' : null} />
+          <PlatformBar onVideo={() => setReelOpen(true)} carouselAnchor="ig-share-single" carouselLabel="Post / carousel" disabledReason={imageStatus === 'error' ? 'Pick a picture that loads first' : null} />
           <button onClick={exportJpeg} disabled={exporting}
             className="flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
             {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} {exporting ? 'Making JPEG…' : extraSlides > 0 ? `Download ${extraSlides + 1} JPEGs` : 'Download JPEG'}
           </button>
           </div>
         </div>
-        {reelOpen && <ReelMaker ownCover={ownCover} renderImages={() => renderAll(true)} caption={caption} slideCount={1 + extraSlides} title={displayTitle(release)} handle={brand.handle} accent={theme.accent} kind={world ? 'world-single' : cinema ? 'cinema-single' : 'single'} releaseId={release.id} trailerTitles={[trailerTitleOf(release)]} slug={release.title.replace(/[^\w]+/g, '-').toLowerCase()} target={reelOpen ? reelOpen.target : undefined} mood={musicMoodFor(release.genres)} slideLabels={Array.from({ length: 1 + extraSlides }, () => displayTitle(release))} pictureSources={[{ label: displayTitle(release), load: q => domain.images(release.id, q) }]} films={[reelFilmOf(release, displayTitle(release))]} youtube={{ kind: world ? 'world-single' : cinema ? 'cinema-single' : 'single', slideTexts: [displayTitle(release)], ...postFacts([release], domain.kind), film: { title: release.title, year: release.originalYear ? String(release.originalYear) : null }, pictures: [{ slide: 1, status: pictureStatus(image), note: imageLabel || undefined }] }} onClose={() => setReelOpen(false)} />}
+        {reelOpen && <ReelMaker ownCover={ownCover} renderImages={() => renderAll(true)} caption={caption} slideCount={1 + extraSlides} title={displayTitle(release)} handle={brand.handle} accent={theme.accent} kind={world ? 'world-single' : cinema ? 'cinema-single' : 'single'} releaseId={release.id} trailerTitles={[trailerTitleOf(release)]} slug={release.title.replace(/[^\w]+/g, '-').toLowerCase()} mood={musicMoodFor(release.genres)} slideLabels={Array.from({ length: 1 + extraSlides }, () => displayTitle(release))} pictureSources={[{ label: displayTitle(release), load: q => domain.images(release.id, q) }]} films={[reelFilmOf(release, displayTitle(release))]} youtube={{ kind: world ? 'world-single' : cinema ? 'cinema-single' : 'single', slideTexts: [displayTitle(release)], ...postFacts([release], domain.kind), film: { title: release.title, year: release.originalYear ? String(release.originalYear) : null }, pictures: [{ slide: 1, status: pictureStatus(image), note: imageLabel || undefined }] }} onClose={() => setReelOpen(false)} />}
         <div id="ig-share-single">
         <InstagramPublish
           cover={ownCover}

@@ -23,6 +23,8 @@ export function coverCards(m: HandoffMeta): string {
 /** One Reel for every place: Instagram, YouTube Short and (when made) a wide YouTube video — each with its own file and text. */
 export function formatsPage(m: HandoffMeta): string {
   const tall = m.files.find(f => f.label === 'tall');
+  const ig = m.places !== 'youtube', yt = m.places !== 'instagram';
+  const feeds = m.files.filter(f => f.label === 'square' || f.label === 'feed');
   const wide = m.files.find(f => f.label === 'wide');
   const desc = m.ytDescription || '';
   const shortTitle = m.ytTitle || m.title;
@@ -51,18 +53,20 @@ summary{cursor:pointer;color:var(--muted);font-size:13px}ul{margin:6px 0;padding
 <h1>🎬 ${esc(m.title || 'Your Reel')}</h1>
 <p class="muted">Link works until ${esc(until)}</p>
 ${!m.files.length ? coverCards(m) : ''}
-${m.files.length > 1 ? '<button id="all" class="btn save">⬇️ Save both videos</button>' : ''}
+${m.files.length > 1 ? `<button id="all" class="btn save">⬇️ Save all ${m.files.length} videos</button>` : ''}
 <p id="ios" class="muted" hidden>On iPhone, saved videos go to the <b>Files</b> app. To put one in <b>Photos</b>: open it there → Share → <b>Save Video</b>.</p>
 ${tall ? `<video src="${url(tall)}#t=0.1" controls playsinline preload="metadata"></video>
-<div class="card ig"><h2>Instagram Reel or Story</h2>
+${ig ? `<div class="card ig"><h2>Instagram Reel or Story</h2>
 ${save(tall, 'Save the 9:16 video')}
 ${copy('cap', 'caption', m.caption)}
-<p class="muted">In Instagram: <b>+</b> → <b>Reel</b> → pick the video → add 🎵 music → paste the caption.</p></div>
-<div class="card yt"><h2>YouTube Short</h2>
-<p class="muted">Uses the <b>same 9:16 video</b>. No need to save it twice.</p>
+<p class="muted">In Instagram: <b>+</b> → <b>Reel</b> → pick the video → add 🎵 music → paste the caption.</p></div>` : ''}
+${yt ? `<div class="card yt"><h2>YouTube Short</h2>
+${ig ? '<p class="muted">Uses the <b>same 9:16 video</b>. No need to save it twice.</p>' : save(tall, 'Save the 9:16 video')}
 ${copy('st', 'Short title', shortTitle)}
 ${copy('sd', 'description', desc)}
-<p class="muted">In YouTube: <b>+</b> → <b>Create a Short</b> → pick the video → paste the title.</p></div>` : ''}
+<p class="muted">In YouTube: <b>+</b> → <b>Create a Short</b> → pick the video → paste the title.</p></div>` : ''}` : ''}
+${feeds.length ? `<div class="card ig"><h2>Instagram feed</h2>
+${feeds.map(f => save(f, `Save the ${f.label === 'square' ? '1:1' : '4:5'} video`)).join('\n')}${tall && ig ? '' : `\n${copy('fc', 'caption', m.caption)}`}</div>` : ''}
 ${wide ? `<video src="${url(wide)}#t=0.1" controls playsinline preload="metadata"></video>
 <div class="card yt"><h2>YouTube video (wide 16:9)</h2>
 ${save(wide, 'Save the 16:9 video')}
@@ -90,7 +94,7 @@ if (navigator.canShare && window.isSecureContext && navigator.canShare({ files: 
 }; });
 if ($('all')) $('all').onclick = async () => {
   for (const f of FILES) { const a = document.createElement('a'); a.href = link(f.name) + '?dl=1'; a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); await new Promise(r => setTimeout(r, 1200)); }
-  msg('Saving both ✓');
+  msg('Saving all ✓');
 };
 $('done').onclick = async () => {
   if (!confirm('Delete these copies from the computer? This link stops working.')) return;

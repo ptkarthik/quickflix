@@ -51,11 +51,11 @@ export function offerCovers(key: string, mode: CoverMode, o: Offer) {
 }
 export const coverSig = (c: PersonalCtx | undefined, mode: CoverMode) => (c && offers.get(`${mode}|${c.key}`)?.sig) || '';
 /** Adds the post's cover pictures to what goes to the phone. The post is never held up by its cover: false = it couldn't be made. */
-export async function appendCovers(fd: FormData, c: PersonalCtx | undefined, mode: CoverMode): Promise<{ count: number; ok: boolean }> {
+export async function appendCovers(fd: FormData, c: PersonalCtx | undefined, mode: CoverMode, want: (size: SizeId) => boolean = () => true): Promise<{ count: number; ok: boolean }> {
   const o = c && offers.get(`${mode}|${c.key}`);
   if (!o) return { count: 0, ok: true };
   try {
-    const l = await o.make();
+    const l = (await o.make()).filter(f => want(f.size));
     l.forEach(f => fd.append('covers', f.blob, `${f.size}.jpg`));
     return { count: l.length, ok: true };
   } catch { return { count: 0, ok: false }; }

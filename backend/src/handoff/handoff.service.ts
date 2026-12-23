@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as QRCode from 'qrcode';
 import { writeZip } from '../reels/zip.util';
-import { FORMAT_NAME, inFormats, type Format } from './formats';
+import { FORMAT_NAME, inFormats, wantedFormats } from './formats';
 
 const DIR = path.join(process.cwd(), 'data', 'handoff');
 const TTL_MS = 24 * 3600 * 1000;
@@ -36,6 +36,8 @@ export interface HandoffMeta {
   covers?: Array<{ name: string; type: string; size: number; label: string }>;
   /** where it will be posted (instagram-post / -reel / -story, youtube-short / -video) — the page's steps follow it */
   target?: string;
+  /** formats: only for one of them (not set = both) */
+  places?: 'instagram' | 'youtube';
   /** the rules check's reminders (⚠️ / ⛔ lines from the app) */
   notes?: string[];
   /** YouTube: title and description, copied separately */
@@ -147,23 +149,24 @@ export class HandoffService {
   }
 
   /** One finished Reel → Instagram / YouTube Short (9:16) and, when wanted, a wide YouTube video (16:9), behind one QR code. */
-  async formats(file: Express.Multer.File | undefined, body: { title?: string; caption?: string; ytTitle?: string; ytDescription?: string; notes?: string; wide?: string; sizes?: string }, covers?: Express.Multer.File[]) {
+  async formats(file: Express.Multer.File | undefined, body: { title?: string; caption?: string; ytTitle?: string; ytDescription?: string; notes?: string; wide?: string; sizes?: string; /** instagram, youtube or both */ places?: string }, covers?: Express.Multer.File[]) {
     if (!file?.buffer?.length && !covers?.length) throw new BadRequestException('Nothing to send');
-    const made = !file?.buffer?.length ? [] : await inFormats(file.buffer, ['tall', ...(body.sizes !== undefined ? String(body.sizes).split(',').filter((f): f is Format => ['wide', 'square', 'feed'].includes(f)) : body.wide === '0' ? [] : ['wide' as const])]).catch(e => { throw new BadRequestException((e as Error).message); });
+    const made = !file?.buffer?.length ? [] : await inFormats(file.buffer, wantedFormats(body)).catch(e => { throw new BadRequestException((e as Error).message); });
     this.cleanup();
     const title = String(body.title || '').slice(0, 120);
     const base = cleanName(title) || 'Reel';
+    const places = body.places === 'instagram' || body.places === 'youtube' ? body.places : undefined;
     const token = randomBytes(18).toString('base64url');
     const dir = path.join(DIR, token);
     fs.mkdirSync(dir, { recursive: true });
     const files = made.map(m => {
-      const name = `${base} - ${FORMAT_NAME[m.format]}.mp4`;
+      const name = `${base} - ${m.format === 'tall' && places ? (places === 'youtube' ? 'YouTube Short' : 'Instagram Reel') : FORMAT_NAME[m.format]}.mp4`;
       fs.copyFileSync(m.path, path.join(dir, name));
       return { name, type: 'video/mp4', size: fs.statSync(m.path).size, label: m.format };
     });
     const now = Date.now();
     const meta: HandoffMeta = {
-      token, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MS).toISOString(), kind: 'formats', title,
+      token, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + TTL_MS).toISOString(), kind: 'formats', title, places,
       caption: String(body.caption || '').slice(0, 5000), files, notes: readNotes(body.notes),
       ytTitle: String(body.ytTitle || title).slice(0, 100), ytDescription: String(body.ytDescription || '').slice(0, 5000), covers: this.saveCovers(dir, title, covers),
     };

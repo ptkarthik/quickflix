@@ -14,7 +14,8 @@ import { API_BASE, apiFetch } from '@/lib/api';
 import { proxied } from '@/lib/ott';
 import type { PersonalCtx } from '@/lib/personalCover';
 import { VideoShareKit } from '@/components/share/VideoShareKit';
-import { TARGET_LABEL, type ReelTarget } from '@/components/share/PlatformBar';
+import { PlacePicker } from '@/components/share/PlacePicker';
+import { usePlaces } from '@/components/share/places';
 import type { ShortContext } from '@/lib/youtube';
 import { ReelResult as ReelResultT, VoiceCamStudio } from './VoiceCamStudio';
 import { TalkReelEditor } from './TalkReelEditor';
@@ -203,15 +204,13 @@ const pickTrack = (tracks: Track[], mood: string | undefined, seed: string) => {
  * hook cover & "Don't miss it" ending, transitions, movement, effect, sound & music, your signature card.
  * "Smart edit my video" cleans up a video of you talking and puts it on this same timeline. Then add your voice-over, post or send to phone.
  */
-export function ReelMaker({ coverAt = -1, coverTools, coverSig, script, ownCover, renderImages, caption, slug, slideCount, onClose, title, kind, releaseId, handle, accent, trailerTitles, mood, slideLabels, pictureSources, films, youtube, target, reelCtx, initial, storySlides }: {
+export function ReelMaker({ coverAt = -1, coverTools, coverSig, script, ownCover, renderImages, caption, slug, slideCount, onClose, title, kind, releaseId, handle, accent, trailerTitles, mood, slideLabels, pictureSources, films, youtube, reelCtx, initial, storySlides }: {
   /** which slide is the post's cover, its editor, and what changes when the cover does (the slides are then drawn again) */
   coverAt?: number; coverTools?: React.ReactNode; coverSig?: string;
   /** per slide: it tells a film's story. In a Reel those come from Stories (made for a phone screen, with the same words), so none shows twice */
   storySlides?: boolean[];
   /** opened with things already on the timeline (from a template, from the Library) */
   initial?: Tracks;
-  /** what this video is for (Instagram Reel / YouTube Short / YouTube video) — fixes its shape and the share panel */
-  target?: ReelTarget;
   /** the post's facts & pictures — the YouTube Short's accuracy check, title and description */
   youtube?: ShortContext;
   /** what the script writer gets (else made from `films`) */
@@ -302,19 +301,9 @@ export function ReelMaker({ coverAt = -1, coverTools, coverSig, script, ownCover
   const [shotSizes, setShotSizes] = useState<Record<string, string>>(() => draft?.shotSizes || {});
   const shotKey = (film: string, start: number) => `${film}|${start}`;
   /** the video's shape — remembered for next time */
-  /** the shapes this video may have: a YouTube Short is 9:16, a YouTube video 16:9, an Instagram Reel 9:16 (or a 4:5 / 1:1 feed video) */
-  const allowed: Shape[] = target === 'youtube-short' ? ['9:16'] : target === 'youtube-video' ? ['16:9'] : target === 'instagram' ? ['9:16', '4:5', '1:1'] : SHAPES.map(x => x.id);
   const [shape, setShapeState] = useState<Shape>(() => {
-    if (target === 'youtube-video') return '16:9';
-    if (target === 'youtube-short') return '9:16';
-    try { const v = localStorage.getItem('reelShape.v1') as Shape | null; return v && allowed.includes(v) ? v : '9:16'; } catch { return '9:16'; }
+    try { const v = localStorage.getItem('reelShape.v1') as Shape | null; return v && SHAPES.some(x => x.id === v) ? v : '9:16'; } catch { return '9:16'; }
   });
-  // opened again for another place (e.g. Instagram after a YouTube video): its shape must be one that place takes
-  const allowedKey = allowed.join(',');
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- keep the shape valid for the chosen platform
-    if (!allowed.includes(shape)) setShapeState(allowed[0]);
-  }, [allowedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const setShape = (v: Shape) => { setShapeState(v); setResult(null); setPlain(null); setVoiced(null); setRaw(null); setCoverVersions([]); try { localStorage.setItem('reelShape.v1', v); } catch { /* only remembered while open */ } };
   const sizeOf = SHAPES.find(x => x.id === shape) || SHAPES[0];
   /** 60 fps: smoother movement (bigger file) — remembered */
@@ -433,7 +422,8 @@ export function ReelMaker({ coverAt = -1, coverTools, coverSig, script, ownCover
   };
   /** the Reel as made, before the cover / ending (to put a different cover on without making it again) */
   const [exported, setExported] = useState<string | null>(null);
-  const [autoScan, setAutoScan] = useState(false);
+  const [auto, setAuto] = useState<'scan' | 'save' | null>(null);
+  const { places } = usePlaces();
   const [raw, setRaw] = useState<typeof result>(null);
   /** what the finished Reel carries — a cover and an ending are required before it can be posted */
   const [bookended, setBookended] = useState<{ cover: boolean; end: boolean } | null>(null);
@@ -1880,10 +1870,8 @@ export function ReelMaker({ coverAt = -1, coverTools, coverSig, script, ownCover
     const now = timelineNow();
     let r = result && exported === now ? result : null;
     if (!r) { setExported(null); r = await make() || null; if (!r) return; setExported(now); }
-    if (where === 'phone') { setTab('finish'); setShowPlan(false); setAutoScan(true); return; }
-    const a = document.createElement('a');
-    a.href = r.url; a.download = fileName(r);
-    document.body.append(a); a.click(); a.remove();
+    // the share panel makes what the chosen places need, then shows the QR code or saves the files
+    setTab('finish'); setShowPlan(false); setAuto(where === 'phone' ? 'scan' : 'save');
   };
   const sel = 'rounded-md bg-slate-950 border border-slate-700 px-2 py-1.5 text-xs';
   const box = 'space-y-2 rounded-lg border border-slate-700 bg-slate-950/40 p-2.5';
@@ -2036,7 +2024,7 @@ export function ReelMaker({ coverAt = -1, coverTools, coverSig, script, ownCover
       </div>
       <div id="reel-studio" role="dialog" aria-label="Reel maker" className={`flex w-full flex-col overflow-hidden bg-slate-900 shadow-2xl ${view.full ? 'h-full' : 'h-[97vh] max-w-[1600px] rounded-xl border border-slate-700'} ${mini ? 'hidden' : ''}`}>
         <div className="flex shrink-0 items-center gap-3 border-b border-slate-800 px-4 py-2">
-          <h3 className="flex min-w-0 items-center gap-2 font-bold"><Clapperboard className="h-5 w-5 shrink-0 text-pink-400" /> <span className="shrink-0">{target ? `Make ${target === 'instagram' ? 'an' : 'a'} ${TARGET_LABEL[target]}` : 'Make a Reel'}</span> <span className="truncate text-xs font-normal text-slate-400">{title}{!talk && summary ? ` · ${summary}` : ''}</span></h3>
+          <h3 className="flex min-w-0 items-center gap-2 font-bold"><Clapperboard className="h-5 w-5 shrink-0 text-pink-400" /> <span className="shrink-0">Make a video</span> <span className="truncate text-xs font-normal text-slate-400">{title}{!talk && summary ? ` · ${summary}` : ''}</span></h3>
           <div className="ml-auto flex shrink-0 items-center gap-1">
             <VersionsMenu v={versions} now={draftNow} onRestore={restore} />
             <ViralReelsButton title={reelFilms[0]?.title || title} year={reelFilms[0]?.year} onUse={t => { closeTalk(); setFromReel(t); setTab('from'); }} />
@@ -2228,7 +2216,7 @@ export function ReelMaker({ coverAt = -1, coverTools, coverSig, script, ownCover
             <div className={shownTab === 'look' ? 'space-y-4' : 'hidden'}>
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-semibold text-slate-200">Video size</span>
-                {SHAPES.filter(x => allowed.includes(x.id)).map(x => (
+                {SHAPES.map(x => (
                   <button key={x.id} onClick={() => setShape(x.id)} title={`${x.hint} · ${x.w}×${x.h}`}
                     className={`flex items-center gap-1.5 rounded-md px-2 py-1 ${shape === x.id ? 'bg-pink-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}>
                     <span className="inline-block border-2 border-current" style={{ width: x.w > x.h ? 16 : Math.round((10 * x.w) / x.h * 1.4), height: x.w > x.h ? 9 : 14 }} />{x.label}
@@ -2360,7 +2348,7 @@ export function ReelMaker({ coverAt = -1, coverTools, coverSig, script, ownCover
               </div>
             )}
 
-            {result && <VideoShareKit autoScan={autoScan} onAutoScan={() => setAutoScan(false)} cover={ownCover} key={result.url} uses={{ trailer: hasShots || talks.some(m => m.talk!.trailer), ownVoice: !!talks.length || !!voiced, musicCredit: credit && !/Animated emoji/.test(credit) ? credit : undefined }} video={result.blob} shape={shape} caption={finalCaption} title={title} handle={handle || '@yourhandle'} youtube={youtube} slug={slug} only={target} onShape={target && target !== 'instagram' ? undefined : (s => allowed.includes(s) && setShape(s))} />}
+            {result && <VideoShareKit auto={auto} onAuto={() => setAuto(null)} cover={ownCover} key={result.url} uses={{ trailer: hasShots || talks.some(m => m.talk!.trailer), ownVoice: !!talks.length || !!voiced, musicCredit: credit && !/Animated emoji/.test(credit) ? credit : undefined }} video={result.blob} shape={shape} caption={finalCaption} title={title} handle={handle || '@yourhandle'} youtube={youtube} slug={slug} onShape={s => setShape(s)} />}
             {result && (
               <a href={result.url} download={fileName(result)} className="flex items-center justify-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 px-4 py-2 text-xs font-semibold text-slate-200">
                 <Download className="w-4 h-4" /> Only this video, as made ({result.mb.toFixed(1)} MB · {result.seconds} s)
@@ -2467,7 +2455,8 @@ export function ReelMaker({ coverAt = -1, coverTools, coverSig, script, ownCover
                   : <span className={total > 90 ? 'text-amber-300' : 'text-slate-400'}>{nothing ? 'Nothing on the main track yet' : total > 90 ? `${total.toFixed(0)} s: too long, 90 s is the limit` : tl.layers.some(l => !l.off && l.at + l.len > tlTotal + 0.3) ? 'Blocks past the end are cut off' : `about ${total.toFixed(0)} s`}</span>}
                 {canFit && !busy && <button onClick={() => fit()} title="Shows the pictures a little shorter" className="h-7 rounded-md bg-amber-600 px-2 font-semibold text-white hover:bg-amber-500">Fit to 90 s</button>}
                 <button onClick={() => void make(true)} disabled={!!busy || nothing || (usesMusic && mode === 'file' && !file) || total > 90} title="Made in the background, one after another: close this and go on with the next post" className="flex h-7 items-center gap-1 rounded-md bg-slate-800 px-2 font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-40"><ListPlus className="h-3.5 w-3.5" /> Queue</button>
-                <button onClick={() => void exportTo('file')} title="Your timeline as one MP4 file on this computer" disabled={!!busy || nothing || (usesMusic && mode === 'file' && !file) || total > 90} className="flex h-7 items-center gap-1 rounded-md bg-slate-800 px-2 font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-40"><Download className="h-3.5 w-3.5" /> Download</button>
+                <PlacePicker disabled={!!busy} />
+                <button onClick={() => void exportTo('file')} title={`Saves the video for ${places === 'both' ? 'Instagram and YouTube' : places === 'youtube' ? 'YouTube' : 'Instagram'} on this computer`} disabled={!!busy || nothing || (usesMusic && mode === 'file' && !file) || total > 90} className="flex h-7 items-center gap-1 rounded-md bg-slate-800 px-2 font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-40"><Download className="h-3.5 w-3.5" /> Download</button>
                 <button onClick={() => void exportTo('phone')} title="Your timeline as one video: the QR code to scan opens by itself" disabled={!!busy || nothing || (usesMusic && mode === 'file' && !file) || total > 90} className="flex h-7 items-center gap-1.5 rounded-md bg-pink-600 px-3 font-semibold text-white hover:bg-pink-500 disabled:opacity-40">{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Smartphone className="h-3.5 w-3.5" />} Export to phone</button>
               </ReelTimeline>
             )}

@@ -2,7 +2,7 @@
 import type { PersonalCtx } from '@/lib/personalCover';
 import { SceneCover, SceneEditor, SceneGallery, namesFilm, type SceneEdit } from '@/covers/SceneCover';
 import { sceneById, sceneFor, themeFor } from '@/covers/scenes';
-import { PlatformBar, type ReelTarget } from '@/components/share/PlatformBar';
+import { PlatformBar } from '@/components/share/PlatformBar';
 import { pictureStatus, postFacts } from '@/lib/youtube';
 import { Overlay } from './Overlay';
 import { titleKeysOnly, useStored } from '@/lib/useStored';
@@ -172,7 +172,7 @@ export function CarouselComposer({
   const { look, setLook, reset: resetLook, copyToAllDesks } = usePostLook(domain.kind, 'slide');
   const [lookOpen, setLookOpen] = useState(false);
   /** the Reel maker, opened for Instagram / YouTube Short / YouTube video */
-  const [reelOpen, setReelOpen] = useState<false | { target: ReelTarget }>(false);
+  const [reelOpen, setReelOpen] = useState(false);
   /** true only while the Reel's pictures are being drawn */
   const [reelMode, setReelMode] = useState(false);
   /** Page numbers on slides: titles only (matches the rank badges), all slides, or none — remembered. */
@@ -551,7 +551,7 @@ export function CarouselComposer({
               className="flex items-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
               <Eye className="w-4 h-4" /> Preview on Instagram
             </button>
-            <PlatformBar onVideo={t => setReelOpen({ target: t })} carouselAnchor="ig-share-carousel" disabledReason={totalSlides === 0 ? 'Add a title first' : null} />
+            <PlatformBar onVideo={() => setReelOpen(true)} carouselAnchor="ig-share-carousel" disabledReason={totalSlides === 0 ? 'Add a title first' : null} />
             <button onClick={exportAll} disabled={!!exporting || totalSlides === 0}
               className="flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
               {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
@@ -853,7 +853,7 @@ export function CarouselComposer({
             </Overlay>
           );
         })()}
-        {reelOpen && <ReelMaker coverAt={slideViews.findIndex(v => v.key === 'cover')} coverTools={coverTools} coverSig={JSON.stringify(coverEdit)} ownCover={ownCover} renderImages={renderForReel} caption={caption} slideCount={totalSlides} slug={slug} title={cover.heading} handle={brand.handle} accent={postTheme.accent} kind={`${publishKind}-reel`} trailerTitles={items.map(trailerTitleOf)} target={reelOpen ? reelOpen.target : undefined} mood={musicMoodFor(slideItems.map(r => r.genres || '').join(','))} slideLabels={slideViews.map(v => (v.kind === 'title' ? v.label : ''))} storySlides={slideViews.map(v => customSlides.some(c => `c:${c.id}` === v.key && isAutoStory(c)))} pictureSources={items.map(r => ({ label: displayTitle(r), load: (q?: string) => domain.images(r.id, q) }))} films={slideItems.map(r => { const f = reelFilmOf(r, displayTitle(r)); const own = customSlides.find(c => c.id === storyId(r.id))?.info?.slide.body; return own ? { ...f, overview: own } : f; })} youtube={{ kind: publishKind, slideTexts: [cover.kicker, cover.heading, coverSub, ...slideItems.map(r => r.title)], ...postFacts(slideItems, domain.kind), film: slideItems.length === 1 ? { title: slideItems[0].title, year: slideItems[0].originalYear ? String(slideItems[0].originalYear) : null } : null, pictures: slideItems.map((r, k) => ({ slide: k + 2, status: pictureStatus(r.posterPath) })) }} onClose={() => setReelOpen(false)} />}
+        {reelOpen && <ReelMaker coverAt={slideViews.findIndex(v => v.key === 'cover')} coverTools={coverTools} coverSig={JSON.stringify(coverEdit)} ownCover={ownCover} renderImages={renderForReel} caption={caption} slideCount={totalSlides} slug={slug} title={cover.heading} handle={brand.handle} accent={postTheme.accent} kind={`${publishKind}-reel`} trailerTitles={items.map(trailerTitleOf)} mood={musicMoodFor(slideItems.map(r => r.genres || '').join(','))} slideLabels={slideViews.map(v => (v.kind === 'title' ? v.label : ''))} storySlides={slideViews.map(v => customSlides.some(c => `c:${c.id}` === v.key && isAutoStory(c)))} pictureSources={items.map(r => ({ label: displayTitle(r), load: (q?: string) => domain.images(r.id, q) }))} films={slideItems.map(r => { const f = reelFilmOf(r, displayTitle(r)); const own = customSlides.find(c => c.id === storyId(r.id))?.info?.slide.body; return own ? { ...f, overview: own } : f; })} youtube={{ kind: publishKind, slideTexts: [cover.kicker, cover.heading, coverSub, ...slideItems.map(r => r.title)], ...postFacts(slideItems, domain.kind), film: slideItems.length === 1 ? { title: slideItems[0].title, year: slideItems[0].originalYear ? String(slideItems[0].originalYear) : null } : null, pictures: slideItems.map((r, k) => ({ slide: k + 2, status: pictureStatus(r.posterPath) })) }} onClose={() => setReelOpen(false)} />}
         {previewOpen && (
           <InstagramPreview slides={slideViews} handle={brand.handle} accent={brand.accent} caption={caption} onMove={moveSlide} onClose={() => setPreviewOpen(false)} />
         )}
