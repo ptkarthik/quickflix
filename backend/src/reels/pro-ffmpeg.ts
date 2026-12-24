@@ -14,6 +14,12 @@ const ENC = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-r', '30',
 const STEREO = 'aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo';
 const HEAD = ['-hide_banner', '-loglevel', 'error', '-y'];
 
+/**
+ * Bigger from its middle by a size that changes with the time (never under 1). `crop` only knows the size its input had
+ * at the start, so where the middle is has to be worked out here.
+ */
+export const zoomBy = (s: string, w: number, h: number) =>
+  `scale=w='trunc(${w}*(${s})/2)*2':h='trunc(${h}*(${s})/2)*2':eval=frame,crop=${w}:${h}:x='trunc(${w}*((${s})-1)/2)':y='trunc(${h}*((${s})-1)/2)'`;
 /** Points [x, y] → one ffmpeg expression that runs through them in straight lines (a search tree, so long ones stay fast). */
 export function curveExpr(pts: Array<[number, number]>, v = 't'): string {
   if (!pts.length) return '0';
@@ -94,7 +100,7 @@ function effect(e: EffectUse, a: string, b: string, u: string, { w, h }: Size): 
     case 'pixel': { const n = Math.max(4, Math.round(70 * k * (w / 1080))); return one(`scale=${Math.max(8, Math.round(w / n))}:${Math.max(8, Math.round(h / n))}:flags=area,scale=${w}:${h}:flags=neighbor`); }
     case 'static': return one(`noise=alls=${Math.round(100 * k)}:allf=t+u`);
     case 'shake': { const z = 1 + 0.14 * k; return one(`scale=${even(w * z)}:${even(h * z)},crop=${w}:${h}:x='(iw-ow)/2*(1+0.9*sin(t*47)*cos(t*13))':y='(ih-oh)/2*(1+0.9*sin(t*53+1)*cos(t*17))'`); }
-    case 'pulse': return one(`scale=w='trunc(${w}*(1.01+${r3(0.22 * k)}*pow(1-mod(t,0.5)/0.5,2))/2)*2':h=-2:eval=frame,crop=${w}:${h}`);
+    case 'pulse': return one(zoomBy(`1.01+${r3(0.22 * k)}*pow(1-mod(t,0.5)/0.5,2)`, w, h));
     case 'wave': { const z = 1 + 0.12 * k; return one(`scale=${even(w * z)}:${even(h * z)},crop=${w}:${h}:x='(iw-ow)/2*(1+sin(t*2.1))':y='(ih-oh)/2*(1+cos(t*1.7))'`); }
     case 'trails': return one(`tmix=frames=${Math.round(3 + 9 * k)}`);
     case 'echo': return one(`lagfun=decay=${r3(0.82 + 0.15 * k)}`);

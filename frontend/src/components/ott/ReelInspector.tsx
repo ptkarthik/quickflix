@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { WandSparkles } from 'lucide-react';
 import type { Placed } from './ReelStage';
+import { CINE, cineOf } from '@/lib/cine';
 import { PLACES, type Layer, type MediaClip, type TextLook } from '@/lib/reelTimeline';
 
 const sel = 'h-6 rounded border border-slate-700 bg-slate-900 px-1 text-[11px] text-slate-100';
@@ -47,7 +48,7 @@ export function ReelInspector({ layer, clip, frame, sizes, sizeDefault, card, on
         {more}
         {layer.kind === 'text' ? <>
           <input value={layer.text} onFocus={onStart} onChange={e => onLayer({ text: e.target.value })} aria-label="Text" className={`${sel} w-64`} />
-          <select value={layer.style ? 'own' : layer.look} onChange={e => { onStart(); onLayer({ look: e.target.value as TextLook, style: undefined }); }} aria-label="Style" className={sel}><option value="box">In a box</option><option value="plain">Plain</option><option value="outline">Outlined</option>{layer.style && <option value="own" disabled>My design</option>}</select>
+          <select value={layer.cine ? `cine:${layer.cine}` : layer.style ? 'own' : layer.look} onChange={e => { onStart(); const v = e.target.value; onLayer(v.startsWith('cine:') ? { cine: v.slice(5), words: undefined, timing: undefined, style: layer.cine ? layer.style : undefined, fx: { ...layer.fx, enter: undefined, leave: undefined } } : { look: v as TextLook, style: undefined, cine: undefined }); }} aria-label="Style" className={sel}><optgroup label="Film-title effects">{CINE.filter(c => c.for === (cineOf(layer.cine)?.for === 'credits' ? 'credits' : c.for === 'name' ? 'name' : 'text')).map(c => <option key={c.id} value={`cine:${c.id}`}>{c.label}</option>)}</optgroup><option value="box">In a box</option><option value="plain">Plain</option><option value="outline">Outlined</option>{layer.style && <option value="own" disabled>My design</option>}</select>
           {slider('Size', layer.textSize || 84, 36, 200, 2, String(layer.textSize || 84), v => onLayer({ textSize: v }))}
           {slider('Height', layer.box.y, 0, 0.8, 0.01, pct(layer.box.y), v => onLayer({ box: { ...layer.box, y: v } }))}
         </> : <>

@@ -70,6 +70,9 @@ describe('mix engine: the one Reel maker\'s options', () => {
     expect(a).toContain('hue=s=0,format=yuv420p[vout]');
     expect(a).toContain('afade=t=out:st=0.50:d=3');
     expect(joinArgs(['a'], [2], [], null, 'o.mp4', { fadeOut: 0 }).join(' ')).toContain('[n0]anull[aout]');
+    // quieter under you talking, silent under your title video
+    const m = joinArgs(['a', 'b'], [9, 2], [{ type: 'cut', d: 0 }], { path: 'm.mp3', start: 0, volume: 0.5, duck: [[2, 9.2, 0], [9.2, 11]] }, 'o.mp4').join(' ');
+    expect(m).toContain("volume=0:enable='between(t,2,9.2)',volume=0.3:enable='between(t,9.2,11)'");
   });
 });
 

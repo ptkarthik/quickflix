@@ -1,8 +1,9 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- local pictures */
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BLENDS, shapeCss, sourceAt, type Fx, type Join } from '@/lib/pro-core';
 import { boxOf, itemThumb, layerSource, mediaUrl, textStates, useClock, type Clock, type Layer, type TextState } from '@/lib/reelTimeline';
+import { busyParts, cineArea, cineBounds, cineFonts, cineReady, drawCine, isLight } from '@/lib/cine';
 import { FxWrap, transitionView } from './ProView';
 import { opened, partAt, type Art, type OpenSlide, type Part } from '@/lib/slideArt';
 import { Scaled, Shot, type FrameSize, type PreviewFrame } from './ReelPreview';
@@ -130,7 +131,7 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
   size: FrameSize;
   accent: string;
   /** at = when it starts in the Reel (after a cover put in front) */
-  music: { src: string; start: number; volume: number; at: number } | null;
+  music: { src: string; start: number; volume: number; at: number; /** silent between these seconds: a list of [from, to] as text */ hush?: string } | null;
   /** show what Instagram / YouTube buttons cover */
   guide: boolean;
   selected: string | null;
@@ -185,7 +186,7 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
         style={{ position: 'absolute', left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%`, mixBlendMode: BLENDS.find(x => x.id === l.fx?.blend)?.css as React.CSSProperties['mixBlendMode'] }}
         className={`cursor-move touch-none `}>
         <FxWrap fx={l.fx} clock={clock} at={l.at} len={l.len} stage={stage} uid={l.id} lut={lutOf(l.fx)} style={whole ? undefined : { clipPath: clip, overflow: 'hidden', background: bd ? l.fx?.borderColor : undefined }}>
-          {whole
+          {l.cine && whole ? <div style={{ position: 'absolute', left: 0, top: -b.y * h, width: w, height: h, pointerEvents: 'none' }}><CineLive l={l} clock={clock} size={size} w={w} edit={!playing && selected === l.id} /></div> : whole
             ? <div style={{ position: 'absolute', left: 0, top: -b.y * h, width: w, height: h, pointerEvents: 'none' }}><div style={{ transform: `scale(${w / size.w})`, transformOrigin: 'top left', width: size.w, height: size.h }}><TextLive l={l} clock={clock} size={size} accent={accent} /></div></div>
             : (
               <div style={{ position: 'absolute', inset: bd, clipPath: bd ? clip : undefined, overflow: 'hidden' }}>
@@ -220,6 +221,7 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
   });
   // what lies on top, in order; an adjustment changes everything below it
   for (const l of layers) {
+    if (isLight(l) && !l.off && live.includes(l.id)) { picture.push(<CineLive key={l.id} l={l} clock={clock} size={size} w={w} />); continue; }
     if (l.kind === 'sound' || l.kind === 'text' || l.off) continue;
     const on = live.includes(l.id);
     if (l.kind === 'adjust') picture = [<FxWrap key={l.id} fx={on ? l.fx : undefined} clock={clock} at={l.at} len={l.len} stage={stage} uid={l.id} lut={lutOf(l.fx)} style={{ overflow: 'hidden' }}>{picture}</FxWrap>];
@@ -263,7 +265,7 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
       <div ref={screen} style={{ width: w, height: h }} className="relative isolate touch-none overflow-hidden rounded-lg border border-slate-800 bg-black" onPointerDown={press} onPointerMove={pull} onPointerUp={() => { hold.current = null; }} title="Click anything to change it, drag to move it">
         {!frames.length && !layers.length && <div className="flex h-full items-center justify-center px-5 text-center text-xs text-slate-500">{empty}</div>}
         <FxWrap fx={master} clock={clock} at={0} len={Math.max(0.1, total)} stage={stage} uid="master" lut={lutOf(master)}>{picture}</FxWrap>
-        {layers.filter(l => l.kind === 'text' && live.includes(l.id)).map(item)}
+        {layers.filter(l => l.kind === 'text' && !isLight(l) && live.includes(l.id)).map(item)}
         {master?.progress && <Progress clock={clock} total={total} color={master.progress} />}
         {overs.filter(o => onTop.split(' ').includes(o.key)).map(o => <div key={o.key} data-over={o.sel} className="pointer-events-none absolute inset-0"><FxWrap fx={o.fx} clock={clock} at={o.at} len={o.secs} stage={stage} uid={o.sel} lut={lutOf(o.fx)}><Scaled width={w} size={size}>{o.node}</Scaled></FxWrap></div>)}
         {!playing && layerOn && <Handles key={layerOn.id} box={screen} find={() => { const l = screen.current?.querySelector(`[data-layer="${layerOn.id}"]`); return l?.querySelector('[data-text]') || l; }} onHold={() => onHold('layer', layerOn.id)} onPull={onPull} />}
@@ -302,6 +304,38 @@ function Joining({ clock, f, before, next, shown, cur, children }: { cur: boolea
 function Progress({ clock, total, color }: { clock: Clock; total: number; color: string }) {
   const p = useClock(clock, c => Math.round((c.t / Math.max(0.1, total)) * 400) / 4);
   return <div className="pointer-events-none absolute bottom-0 left-0" style={{ width: `${p}%`, height: '0.7%', background: color }} />;
+}
+/** A film-title effect, drawn at the clock's time with the same code as the made video. `edit` = selected and still: its words can be seen from its very start. */
+function CineLive({ l, clock, size, w, edit = false }: { l: Layer; clock: Clock; size: FrameSize; w: number; edit?: boolean }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [, fontsIn] = useState(0);
+  const area = cineArea(l, size), words = !isLight(l), k = Math.min(1, (w * Math.min(2, window.devicePixelRatio || 1)) / size.w);
+  const top = area.top * size.h, high = (area.bottom - area.top) * size.h, cw = Math.max(2, Math.round(size.w * k)), ch = Math.max(2, Math.round(high * k));
+  useEffect(() => { if (cineReady(l)) return; let on = true; void cineFonts(l).then(() => { if (on) fontsIn(x => x + 1); }); return () => { on = false; }; });
+  useEffect(() => {
+    const [before, after] = l.fx?.part || [0, 0], whole = before + l.len + after, busy = busyParts(l.cine!, whole);
+    let last = -1;
+    const draw = () => {
+      const c = ref.current;
+      if (!c) return;
+      let t = Math.max(0, Math.min(whole - 0.001, before + clock.t - l.at));
+      if (edit && t < 0.06) t = busy[0]?.[1] ?? 0;
+      // standing still: once is enough
+      const now = busy.some(([a, b]) => t >= a && t <= b) ? t : -2 - busy.filter(([, b]) => t > b).length;
+      if (now === last) return;
+      last = now;
+      drawCine(c, l, size, t, whole, k, top);
+    };
+    draw();
+    return clock.subscribe(draw);
+  });
+  const b = words && l.cine ? cineBounds(l, size) : null;
+  return (
+    <>
+      <canvas ref={ref} width={cw} height={ch} className="pointer-events-none absolute left-0 w-full" style={{ top: `${area.top * 100}%`, height: `${(area.bottom - area.top) * 100}%` }} />
+      {b && <div data-text className="pointer-events-none absolute" style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` }} />}
+    </>
+  );
 }
 function TextLive({ l, clock, size, accent }: { l: Layer; clock: Clock; size: FrameSize; accent: string }) {
   const states = textStates(l);
@@ -399,7 +433,9 @@ function LayerSound({ l, clock, n, playing }: { l: Layer; clock: Clock; n: numbe
   const ref = useSynced<HTMLAudioElement>(n, playing, () => ({ pos: l.start + clock.t - l.at, speed: 1 }), l.volume);
   return <audio ref={ref} src={mediaUrl(l.ref!)} preload="auto" />;
 }
-function MusicSound({ src, start, volume, at, clock, n, playing }: { src: string; start: number; volume: number; at: number; clock: Clock; n: number; playing: boolean }) {
-  const ref = useSynced<HTMLAudioElement>(n, playing, () => ({ pos: start + clock.t - at, speed: 1 }), volume);
+function MusicSound({ src, start, volume, at, hush, clock, n, playing }: { src: string; start: number; volume: number; at: number; hush?: string; clock: Clock; n: number; playing: boolean }) {
+  const quiet = useMemo(() => JSON.parse(hush || '[]') as Array<[number, number]>, [hush]);
+  const silent = useClock(clock, c => quiet.some(([a, b]) => c.t >= a && c.t < b));
+  const ref = useSynced<HTMLAudioElement>(n, playing, () => ({ pos: start + clock.t - at, speed: 1 }), silent ? 0 : volume);
   return <audio ref={ref} src={src} preload="metadata" loop />;
 }

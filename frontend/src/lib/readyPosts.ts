@@ -247,7 +247,7 @@ export function buildOtt(all: OttRelease[], today = todayIst(), cinema: CinemaRe
   add({ templateId: 'week-series', group: 'This week', emoji: '📺', kicker: 'This week on OTT', heading: 'New Series to Binge', subheading: range, items: thisWeek.filter(r => r.contentType === 'tv'), ...wk });
   add({ templateId: 'weekend', group: 'This week', emoji: '🛋', kicker: 'Weekend watchlist', heading: 'OTT Releases This Weekend', subheading: fmtRange(fri(week), end), items: approved.filter(r => inRange(r.releaseDate, fri(week), end)).sort(byDate), style: 'weekly', windowFrom: fri(week), windowTo: end, numbered: false });
   add({ templateId: 'today', periodKey: today, group: 'Today', emoji: '🔔', kicker: 'Streaming from today', heading: 'New on OTT Today', subheading: fmtDate(today, { weekday: 'long', day: 'numeric', month: 'short' }), items: approved.filter(r => r.releaseDate === today), style: 'weekly', windowFrom: today, windowTo: today, numbered: false }, 1);
-  add({ templateId: 'week-dubbed', group: 'This week', emoji: '🎙', kicker: 'Dubbed & streaming', heading: 'Dubbed Releases This Week', subheading: range, items: thisWeek.filter(r => !!r.dubLanguage), ...wk });
+  add({ templateId: 'week-dubbed', group: 'This week', emoji: '🎙', kicker: 'Dubbed & streaming', heading: 'Dubbed Releases This Week', subheading: range, items: thisWeek.filter(r => !!r.dubLanguage || !!r.dubs?.length), ...wk });
   add({ templateId: 'just-landed', group: 'Streaming now', emoji: '🆕', kicker: 'Just landed', heading: 'Just Landed on OTT', subheading: fmtRange(addDays(today, -7), addDays(today, -1)), items: approved.filter(r => inRange(r.releaseDate, addDays(today, -7), addDays(today, -1))).sort((a, b) => -byDate(a, b)), style: 'weekly', windowFrom: addDays(today, -7), windowTo: addDays(today, -1), numbered: false });
   const nextFrom = addDays(end, 1), nextTo = addDays(end, 7);
   add({ templateId: 'next-week', group: 'Coming up', emoji: '🗓', kicker: 'Coming next week', heading: 'Coming to OTT Next Week', subheading: fmtRange(nextFrom, nextTo), items: approved.filter(r => inRange(r.releaseDate, nextFrom, nextTo)).sort(byDate), style: 'weekly', windowFrom: nextFrom, windowTo: nextTo, numbered: false });
@@ -481,7 +481,7 @@ function worldScope0(templateId: string, today: string): WorldScope | null {
 export interface DeskScope<T> { label: string; test: (r: T) => boolean }
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 /** OTT / Cinema: language, platform, type, genre or "in cinemas now" — whatever the post is built around. */
-export function deskScope<T extends { language: string | null; genres: string | null; contentType?: string; platform?: string | null; dubLanguage?: string | null; releaseDate: string | null }>(
+export function deskScope<T extends { language: string | null; genres: string | null; contentType?: string; platform?: string | null; dubLanguage?: string | null; dubs?: string[]; releaseDate: string | null }>(
   desk: 'ott' | 'cinema', templateId: string, today = todayIst(),
 ): DeskScope<T> | null {
   const l = templateLang(templateId);
@@ -490,7 +490,7 @@ export function deskScope<T extends { language: string | null; genres: string | 
   const inL = (r: T) => r.language === l || ((r as unknown as CinemaRelease).alsoIn || '').split(',').includes(l);
   return { label: sc ? `${sc.label} · ${langLabel(l)}` : `🗣 ${langLabel(l)}`, test: r => inL(r) && (!sc || sc.test(r)) };
 }
-function deskScope0<T extends { language: string | null; genres: string | null; contentType?: string; platform?: string | null; dubLanguage?: string | null; releaseDate: string | null }>(
+function deskScope0<T extends { language: string | null; genres: string | null; contentType?: string; platform?: string | null; dubLanguage?: string | null; dubs?: string[]; releaseDate: string | null }>(
   desk: 'ott' | 'cinema', templateId: string, today: string,
 ): DeskScope<T> | null {
   let m = templateId.match(/^(?:week|now)-lang-(.+)$/);
@@ -499,7 +499,7 @@ function deskScope0<T extends { language: string | null; genres: string | null; 
   if (m) return { label: '📺 This platform', test: r => !!r.platform && slug(r.platform) === m![1] };
   if (templateId === 'week-movies') return { label: '🎬 Movies', test: r => r.contentType === 'movie' };
   if (templateId === 'week-series') return { label: '📺 Series', test: r => r.contentType === 'tv' };
-  if (templateId === 'week-dubbed') return { label: '🎙 Dubbed', test: r => !!r.dubLanguage };
+  if (templateId === 'week-dubbed') return { label: '🎙 Dubbed', test: r => !!r.dubLanguage || !!r.dubs?.length };
   m = templateId.match(/^genre-(.+)$/);
   const g = m && GENRES.find(x => x.id === m![1]);
   if (g) return { label: `${g.emoji} ${g.label}`, test: r => g.re.test(r.genres || '') };

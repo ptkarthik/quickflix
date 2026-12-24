@@ -7,7 +7,7 @@
 import type { DayFacts } from './onthisday';
 import type { FilmLines } from './filmLines';
 import { genreMood, type GenreMood, type ReelFilm } from './reelHooks';
-import { adjustLayer, layerFrom, newKey, textLayer, type Layer, type MediaItem, type TextStyle } from './reelTimeline';
+import { adjustLayer, layerFrom, newKey, textLayer, type Layer, type MediaItem, type Tracks } from './reelTimeline';
 
 export type AutoKind = 'text' | 'name' | 'gif' | 'sound';
 /** One thing that can be put on for a film. */
@@ -80,16 +80,10 @@ export function optionsFor(films: ReelFilm[], data: Record<string, FilmData>, li
 
 /* ───────────── how they look and where they sit ───────────── */
 
-const LOOKS: Record<GenreMood, { style: TextStyle; enter: string }> = {
-  horror: { style: { font: 'creepster', bg: '', color: '#ff4d4d', strokeW: 10, stroke: '#000000' }, enter: 'fade' },
-  thriller: { style: { font: 'oswald', bg: '#facc15', color: '#111111', caps: true }, enter: 'left' },
-  action: { style: { font: 'anton', bg: '', color: '#ffd400', strokeW: 12, stroke: '#000000', caps: true }, enter: 'stamp' },
-  comedy: { style: { font: 'bungee', bg: '', color: '#ffffff', strokeW: 14, stroke: '#1d4ed8' }, enter: 'elastic' },
-  romance: { style: { font: 'playfair', bg: '#fff1f5', color: '#9d174d', italic: true }, enter: 'rise' },
-  scifi: { style: { font: 'russo', bg: '#06232b', color: '#67e8f9' }, enter: 'zoom' },
-  drama: { style: { font: 'poppins', bg: '#111111', color: '#fbe7b2' }, enter: 'fade' },
-  true: { style: { font: 'oswald', bg: '#c1121f', color: '#ffffff', caps: true }, enter: 'left' },
-  any: { style: { font: 'poppins', bg: '#facc15', color: '#111111' }, enter: 'pop' },
+/** film-title effects (lib/cine) that suit each kind of film */
+const TITLES: Record<GenreMood, [string, string]> = {
+  horror: ['dark', 'glitch'], thriller: ['glitch', 'focus'], action: ['slam', 'cards'], comedy: ['comic', 'neon'], romance: ['soft', 'sweep'],
+  scifi: ['holo', 'neon'], drama: ['focus', 'sweep'], true: ['cards', 'focus'], any: ['sweep', 'slam'],
 };
 
 /** The first height (from `from` to `to`) where a box of that size covers no words of the slide. */
@@ -144,21 +138,35 @@ export function makeLayer(o: AutoOption, film: ReelFilm, taken: Taken[], busy?: 
   const auto = { id: o.id, at: 0, len: 1 };
   const words = o.text || '';
   if (o.kind === 'text') {
-    const look = LOOKS[genreMood(film.genres)];
-    const size = words.length > 44 ? 58 : words.length > 24 ? 68 : 82;
-    const h = Math.min(0.24, (Math.ceil((words.length * size * 0.56) / 900) * size * 1.3 + 40) / 1920);
+    // two effects per kind of film, so neighbours of one genre don't look alike
+    const cine = TITLES[genreMood(film.genres)][[...film.title].reduce((n, c) => n + c.charCodeAt(0), 0) % 2];
+    const size = words.length > 44 ? 48 : words.length > 24 ? 60 : 78;
+    const h = Math.min(0.24, (Math.ceil((words.length * size * 0.72) / 900) * size * 1.76 + 40) / 1920);
     const box = { x: 0.06, w: 0.88, h: r2(h) };
-    return { ...textLayer(0, words), len: 1, look: look.style.bg ? 'box' : 'plain', textSize: size, style: look.style, box: { ...box, y: calmAt(taken, box, TOP, Math.min(0.5, BOTTOM - h), busy) ?? freeAt(taken, box, TOP, BOTTOM - h) ?? TOP }, fx: { enter: look.enter, leave: 'fade' }, auto };
+    return { ...textLayer(0, words), len: 1, look: 'plain', textSize: size, cine, box: { ...box, y: calmAt(taken, box, TOP, Math.min(0.55, BOTTOM - h), busy) ?? freeAt(taken, box, TOP, BOTTOM - h) ?? calmAt([], box, TOP, 0.55, busy) ?? TOP }, auto };
   }
   if (o.kind === 'name') {
     const box = { x: 0.05, w: 0.7, h: 0.1 };
     // just above the film's title, else wherever there's room
-    return { ...textLayer(0, words), len: 1, look: 'box', textSize: 50, style: { font: 'poppins', bg: '#e11d48', color: '#ffffff', align: 'left' }, box: { ...box, y: freeAt(taken, box, 0.64, 0.3) ?? 0.66 }, fx: { enter: 'left', leave: 'fade' }, auto };
+    return { ...textLayer(0, words), len: 1, look: 'plain', textSize: 50, cine: 'plate', box: { ...box, y: freeAt(taken, box, 0.64, 0.3) ?? 0.66 }, auto };
   }
   const l = { ...layerFrom(o.item!, 0), len: 1 };
   if (o.kind === 'sound') return { ...l, volume: 0.6, auto };
   const box = { x: 0.7, w: 0.2, h: 0.1125 };
-  return { ...l, box: { ...box, y: freeAt(taken, box, 0.3, 0.6) ?? 0.32 }, fx: { enter: 'pop', leave: 'fade', loop: 'float' }, auto };
+  return { ...l, box: { ...box, y: freeAt(taken, box, 0.3, 0.6) ?? freeAt(taken, box, TOP, BOTTOM - box.h) ?? 0.32 }, cine: 'burst', fx: { enter: 'slam', leave: 'fade', loop: 'float' }, auto };
+}
+
+/** A draft from before the film-title effects: what auto-fill put on (and you left as it was) gets them, once. */
+export function withTitles(tl: Tracks): Tracks {
+  if (tl.cined) return tl;
+  const by: Record<string, string> = { creepster: 'dark', oswald: 'glitch', anton: 'slam', bungee: 'comic', playfair: 'soft', russo: 'holo' };
+  return { ...tl, cined: true, layers: tl.layers.map(l => {
+    if (!l.auto || l.cine || l.kind === 'sound' || l.kind === 'adjust') return l;
+    if (l.auto.id === CREDITS) return { ...l, cine: 'roll', style: undefined };
+    if (l.kind !== 'text') return l.fx?.enter === 'pop' ? { ...l, cine: 'burst', fx: { ...l.fx, enter: 'slam' } } : l;
+    const plain = { ...l, look: 'plain' as const, style: undefined, words: undefined, fx: { ...l.fx, enter: undefined, leave: undefined } };
+    return { ...plain, cine: l.auto.id.startsWith('name|') ? 'plate' : by[l.style?.font || ''] || 'sweep' };
+  }) };
 }
 
 /* ───────────── when they're on ───────────── */
@@ -170,7 +178,7 @@ const untouched = (l: Layer) => !!l.auto && l.at === l.auto.at && l.len === l.au
  * Every auto-filled piece at its film's time. Several of a kind on one film take turns. A film that's no longer on the
  * timeline has its pieces hidden, and back when the film is back.
  */
-export function arrange(layers: Layer[], spots: Spot[], end: { at: number; len: number }): Layer[] {
+export function arrange(layers: Layer[], spots: Spot[], end: { at: number; len: number }, onBeat?: (l: Layer, at: number, until: number) => number): Layer[] {
   if (!layers.some(l => l.auto)) return layers;
   let changed = false;
   const put = (l: Layer, at: number, len: number, more: Partial<Layer> = {}): Layer => {
@@ -197,10 +205,11 @@ export function arrange(layers: Layer[], spots: Spot[], end: { at: number; len: 
     }
     const mates = layers.filter(x => x.auto && untouched(x) && x.auto.id.startsWith(`${kind}|${film}|`));
     const part = spot.len / mates.length, k = mates.indexOf(l);
-    if (kind === 'sound') return put(l, spot.at + part * k, Math.min(l.dur || part, part));
+    if (kind === 'sound') { const at = spot.at + part * k, to = onBeat?.(l, at, at + part) ?? at; return put(l, to, Math.min(l.dur || part, at + part - to)); }
     // names come in just after the text
     const wait = kind === 'text' || part < 1 ? 0 : 0.35;
-    return put(l, spot.at + part * k + (k ? 0 : wait), part - (k ? 0 : wait));
+    const at = spot.at + part * k + (k ? 0 : wait), to = onBeat?.(l, at, spot.at + part * (k + 1)) ?? at;
+    return put(l, to, spot.at + part * (k + 1) - to);
   });
   return changed ? next : layers;
 }
@@ -222,7 +231,7 @@ export function makeCredits(blocks: string[][], handle: string): Layer[] {
   const base = { at: 0, len: 1 };
   return [
     { ...adjustLayer(0, 1), id: newKey(), name: 'Darker under the credits', fx: { grade: { exposure: -90, saturation: -40 }, effects: [{ id: 'blur', k: 80 }] }, auto: { ...base, id: DIM, need } },
-    { ...textLayer(0, text), len: 1, name: 'Rolling credits', look: 'plain', textSize: Math.min(50, Math.floor(1800 / (rows * 1.3)), Math.floor(880 / (widest * 0.6))), box: { x: 0.08, y: 0, w: 0.84, h: 1 }, style: { font: 'poppins', color: '#ffffff', align: 'center' }, fx: roll(1), auto: { ...base, id: CREDITS, need } },
+    { ...textLayer(0, text), len: 1, name: 'Rolling credits', look: 'plain', textSize: Math.min(50, Math.floor(1800 / (rows * 1.3)), Math.floor(880 / (widest * 0.6))), box: { x: 0.08, y: 0, w: 0.84, h: 1 }, cine: 'roll', fx: roll(1), auto: { ...base, id: CREDITS, need } },
   ];
 }
 /** Is this film in the credits (also after you changed other lines)? */

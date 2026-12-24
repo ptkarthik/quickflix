@@ -30,7 +30,7 @@ export const itemThumb = (x: { ref: string; kind: MediaKind; secs: number }) => 
 /* ───────────── the timeline ───────────── */
 
 /** A video you placed on the main track. */
-export interface MediaClip { key: string; ref: string; name: string; start: number; end: number; /** the whole file */ dur: number; hasAudio: boolean; volume: number; /** 'fill' or a zoom, as for trailer shots */ size: string; /** music gets quieter while it plays */ duck: boolean; /** made by the smart edit: what's already in it */ talk?: { credit: string; trailer: boolean };
+export interface MediaClip { /** your title video, and where it goes */ title?: 'afterCover' | 'end'; key: string; ref: string; name: string; start: number; end: number; /** the whole file */ dur: number; hasAudio: boolean; volume: number; /** 'fill' or a zoom, as for trailer shots */ size: string; /** music gets quieter while it plays */ duck: boolean; /** made by the smart edit: what's already in it */ talk?: { credit: string; trailer: boolean };
   /** full screen following a face: [seconds in the file, 0–1 across the picture] */ follow?: Array<[number, number]> }
 export interface Box { x: number; y: number; w: number; h: number }
 export type TextLook = 'box' | 'plain' | 'outline';
@@ -45,6 +45,8 @@ export interface Layer {
   hasAudio: boolean; volume: number; box: Box; round: boolean; mirror: boolean; duck: boolean; /** hidden or muted, but still there */ off?: boolean;
   text?: string; look?: TextLook; textSize?: number; style?: TextStyle; words?: WordMode; /** when each word is said (seconds into the text) */ timing?: number[];
   fx?: Fx;
+  /** a film-title effect (lib/cine): how a text is drawn letter by letter, or what bursts behind a sticker */
+  cine?: string;
   /** put there by auto-fill: for which film and what; where it was put (moved by you = it stays where you left it); away = its film isn't on the timeline now */
   auto?: { id: string; at: number; len: number; need?: number; away?: boolean };
 }
@@ -62,13 +64,21 @@ export interface Tracks {
   kinds?: StoryKind[];
   /** over the whole Reel */
   master?: Fx;
+  /** auto-filled pieces of an older draft already got the film-title effects (once: what you pick afterwards stays) */
+  cined?: boolean;
+  /** the edit follows the music: filled texts and stickers hit on a beat; the picture pushes on the hard beats */
+  beat?: { extras?: boolean; pulse?: boolean };
+  /** no light sweeping over the cover, the ending and the signature */
+  noLight?: boolean;
+  /** your title video was put in (taken out by you = it stays out) */
+  titled?: boolean;
   /** markers you put on the timeline (seconds) */
   marks?: number[];
   /** rows you locked (can't be changed by a click or a drag) or turned off (hidden / silent, also in the made Reel) */
   rows?: { lock?: RowName[]; off?: RowName[] };
 }
 export type RowName = 'main' | 'fx' | 'over' | 'text' | 'sound' | 'music';
-export const NO_TRACKS: Tracks = { media: [], layers: [] };
+export const NO_TRACKS: Tracks = { media: [], layers: [], cined: true };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -98,6 +108,8 @@ export function layerFrom(x: MediaItem, at: number, part?: { start: number; end:
   return {
     id: newKey(), row: sound ? 'sound' : 'over', kind: x.kind, name: x.name, ref: x.ref, at: r2(at), len: r2(part ? part.end - part.start : timed ? x.secs || 2 : 2.5), start: part?.start ?? 0, dur: timed ? x.secs : 0,
     hasAudio: x.hasAudio && x.kind !== 'gif', volume: 1, box: place.box, round: !!place.round, mirror: false, duck: x.kind === 'video' && x.from === 'mine',
+    // it slams in with light and sparks behind it
+    ...(sound ? {} : { cine: 'burst', fx: { enter: 'slam', leave: 'fade' } }),
   };
 }
 /** Looks and effects over everything below, from `at` on. */
@@ -106,10 +118,15 @@ export const textLayer = (at: number, text = 'Your text'): Layer => ({ id: newKe
 
 /** Your videos join the planned pieces: before the closing slides when you haven't put them anywhere yet. */
 export const clipLen = (m: MediaClip, fx?: Fx) => Math.round(playLen(m.start, m.end, fx) * 1000) / 1000;
-export function withMedia(items: PlanItem[], media: MediaClip[], fx: Record<string, Fx> = {}): PlanItem[] {
+export function withMedia(items: PlanItem[], media: MediaClip[], fx: Record<string, Fx> = {}, titleAt = 0): PlanItem[] {
   if (!media.length) return items;
-  const own: PlanItem[] = media.map(m => ({ pic: { kind: 'media', key: m.key }, secs: clipLen(m, fx[`m-${m.key}`]) }));
-  return items.length > 1 ? [...items.slice(0, -1), ...own, items[items.length - 1]] : [...items, ...own];
+  const piece = (m: MediaClip): PlanItem => ({ pic: { kind: 'media', key: m.key }, secs: clipLen(m, fx[`m-${m.key}`]) });
+  const own = media.filter(m => !m.title).map(piece);
+  const list = !own.length ? items : items.length > 1 ? [...items.slice(0, -1), ...own, items[items.length - 1]] : [...items, ...own];
+  // your title video: at the front (the hook cover goes before it), or after the first slide when that one is the cover
+  const first = media.filter(m => m.title === 'afterCover').map(piece), last = media.filter(m => m.title === 'end').map(piece);
+  const k = Math.min(titleAt, list.length);
+  return [...list.slice(0, k), ...first, ...list.slice(k), ...last];
 }
 
 /** Seconds in the Reel for one second of the file, at its speed. */
@@ -157,7 +174,7 @@ export function textStates(l: Layer): TextState[] {
   return words.slice(0, 24).map((_, i, a) => ({ from: i ? Math.min(l.len, starts[i]) : 0, to: i === a.length - 1 ? l.len : Math.min(l.len, starts[i + 1]), shown: l.words === 'words' ? (i === a.length - 1 ? Infinity : i + 1) : Infinity, lit: l.words === 'karaoke' ? i : -1 })).filter(x => x.to - x.from > 0.03);
 }
 /** The picture(s) of a text: their numbers and where they go. */
-export interface TextPics { pics: number[]; box: Box }
+export interface TextPics { pics: number[]; box: Box; /** a film-title effect: all its pictures in one file (bytes, and for how many frames each shows) */ seq?: Array<[number, number]>; /** it lies with the pictures, under the texts */ under?: boolean }
 export function layersForRender(layers: Layer[], lead: number, size: { w: number; h: number }, picOf: (id: string) => TextPics | undefined) {
   return layers.filter(l => !l.off).flatMap((l): Array<Record<string, unknown>> => {
     const cut = Math.max(0, lead - l.at); // began under the cover
@@ -167,6 +184,7 @@ export function layersForRender(layers: Layer[], lead: number, size: { w: number
     if (l.kind === 'text') {
       const p = picOf(l.id);
       if (!p) return [];
+      if (l.cine) return p.pics.length ? [{ ...base, kind: 'image', pic: p.pics[0], box: p.box, fit: 'contain', seq: p.seq, under: p.under, from: cut || undefined, whole: l.len }] : [];
       return textStates(l).flatMap((s, i) => {
         const at = l.at + s.from - lead;
         const len = s.to - s.from + Math.min(0, at);

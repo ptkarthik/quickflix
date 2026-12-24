@@ -3,8 +3,8 @@
  * each at its own time. Added in one pass over the joined Reel. While a "talking" layer plays, everything else gets quieter.
  */
 import { FINAL } from './multi-trailer.util';
-import { Fx, readFx } from './pro-core';
-import { FxFiles, blendOf, changesPicture, lookGraph, maskGraph, poseGraph, soundChain } from './pro-ffmpeg';
+import { Fx, pulsePoints, readFx } from './pro-core';
+import { FxFiles, blendOf, changesPicture, curveExpr, lookGraph, maskGraph, poseGraph, soundChain, zoomBy } from './pro-ffmpeg';
 import type { Size } from './shape.util';
 
 /** adjust = no picture of its own: its colour, effects and movement go over everything below it for a while */
@@ -32,6 +32,10 @@ export interface LayerSpec {
   fx?: Fx | null;
   /** part of a longer block (a text whose words come one by one): seconds already played, and its whole length */
   from?: number; whole?: number;
+  /** a film-title effect: `pic` holds many pictures, one after the other. The bytes of each, and for how many frames (30 a second) it shows */
+  seq?: Array<[number, number]>;
+  /** a `pic` that lies with the pictures (light behind a sticker), not over everything like a text */
+  under?: boolean;
 }
 export interface ReadyLayer extends LayerSpec { file: string; hasAudio: boolean }
 
@@ -54,9 +58,23 @@ export function readLayers(raw: unknown): LayerSpec[] {
     return [{
       kind, ref, pic, at: num(x.at, 0, 600, 0), len, start: num(x.start, 0, 36000, 0), volume: num(x.volume, 0, 2, 1),
       box: { w, h, x: num(b.x, 0, 1 - w, 0), y: num(b.y, 0, 1 - h, 0) },
-      fit: x.fit === 'contain' ? 'contain' : 'cover', round: x.round === true, mirror: x.mirror === true, duck: x.duck === true, fx: readFx(x.fx), from: num(x.from, 0, 600, 0) || undefined, whole: num(x.whole, 0, 600, 0) || undefined,
+      fit: x.fit === 'contain' ? 'contain' : 'cover', round: x.round === true, mirror: x.mirror === true, duck: x.duck === true, fx: readFx(x.fx), from: num(x.from, 0, 600, 0) || undefined, whole: num(x.whole, 0, 600, 0) || undefined, seq: readSeq(x.seq), under: x.under === true || undefined,
     }];
   });
+}
+
+function readSeq(raw: unknown): LayerSpec['seq'] {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 4000) return undefined;
+  const ok = raw.every(x => Array.isArray(x) && x.length === 2 && Number.isInteger(x[0]) && x[0] > 0 && Number.isInteger(x[1]) && x[1] > 0);
+  return ok && raw.reduce((n, x) => n + x[1], 0) <= 18000 ? (raw as Array<[number, number]>) : undefined;
+}
+/** what an uploaded picture is, by its first bytes */
+export const pictureExt = (b: Buffer) => (b.subarray(0, 4).toString('latin1') === 'RIFF' ? 'webp' : b[0] === 0xff ? 'jpg' : 'png');
+/** Many pictures in one file → which picture (from, to: bytes) each frame shows. One picture only, or not what it says: null. */
+export function seqFrames(seq: LayerSpec['seq'], bytes: number): Array<[number, number]> | null {
+  if (!seq || seq.length < 2 || seq.reduce((n, x) => n + x[0], 0) !== bytes) return null;
+  let at = 0;
+  return seq.flatMap(([size, times]) => { const one: [number, number] = [at, at += size]; return Array.from({ length: times }, () => one); });
 }
 
 /**
@@ -83,6 +101,9 @@ export function placeLayers(list: ReadyLayer[], lens: number[], joins: number[],
   });
 }
 
+/** A slow filter (blur, colours) works only while its effect shows, not on the whole Reel. Filters that can't be switched stay as they are. */
+export const onlyWhile = (f: string, at: number, len: number) => f.replace(/^((?:\[\w+\])(?:gblur|lut3d|boxblur|unsharp|hue|eq|colorbalance)=[^,;'"\[\]]*)(\[\w+\])$/, (_, a: string, b: string) => `${a}:enable='between(t,${r3(Math.max(0, at - 0.05))},${r3(at + len + 0.05)})'${b}`);
+
 /**
  * One pass: the Reel + what lies on it, in order (the last one on top), + the look of the whole Reel under the texts.
  * Sounds are mixed and kept from clipping.
@@ -96,7 +117,9 @@ export function layerArgs(base: string, layers: ReadyLayer[], size: Size, total:
   const masterLook = () => {
     if (done) return;
     done = true;
-    if (changesPicture(master)) { f.push(...lookGraph(master, v, '[mst]', files, size)); v = '[mst]'; }
+    // a small push on the beats of the music (texts on top stay still)
+    if (master?.pulse?.length) { f.push(`${v}${zoomBy(curveExpr([[0, 1], ...pulsePoints(master.pulse).filter(p => p[0] > 0), [total + 1, 1]]), size.w, size.h)}[mpl]`); v = '[mpl]'; }
+    if (changesPicture(master && { ...master, pulse: undefined })) { f.push(...lookGraph(master, v, '[mst]', files, size)); v = '[mst]'; }
   };
   const duck = layers.filter(l => l.duck && l.hasAudio && l.volume > 0).map(l => `volume=0.3:enable='between(t,${l.at},${r3(l.at + l.len)})'`);
   f.push(`[0:a]aresample=48000,aformat=channel_layouts=stereo${duck.length ? `,${duck.join(',')}` : ''}[a0]`);
@@ -105,7 +128,7 @@ export function layerArgs(base: string, layers: ReadyLayer[], size: Size, total:
   layers.forEach((l, i) => {
     if (l.kind === 'adjust') {
       const at = { w: size.w, h: size.h, cx: size.w / 2, cy: size.h / 2, at: l.at, len: l.len, size };
-      f.push(`${v}split[k${i}][j${i}]`, ...lookGraph(l.fx, `[j${i}]`, `[q${i}]`, files, size), ...poseGraph(l.fx, `[q${i}]`, `[k${i}]`, `[o${i}]`, files, at));
+      f.push(`${v}split[k${i}][j${i}]`, ...lookGraph(l.fx, `[j${i}]`, `[q${i}]`, files, size).map(x => onlyWhile(x, l.at, l.len)), ...poseGraph(l.fx, `[q${i}]`, `[k${i}]`, `[o${i}]`, files, at));
       v = `[o${i}]`;
       return;
     }
@@ -114,11 +137,12 @@ export function layerArgs(base: string, layers: ReadyLayer[], size: Size, total:
     /** read a little longer than it shows (a single picture would get lost); it's only shown and heard while it lasts */
     const read = String(r3(l.len + 0.2));
     const alphaWebm = l.kind === 'gif' && l.file.endsWith('.webm');
-    if (l.kind === 'image' || (l.kind === 'gif' && l.file.endsWith('.png'))) args.push('-loop', '1', '-framerate', '30', '-t', read, '-i', l.file);
+    if (l.seq) args.push('-framerate', '30', '-t', read, '-i', l.file);
+    else if (l.kind === 'image' || (l.kind === 'gif' && l.file.endsWith('.png'))) args.push('-loop', '1', '-framerate', '30', '-t', read, '-i', l.file);
     else if (l.kind === 'gif') args.push(...(alphaWebm ? ['-c:v', 'libvpx-vp9'] : []), '-stream_loop', '-1', '-t', read, '-i', l.file);
     else args.push('-ss', String(r3(l.start)), '-t', read, '-i', l.file);
     if (l.kind !== 'sound') {
-      if (l.pic !== undefined) masterLook(); // texts stay clean: the Reel's look goes under them
+      if (l.pic !== undefined && !l.under) masterLook(); // texts stay clean: the Reel's look goes under them
       const fx = l.fx;
       const w = even(l.box.w * size.w);
       const h = l.round ? w : even(l.box.h * size.h);

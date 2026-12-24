@@ -66,7 +66,7 @@ async function readLibrary(): Promise<Map<string, MediaItem>> {
 
 const SECTIONS: Array<{ id: AutoSection; name: string; Icon: React.ElementType; kinds: AutoKind[]; hint: string }> = [
   { id: 'text', name: 'Text', Icon: Type, kinds: ['text'], hint: 'A line about each film, from what its critics say. It sits where the slide has room.' },
-  { id: 'name', name: 'Name captions', Icon: Type, kinds: ['name'], hint: 'The actors and the director, sliding in on their film.' },
+  { id: 'name', name: 'Name captions', Icon: Type, kinds: ['name'], hint: 'The actors and the director, on a golden plate on their film.' },
   { id: 'credits', name: 'Rolling credits', Icon: Type, kinds: [], hint: 'Every film with its director and actors, rolling over the ending. The ending stays a little longer for it.' },
   { id: 'fun', name: 'GIFs & sounds', Icon: Sparkles, kinds: ['gif', 'sound'], hint: 'An animated emoji and a sound that suit each film.' },
   { id: 'music', name: 'Music', Icon: Music, kinds: [], hint: 'One free track under the whole video, picked for these films.' },

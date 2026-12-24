@@ -301,7 +301,7 @@ export function planJoins(segs: Array<Seg & { own?: number }>, style: JoinStyle,
 }
 
 /** Step 2: join the intermediate files; optional quiet music under everything; 1.5 s fade-out at the end. */
-export function joinArgs(files: string[], lens: number[], joins: Join[], music: { path: string; start: number; volume: number; fadeOut?: number; /** quieter between these seconds (you're talking) */ duck?: Array<[number, number]> } | null, out: string, look: { effect?: string | null; /** something still goes over it: a quick, nearly lossless copy */ draft?: boolean; /** fade at the end when there's no music */ fadeOut?: number; /** the video's size: every piece is made exactly this (and the same pixels / colours / sound) before joining */ size?: Size } = {}): string[] {
+export function joinArgs(files: string[], lens: number[], joins: Join[], music: { path: string; start: number; volume: number; fadeOut?: number; /** quieter between these seconds (you're talking): from, to, how loud (0.3) */ duck?: Array<[number, number, number?]> } | null, out: string, look: { effect?: string | null; /** something still goes over it: a quick, nearly lossless copy */ draft?: boolean; /** fade at the end when there's no music */ fadeOut?: number; /** the video's size: every piece is made exactly this (and the same pixels / colours / sound) before joining */ size?: Size } = {}): string[] {
   const z = look.size || REEL;
   const args = ['-hide_banner', '-loglevel', 'error', '-y'];
   // Each piece is opened by the join itself, when its turn comes. As normal inputs they are all read at once and wait in
@@ -340,7 +340,7 @@ export function joinArgs(files: string[], lens: number[], joins: Join[], music: 
   f.push(`${v}${look.effect ? `${look.effect},` : ''}format=yuv420p[vout]`);
   if (music) {
     args.push('-stream_loop', '-1', '-ss', String(music.start), '-i', music.path);
-    f.push(`[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=${music.volume.toFixed(2)}${(music.duck || []).map(([x, y]) => `,volume=0.3:enable='between(t,${x},${y})'`).join('')},atrim=0:${total}[mu]`);
+    f.push(`[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=${music.volume.toFixed(2)}${(music.duck || []).map(([x, y, v = 0.3]) => `,volume=${v}:enable='between(t,${x},${y})'`).join('')},atrim=0:${total}[mu]`);
     f.push(`${a}[mu]amix=inputs=2:duration=first:normalize=0,${fade}[aout]`);
   } else f.push(`${a}${fade}[aout]`);
   args.push('-filter_complex', f.join(';'), '-map', '[vout]', '-map', '[aout]', '-t', String(total), ...(look.draft ? ENC : FINAL), '-movflags', '+faststart', out);

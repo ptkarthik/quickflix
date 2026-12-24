@@ -5,7 +5,7 @@ import { textLayer, type Layer, type TextStyle, type WordMode } from './reelTime
 
 /* ───────────── one tool from the Edit panel: hover = see it, click = use it, drag = put it on the timeline ───────────── */
 
-export interface TextDesign { style: TextStyle; look: 'box' | 'plain'; words?: WordMode; enter?: string }
+export interface TextDesign { style: TextStyle; look: 'box' | 'plain'; words?: WordMode; enter?: string; /** a film-title effect (lib/cine) */ cine?: string }
 export interface Tool {
   name: string;
   /** a transition */
@@ -104,10 +104,10 @@ export function tryTool(tool: Tool, s: { frames: Placed[]; overs: Over[]; layers
     return { ...base, overs: [], frames: move(base.frames.map((f, i) => (i === k ? { ...f, join: { ...tool.join!, d } } : f)), k, at - b.at), from: Math.max(a.at, at - 0.6), to: at + d + Math.min(0.7, b.secs - d) };
   }
   if (tool.text) {
-    const { style, look, words, enter } = tool.text;
+    const { style, look, words, enter, cine } = tool.text;
     const l = layers.find(x => x.id === on && x.kind === 'text');
-    if (!l) { const n: Layer = { ...textLayer(t), id: 'try', style, look, words, fx: enter ? { enter } : undefined }; return { ...base, overs: [], layers: [...layers, n], from: t, to: Math.min(s.total, t + n.len) }; }
-    const as = { ...l, style, look, words, timing: words === 'type' ? undefined : l.timing, fx: { ...l.fx, enter } };
+    if (!l) { const n: Layer = { ...textLayer(t), id: 'try', style, look, words, cine, len: 3, fx: enter ? { enter } : undefined }; return { ...base, overs: [], layers: [...layers, n], from: t, to: Math.min(s.total, t + n.len) }; }
+    const as = { ...l, style, look, words, cine, timing: words === 'type' ? undefined : l.timing, fx: { ...l.fx, enter } };
     return { ...base, overs: [], layers: layers.map(x => (x === l ? as : x)), from: l.at, to: l.at + Math.min(l.len, 3) };
   }
   const p = tool.fx || {};

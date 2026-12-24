@@ -20,7 +20,7 @@ import { probeFromStderr } from './trailer-reel.util';
 import { HOOK_PROMPT, STORY_PROMPT, readHookCtx, readHookFilms, readHooks, readStory } from './hooks.util';
 import { CAPTION_LANGUAGES, CAPTION_PROMPT, mergeCaption, readLines, splitCaption } from './caption.util';
 import { Upload, placeUpload } from './upload.util';
-import { layerArgs, placeLayers, readLayers, type ReadyLayer } from './layers.util';
+import { layerArgs, pictureExt, placeLayers, readLayers, seqFrames, type ReadyLayer } from './layers.util';
 import { filmFromFile } from './media.util';
 import { Make, Stop, firstThatWorks, fpsOf, inParallel, sideBySide, versions } from './encode.util';
 
@@ -682,6 +682,27 @@ export class FilmTrailersService {
   /** what's being made right now, for the Reel maker's progress line */
   progress() { return this.now; }
 
+  /** An uploaded picture on disk; a film-title effect as numbered pictures, one per frame (the same one again = a link, no copy). */
+  private layerPicture(l: ReadyLayer, b: Buffer, dir: string, name: string) {
+    const frames = seqFrames(l.seq, b.length);
+    if (!frames) {
+      const one = l.seq ? b.subarray(0, l.seq[0][0]) : b;
+      l.seq = undefined;
+      l.file = path.join(dir, `${name}.${pictureExt(one)}`);
+      fs.writeFileSync(l.file, one);
+      return;
+    }
+    const ext = pictureExt(b), own = path.join(dir, name);
+    fs.mkdirSync(own);
+    const file = (i: number) => path.join(own, `${String(i).padStart(5, '0')}.${ext}`);
+    // the last one stays a little longer, so nothing ends a frame early
+    [...frames, ...Array(8).fill(frames[frames.length - 1]) as typeof frames].forEach((f, i, all) => {
+      const same = i && all[i - 1] === f;
+      if (same) { try { fs.linkSync(file(i - 1), file(i)); return; } catch { /* no links on this disk: written again */ } }
+      fs.writeFileSync(file(i), b.subarray(f[0], f[1]));
+    });
+    l.file = path.join(own, `%05d.${ext}`);
+  }
   private async renderNow(input: Parameters<FilmTrailersService['render']>[0], stop: Stop): Promise<{ mp4: Buffer; seconds: number; credit: string | null; coverAt: number | null; plainCuts?: boolean }> {
     const o = input.options || {};
     // a style preset (smooth / punchy / …) or any of the slide Reel's transitions (fade, slideleft, mixed, none…)
@@ -698,7 +719,7 @@ export class FilmTrailersService {
     const audio = ['trailer', 'music', 'mix', 'none'].includes(o.audio as string) ? (o.audio as string) : 'trailer';
     const trailerVolume = audio === 'music' || audio === 'none' ? 0 : clamp(o.trailerVolume, 0, 1.5, audio === 'mix' ? 0.5 : 0.8);
     const films = (Array.isArray(o.films) ? o.films : []).slice(0, 12) as Array<Record<string, unknown>>;
-    const segs: Array<Seg & { buf?: Buffer; /** a video you placed yourself: its own volume, whatever the trailers do */ own?: number; /** the music gets quieter under it */ duck?: boolean; /** its colour, effects, speed, movement and sound */ fx?: Fx | null; /** what the timeline put after it */ after?: Join; end?: number }> = [];
+    const segs: Array<Seg & { buf?: Buffer; /** a video you placed yourself: its own volume, whatever the trailers do */ own?: number; /** the music gets quieter under it */ duck?: boolean; /** no music at all under it (it has its own) */ hush?: boolean; /** its colour, effects, speed, movement and sound */ fx?: Fx | null; /** what the timeline put after it */ after?: Join; end?: number }> = [];
     const credits = new Set<string>();
     const find = async (ref: unknown) => {
       const m = typeof ref === 'string' && input.media ? await input.media(ref) : null;
@@ -741,7 +762,7 @@ export class FilmTrailersService {
           const start = Math.min(from, Math.max(0, m.duration - 0.1));
           const end = start + till - from;
           const own = x.size === 'fill' ? 'fill' : clamp(x.size, 1, 3, 1);
-          segs.push({ kind: 'clip', file: m.path, start, len: playLen(start, end, fx), end, hasAudio: m.hasAudio && !fx?.still, film: -10 - segs.length, size: own, bars: m.bars, src: m.size, own: clamp(x.volume, 0, 2, 1), duck: x.duck === true && m.hasAudio && x.volume !== 0, follow: own === 'fill' && !changesTime(fx) ? readFollow(x.follow, start) : undefined });
+          segs.push({ kind: 'clip', file: m.path, start, len: playLen(start, end, fx), end, hasAudio: m.hasAudio && !fx?.still, film: -10 - segs.length, size: own, bars: m.bars, src: m.size, own: clamp(x.volume, 0, 2, 1), duck: x.duck === true && m.hasAudio && x.volume !== 0, hush: x.hush === true && m.hasAudio && x.volume !== 0, follow: own === 'fill' && !changesTime(fx) ? readFollow(x.follow, start) : undefined });
         } else if (Number.isInteger(x?.film) && films[x.film as number]) {
           const only = Array.isArray(x.shots) ? (x.shots as unknown[]).filter((k): k is number => Number.isInteger(k)) : undefined;
           shotsOf(films[x.film as number], x.film as number, only);
@@ -826,7 +847,7 @@ export class FilmTrailersService {
       const later = segs.map((s, i) => i).filter(i => segs[i].kind === 'card' && segs[i].freezeOf !== undefined);
       await inParallel(segs.map((_, i) => i).filter(i => !later.includes(i)), sideBySide(), piece);
       for (const i of later) await piece(i);
-      let music: { path: string; start: number; volume: number; fadeOut: number; duck?: Array<[number, number]> } | null = null;
+      let music: { path: string; start: number; volume: number; fadeOut: number; duck?: Array<[number, number, number?]> } | null = null;
       let credit: string | null = null;
       const musicLook = { start: clamp(o.audioStart, 0, 600, 0), volume: clamp(o.musicVolume, 0, 1.5, audio === 'mix' ? 0.25 : 0.6), fadeOut: clamp(o.fadeOut, 0, 5, 1.5) };
       if ((audio === 'music' || audio === 'mix') && input.audio?.buffer.length) {
@@ -844,7 +865,7 @@ export class FilmTrailersService {
       let reelSeconds = seconds;
       if (music) {
         let t = 0;
-        music.duck = segs.flatMap((s, i): Array<[number, number]> => { const at = t; t = Math.round((t + s.len - (joins[i]?.d || 0)) * 1000) / 1000; return s.duck ? [[at, Math.round((at + s.len) * 1000) / 1000]] : []; });
+        music.duck = segs.flatMap((s, i): Array<[number, number, number?]> => { const at = t; t = Math.round((t + s.len - (joins[i]?.d || 0)) * 1000) / 1000; const to = Math.round((at + s.len) * 1000) / 1000; return s.hush ? [[at, to, 0]] : s.duck ? [[at, to]] : []; });
       }
       step('Joining the pieces');
       try {
@@ -859,7 +880,7 @@ export class FilmTrailersService {
       let final = out;
       const placed = placeLayers(layers, segs.map(s => s.len), joinsUsed.map((j, i) => (o.timebase === 'reel' ? (joins[i].d ? j.d - joins[i].d : 0) : j.d)), reelSeconds);
       if (placed.length || master) {
-        placed.forEach((l, i) => { if (l.pic !== undefined) { l.file = path.join(dir, `layer${i}.png`); fs.writeFileSync(l.file, input.pics![l.pic]); } });
+        placed.forEach((l, i) => { if (l.pic !== undefined) this.layerPicture(l, input.pics![l.pic], dir, `layer${i}`); });
         for (const [i, l] of placed.entries()) {
           if (l.kind !== 'video' && l.kind !== 'sound') continue;
           if (!l.fx || !changesTime(l.fx)) continue;
@@ -874,11 +895,11 @@ export class FilmTrailersService {
         step('Adding what lies on top');
         final = path.join(dir, 'with-layers.mp4');
         // texts last (over the Reel's look), everything else in your order
-        const order = [...placed.filter(l => l.pic === undefined), ...placed.filter(l => l.pic !== undefined)];
+        const order = [...placed.filter(l => l.pic === undefined || l.under), ...placed.filter(l => l.pic !== undefined && !l.under)];
         await this.ffmpeg(layerArgs(out, order, size, reelSeconds, final, { files: fxFiles, master }), Math.max(300000, reelSeconds * 30000), 'Adding what lies on top', dir, make);
       }
       const mp4 = fs.readFileSync(final);
-      if (credits.size) credit = [credit, ...credits].filter(Boolean).join('\n');
+      if (credits.size) credit = [...new Set([credit, ...credits])].filter(Boolean).join('\n');
       this.logger.log(`[Trailers] Reel: ${films.length} film(s), ${segs.filter(s => s.kind === 'clip').length} shots, ${style}, ${seconds.toFixed(1)} s, ${(mp4.length / 1e6).toFixed(1)} MB`);
       // the Reel's cover on Instagram: the middle of the first slide (the post's cover) when the Reel starts with one
       const coverAt = segs[0]?.kind === 'card' ? Math.round((segs[0].len / 2) * 100) / 100 : null;

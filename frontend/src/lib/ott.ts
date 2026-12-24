@@ -37,6 +37,8 @@ export interface OttRelease {
   createdAt: string;
   updatedAt: string;
   dubLanguage: string | null;
+  /** dubs that come on the same day and platform: shown with the film, not as cards of their own */
+  dubs?: string[];
   originalYear: number | null;
   trust: Trust;
   trustReason: string | null;

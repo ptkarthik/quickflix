@@ -1,3 +1,4 @@
+import { oneEach } from '../ott/copies.util';
 import { BadRequestException, Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -96,7 +97,7 @@ export class MoodsService implements OnApplicationBootstrap, OnModuleDestroy {
     const since = new Date(Date.parse(today) - (desk === 'ott' ? 120 : 60) * DAY).toISOString().slice(0, 10);
     const ok = { NOT: { status: 'REJECTED' }, tmdbId: { not: null }, releaseDate: { gte: since, lte: today }, OR: [{ status: 'APPROVED' }, { trust: { in: ['CONFIRMED', 'CORROBORATED'] } }] };
     const rows = desk === 'ott'
-      ? (await this.prisma.ottRelease.findMany({ where: ok })).map(r => ({ ...r, kind: r.contentType === 'tv' ? 'tv' : 'movie' }))
+      ? oneEach(await this.prisma.ottRelease.findMany({ where: ok })).map(r => ({ ...r, kind: r.contentType === 'tv' ? 'tv' : 'movie' }))
       : (await this.prisma.cinemaRelease.findMany({ where: ok })).filter(r => !r.ottDate || r.ottDate > today).map(r => ({ ...r, kind: 'movie', platform: null }));
     const world = new Map((await this.prisma.worldTitle.findMany({ where: { tmdbId: { in: rows.map(r => r.tmdbId!) } }, select: WORLD_FIELDS })).map(w => [keyOf(w), w]));
     return rows.map(r => {

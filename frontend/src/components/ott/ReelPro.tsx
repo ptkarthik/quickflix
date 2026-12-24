@@ -7,6 +7,7 @@ import { API_BASE, apiFetch } from '@/lib/api';
 import { errorText } from '@/lib/library';
 import { useClock, type Clock, type Layer, type TextStyle, type WordMode } from '@/lib/reelTimeline';
 import { LookDefs, TransitionTile } from './ProView';
+import { CINE, cineOf } from '@/lib/cine';
 import { FONTS } from './ReelStage';
 import { ToolBtn } from './ReelTool';
 import type { TextDesign, Tool } from '@/lib/reelTools';
@@ -84,6 +85,21 @@ const TEXT_STYLES: Array<{ id: string; label: string; s: TextStyle; enter?: stri
 ];
 const GRADE_LABEL: Record<(typeof GRADE_KEYS)[number], string> = { exposure: 'Exposure', contrast: 'Contrast', saturation: 'Saturation', temp: 'Warmth', tint: 'Tint', hue: 'Hue', blacks: 'Blacks', shadows: 'Shadows', mids: 'Midtones', highlights: 'Highlights', whites: 'Whites', fade: 'Faded film' };
 
+/** Film-title effects: a click, and the text is drawn like a film's title. */
+function CineDesigns({ now, onPick }: { now?: string; onPick: (d: TextDesign, name: string) => void }) {
+  return (
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-1.5">
+      {CINE.filter(c => c.for === 'text' || c.for === 'name').map(c => {
+        const d: TextDesign = { style: {}, look: 'plain', cine: c.id };
+        return (
+          <ToolBtn key={c.id} tool={{ name: c.label, text: d } satisfies Tool} aria-pressed={now === c.id} onClick={() => onPick(d, c.label)} className={`${tile(now === c.id)} flex h-12 items-center justify-center px-1`} >
+            <span style={{ fontFamily: FONTS.find(f => f.id === c.mat.font)?.css, background: `linear-gradient(${c.mat.face[0]}, ${c.mat.face[1]} 40%, ${c.mat.face[2]} 55%, ${c.mat.face[4]} 65%, ${c.mat.face[5]})`, WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent', filter: `drop-shadow(0 0 5px ${c.mat.glow}88)`, textTransform: c.mat.caps ? 'uppercase' : undefined, fontSize: 14 }}>{c.label}</span>
+          </ToolBtn>
+        );
+      })}
+    </div>
+  );
+}
 const designOf = (x: (typeof TEXT_STYLES)[number]): TextDesign => ({ style: x.s, look: x.id === 'box' ? 'box' : 'plain', words: x.words, enter: x.enter });
 function Designs({ onPick }: { onPick: (d: TextDesign, name: string) => void }) {
   return (
@@ -164,13 +180,13 @@ export function ReelPro({ fit, target, tab, onTab, clock, luts, onLut, beatsStat
       {now === 'colour' && <ColourTools fx={fx} set={set} onStart={onStart} onFx={onFx} target={target} clock={clock} />}
       {now === 'effects' && <Effects t={target} set={set} onStart={onStart} onFx={onFx} />}
       {now === 'speed' && <Speed t={target} set={set} onStart={onStart} onFx={onFx} onFreeze={onFreeze} onTrimTo={onTrimTo} />}
-      {now === 'animate' && <Animate t={target} clock={clock} set={set} onStart={onStart} onFx={onFx} onFollow={onFollow} />}
+      {now === 'animate' && <Animate t={target} clock={clock} onLayer={onLayer} set={set} onStart={onStart} onFx={onFx} onFollow={onFollow} />}
       {now === 'cutout' && <Cutout t={target} set={set} onStart={onStart} onFx={onFx} />}
       {now === 'sound' && <Sound key={`${target.src?.ref}${target.src?.start}`} t={target} set={set} onStart={onStart} onFx={onFx} onDetach={onDetach} onTrimTo={target.kind === 'layer' ? onTrimTo : null} onCaptions={onCaptions} />}
       {now === 'text' && (target.layer?.kind === 'text'
         ? <TextTools l={target.layer} onStart={onStart} onLayer={onLayer} onFx={onFx} fx={fx} />
         : <div className="grid gap-5 lg:grid-cols-2">
-          <section className="lg:col-span-2"><div className={`${head} mb-1`}>Add a text in a design</div><Designs onPick={onAddText} /></section>
+          <section className="lg:col-span-2"><div className={`${head} mb-1`}>Add a text with a film-title effect</div><CineDesigns onPick={onAddText} /><div className={`${head} mb-1 mt-3`}>Add a simple text</div><Designs onPick={onAddText} /></section>
           <PasteCaptions onPaste={onPasteCaptions} />
           <section className="space-y-2">
             <div className={head}>Beats of the music</div>
@@ -481,7 +497,7 @@ function Place({ fit, t, clock, set, onStart, onFx, onLayer, onSecs }: { fit?: P
     </div>
   );
 }
-function Animate({ t, clock, set, onStart, onFx, onFollow }: { t: ProTarget; clock: Clock; set: (p: Partial<Fx>) => void; onStart: () => void; onFx: (p: Partial<Fx>) => void; onFollow?: (() => Promise<string>) | null }) {
+function Animate({ t, clock, set, onStart, onFx, onLayer, onFollow }: { onLayer: (p: Partial<Layer>) => void; t: ProTarget; clock: Clock; set: (p: Partial<Fx>) => void; onStart: () => void; onFx: (p: Partial<Fx>) => void; onFollow?: (() => Promise<string>) | null }) {
   const [follow, setFollow] = useState<{ busy: boolean; msg: string }>({ busy: false, msg: '' });
   const fx = t.fx || {};
   const onTop = t.kind === 'card' || (t.kind === 'layer' && t.layer?.kind !== 'adjust');
@@ -507,6 +523,8 @@ function Animate({ t, clock, set, onStart, onFx, onFollow }: { t: ProTarget; clo
               {fx[k] && <Slide label="Takes" value={fx[lk] ?? (k === 'enter' ? 0.45 : 0.35)} min={0.1} max={2} step={0.05} unit=" s" onStart={onStart} onChange={v => onFx({ [lk]: v })} />}
             </div>
           ))}
+          {t.layer?.row === 'over' && <div className="flex flex-wrap items-center gap-2"><button aria-pressed={!!t.layer.cine} onClick={() => { onStart(); onLayer({ cine: t.layer!.cine ? undefined : 'burst' }); }} className={pill(!!t.layer.cine)}>Light, shock wave and sparks behind it</button></div>}
+          {t.layer?.cine && t.layer.kind === 'text' && <p className="text-slate-400">This text has a film-title effect: it comes and goes by itself. Change it under Text.</p>}
           <div className={head}>All the time</div>
           <div className="flex flex-wrap gap-1"><button onClick={() => set({ loop: undefined })} className={pill(!fx.loop)}>Still</button>{LOOPS.map(l => <ToolBtn key={l.id} tool={{ name: l.label, fx: { loop: l.id } }} aria-pressed={fx.loop === l.id} onClick={() => set({ loop: l.id })} className={pill(fx.loop === l.id)}>{l.label}</ToolBtn>)}</div>
           <Slide label="Turned" value={fx.rotate || 0} min={-180} max={180} unit="°" zero={0} onStart={onStart} onChange={v => onFx({ rotate: v || undefined })} />
@@ -640,29 +658,35 @@ function TextTools({ l, fx, onStart, onLayer, onFx }: { l: Layer; fx: Fx; onStar
   const s = l.style || {};
   const put = (p: Partial<TextStyle>) => onLayer({ style: { ...s, ...p } });
   const click = (p: Partial<TextStyle>) => { onStart(); put(p); };
+  const cine = cineOf(l.cine), caps = s.caps ?? cine?.mat.caps ?? false;
   const boxed = s.bg !== undefined ? !!s.bg : l.look === 'box' || !l.look;
   return (
     <div className="space-y-4">
       <textarea value={l.text} onFocus={onStart} onChange={e => onLayer({ text: e.target.value, timing: undefined })} rows={2} aria-label="Text" className="w-full rounded-md border border-slate-700 bg-slate-950 p-2 text-sm" />
       <section>
-        <div className={`${head} mb-1`}>Designs</div>
-        <Designs onPick={d => { onStart(); onLayer({ style: d.style, look: d.look, words: d.words, timing: d.words === 'type' ? undefined : l.timing }); onFx({ enter: d.enter }); }} />
+        <div className={`${head} mb-1`}>Film-title effects</div>
+        <CineDesigns now={l.cine} onPick={d => { onStart(); onLayer({ cine: d.cine, words: undefined, timing: undefined, look: 'plain', style: l.cine ? s : {} }); onFx({ enter: undefined, leave: undefined }); }} />
+        <div className={`${head} mb-1 mt-3`}>Simple designs</div>
+        <Designs onPick={d => { onStart(); onLayer({ cine: undefined, style: d.style, look: d.look, words: d.words, timing: d.words === 'type' ? undefined : l.timing }); onFx({ enter: d.enter }); }} />
       </section>
       <div className="grid gap-x-8 gap-y-3 lg:grid-cols-2">
         <section className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <select aria-label="Font" value={s.font || 'poppins'} onChange={e => click({ font: e.target.value })} className={sel}>{FONTS.map(f => <option key={f.id} value={f.id} style={{ fontFamily: f.css }}>{f.label}</option>)}</select>
+            <select aria-label="Font" value={s.font || cine?.mat.font || 'poppins'} onChange={e => click({ font: e.target.value })} className={sel}>{FONTS.map(f => <option key={f.id} value={f.id} style={{ fontFamily: f.css }}>{f.label}</option>)}</select>
             {(['left', 'center', 'right'] as const).map(a => <button key={a} onClick={() => click({ align: a })} className={pill((s.align || 'center') === a)}>{a === 'center' ? 'Middle' : a === 'left' ? 'Left' : 'Right'}</button>)}
-            <button onClick={() => click({ caps: !s.caps })} className={pill(!!s.caps)}>CAPS</button>
-            <button onClick={() => click({ italic: !s.italic })} className={`${pill(!!s.italic)} italic`}>Italic</button>
+            <button onClick={() => click({ caps: !caps })} className={pill(caps)}>CAPS</button>
+            {!cine && <button onClick={() => click({ italic: !s.italic })} className={`${pill(!!s.italic)} italic`}>Italic</button>}
           </div>
           <Slide label="Size" value={l.textSize || 84} min={30} max={300} onStart={onStart} onChange={v => onLayer({ textSize: v })} />
-          <Slide label="Spacing" value={s.spacing || 0} min={-8} max={60} zero={0} onStart={onStart} onChange={v => put({ spacing: v || undefined })} />
+          {!cine && <Slide label="Spacing" value={s.spacing || 0} min={-8} max={60} zero={0} onStart={onStart} onChange={v => put({ spacing: v || undefined })} />}
           <Slide label="Height" value={l.box.y * 100} min={0} max={100 - l.box.h * 100} unit="%" onStart={onStart} onChange={v => onLayer({ box: { ...l.box, y: v / 100 } })} />
           <div className={head}>How the words come</div>
-          <div className="flex flex-wrap gap-1">{([[undefined, 'All at once'], ['type', 'Typed'], ['words', 'Word by word'], ['karaoke', 'Spoken word lit']] as Array<[WordMode | undefined, string]>).map(([id, label]) => <button key={label} onClick={() => { onStart(); onLayer({ words: id }); }} className={pill(l.words === id)}>{label}</button>)}</div>
+          <div className="flex flex-wrap gap-1">{([[undefined, 'All at once'], ['type', 'Typed'], ['words', 'Word by word'], ['karaoke', 'Spoken word lit']] as Array<[WordMode | undefined, string]>).map(([id, label]) => <button key={label} onClick={() => { onStart(); onLayer({ words: id, ...(id ? { cine: undefined } : {}) }); }} className={pill(l.words === id)}>{label}</button>)}</div>
         </section>
-        <section className="space-y-2">
+        {cine ? <section className="space-y-2">
+          <div className="flex flex-wrap items-center gap-3"><Colour label="Colour" value={s.color || cine.mat.face[2]} onStart={onStart} onChange={v => put({ color: v })} />{s.color && <button onClick={() => click({ color: undefined })} className={pill(false)}>Its own colour</button>}</div>
+          <p className="text-slate-400">Drawn letter by letter, in the preview and in the video. It comes in, shines once in the middle and goes out by itself.</p>
+        </section> : <section className="space-y-2">
           <div className="flex flex-wrap items-center gap-4">
             <Colour label="Letters" value={s.color || (boxed ? '#000000' : '#ffffff')} onStart={onStart} onChange={v => put({ color: v })} />
             {l.words === 'karaoke' && <Colour label="Spoken word" value={s.hi || '#facc15'} onStart={onStart} onChange={v => put({ hi: v })} />}
@@ -672,7 +696,7 @@ function TextTools({ l, fx, onStart, onLayer, onFx }: { l: Layer; fx: Fx; onStar
           ))}
           <div className="flex items-center gap-3"><div className="flex-1"><Slide label="Outline" value={s.strokeW ?? (l.look === 'outline' ? 10 : 0)} min={0} max={40} zero={0} onStart={onStart} onChange={v => put({ strokeW: v })} /></div><Colour label="" value={s.stroke || '#000000'} onStart={onStart} onChange={v => put({ stroke: v, strokeW: s.strokeW || 10 })} /></div>
           {fx.enter && <p className="text-slate-400">Comes in with “{ENTERS.find(e => e.id === fx.enter)?.label}”. Change it under Move.</p>}
-        </section>
+        </section>}
       </div>
     </div>
   );

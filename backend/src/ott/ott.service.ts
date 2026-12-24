@@ -14,6 +14,7 @@ import { TmdbProvider } from '../research/providers/tmdb.provider';
 import { NewsCollectorService } from './news-collector.service';
 import { OfficialYoutubeCollector, OfficialVideo, videoMatchesTitle, videoSegments } from './official-youtube.collector';
 import { INDIAN_LANGS, TmdbOttCollector } from './tmdb-ott.collector';
+import { copiesOf, oneEach } from './copies.util';
 import { makeDedupeKey, normalizePlatform } from './ott-text.util';
 import { EvidenceType, LiveStatus, computeTrust, suggestFacts } from './trust.util';
 
@@ -133,7 +134,7 @@ export class OttService implements OnApplicationBootstrap, OnApplicationShutdown
     if (filter.language) where.language = { in: filter.language.split(',') };
 
     const rows = await this.prisma.ottRelease.findMany({ where, include: { evidence: { orderBy: { observedAt: 'desc' } } } });
-    return rows.sort((a, b) => {
+    return oneEach(rows).sort((a, b) => {
       if (a.releaseDate && b.releaseDate) return a.releaseDate.localeCompare(b.releaseDate);
       if (a.releaseDate) return -1;
       if (b.releaseDate) return 1;
@@ -149,6 +150,13 @@ export class OttService implements OnApplicationBootstrap, OnApplicationShutdown
       if (g.status === 'PENDING' && g.trust === 'CONFIRMED') out.PENDING_CONFIRMED += g._count._all;
     }
     return out;
+  }
+
+  /** These films with the rows shown as one card with them: what you do to the card is done to all of them. */
+  private async withCopies(ids: string[]): Promise<string[]> {
+    const copy = copiesOf(await this.prisma.ottRelease.findMany());
+    const films = new Set(ids);
+    return [...films, ...[...copy].filter(([id, of]) => films.has(of) && !films.has(id)).map(([id]) => id)];
   }
 
   private withEvidence(id: string) {
@@ -224,6 +232,10 @@ export class OttService implements OnApplicationBootstrap, OnApplicationShutdown
       }
       data.dedupeKey = dedupeKey;
     }
+    if (data.status && data.status !== existing.status) {
+      const copies = (await this.withCopies([id])).filter(x => x !== id);
+      if (copies.length) await this.prisma.ottRelease.updateMany({ where: { id: { in: copies } }, data: { status: data.status } });
+    }
     await this.prisma.ottRelease.update({ where: { id }, data });
     if (data.tmdbId !== undefined || data.platform !== undefined || data.dubLanguage !== undefined) await this.liveCheck(id).catch(() => null);
     await this.recompute(id, { keepStatus: true });
@@ -231,6 +243,8 @@ export class OttService implements OnApplicationBootstrap, OnApplicationShutdown
   }
 
   async remove(id: string) {
+    const copies = (await this.withCopies([id])).filter(x => x !== id);
+    if (copies.length) await this.prisma.ottRelease.deleteMany({ where: { id: { in: copies } } });
     await this.prisma.ottRelease.delete({ where: { id } }).catch(() => {
       throw new NotFoundException('OTT release not found');
     });
@@ -241,7 +255,7 @@ export class OttService implements OnApplicationBootstrap, OnApplicationShutdown
 
   async bulkStatus(ids: string[], status: OttStatus) {
     if (!STATUSES.includes(status)) throw new BadRequestException('Invalid status');
-    const res = await this.prisma.ottRelease.updateMany({ where: { id: { in: ids } }, data: { status } });
+    const res = await this.prisma.ottRelease.updateMany({ where: { id: { in: await this.withCopies(ids) } }, data: { status } });
     return { updated: res.count };
   }
 

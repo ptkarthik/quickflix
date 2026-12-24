@@ -332,6 +332,8 @@ export const EASES: Record<string, (p: number) => number> = {
 const out = EASES.out;
 /** How something appears (p 0 → 1); leaving is the same backwards. */
 export const ENTERS: Array<{ id: string; label: string; f: (p: number) => Partial<Pose> }> = [
+  { id: 'slam', label: 'Slam with a hit', f: p => { const hit = 0.44; if (p < hit) { const q = p / hit; return { s: 1 + 3.2 * (1 - q ** 1.6), r: -14 * (1 - q), o: Math.min(1, q * 2.2) }; } const u = (p - hit) / (1 - hit), d = (1 - u) ** 2; return { s: 1 - 0.16 * d * Math.cos(u * 9), r: 3 * d * Math.sin(u * 16), x: 0.012 * d * Math.sin(u * 25), y: 0.008 * d * Math.cos(u * 21) }; } },
+  { id: 'whip', label: 'Whip in, turning', f: p => { const e = out(p), d = (1 - p) ** 2; return { x: -0.9 * (1 - e), r: -50 * (1 - e) + 7 * d * Math.sin(p * 18), s: 0.6 + 0.4 * e + 0.12 * Math.sin(Math.PI * p), o: Math.min(1, p * 4) }; } },
   { id: 'fade', label: 'Fade', f: p => ({ o: p }) },
   { id: 'rise', label: 'Rise', f: p => ({ y: 0.08 * (1 - out(p)), o: Math.min(1, p * 2) }) },
   { id: 'drop', label: 'Drop', f: p => ({ y: -0.08 * (1 - out(p)), o: Math.min(1, p * 2) }) },
@@ -442,6 +444,8 @@ export interface Fx {
   eq?: [number, number, number]; comp?: number; reverb?: number; pitch?: number;
   /** the whole Reel: a bar that fills as it plays */
   progress?: string;
+  /** the whole Reel: a small push on these moments (seconds): the hard beats of the music */
+  pulse?: number[];
   /** one half of a split block: seconds of the whole block before it and after it, so its movement goes on as if it was never cut */
   part?: [number, number];
 }
@@ -493,11 +497,27 @@ export function readFx(raw: unknown): Fx | null {
   { const n = num(x.pitch, -12, 12); if (n) fx.pitch = Math.round(n * 2) / 2; }
   const pan = num(x.pan, -1, 1); if (pan) fx.pan = pan;
   set('progress', color(x.progress));
+  if (Array.isArray(x.pulse)) { const l = x.pulse.slice(0, 600).flatMap(v => num(v, 0, 3600) ?? []).sort((a, b) => a - b); if (l.length) fx.pulse = l; }
   if (Array.isArray(x.part) && x.part.length === 2) { const a = num(x.part[0], 0, 600) ?? 0, b = num(x.part[1], 0, 600) ?? 0; if (a || b) fx.part = [a, b]; }
   return Object.keys(fx).length ? fx : null;
 }
 
 /** Where a block is `t` seconds after it starts (it lasts `len`). */
+/** One push: how big the picture is, seconds from the beat. */
+const PUSH: Array<[number, number]> = [[-0.04, 1], [0, 1.07], [0.08, 1.035], [0.18, 1.012], [0.32, 1]];
+/** The pushes as one line through these points (seconds, size). A beat that comes before the last push ended takes over. */
+export function pulsePoints(beats: number[]): Array<[number, number]> {
+  return beats.flatMap((b, i) => PUSH.map(([d, s]): [number, number] => [r3(b + d), s]).filter(p => p[0] < (beats[i + 1] ?? Infinity) + PUSH[0][0]));
+}
+export function pulseAt(beats: number[], t: number): number {
+  let b: number | undefined;
+  for (const x of beats) { if (x + PUSH[0][0] > t) break; b = x; }
+  if (b === undefined) return 1;
+  const k = PUSH.findIndex(p => p[0] > t - b!);
+  if (k < 1) return 1;
+  const [t0, s0] = PUSH[k - 1], [t1, s1] = PUSH[k];
+  return s0 + ((s1 - s0) * (t - b - t0)) / (t1 - t0);
+}
 export function poseAt(fx: Fx | null | undefined, t: number, len: number): Pose {
   const p: Pose = { ...REST, o: fx?.opacity ?? 1, r: fx?.rotate || 0 };
   if (!fx) return p;
@@ -512,6 +532,7 @@ export function poseAt(fx: Fx | null | undefined, t: number, len: number): Pose 
   // half of a split block: where it is in the whole one (its keyframes were moved when it was cut)
   if (fx.part) { t += fx.part[0]; len += fx.part[0] + fx.part[1]; }
   if (fx.move) mix(MOVES.find(m => m.id === fx.move)?.f(clamp(t / Math.max(0.1, len), 0, 1), t, (fx.moveAmt ?? 60) / 100));
+  if (fx.pulse) mix({ s: pulseAt(fx.pulse, t) });
   if (fx.loop) mix(LOOPS.find(m => m.id === fx.loop)?.f(Math.max(0, t)));
   const inL = Math.min(fx.enterLen ?? 0.45, len / 2), outL = Math.min(fx.leaveLen ?? 0.35, len / 2);
   if (fx.enter && t < inL) mix(ENTERS.find(m => m.id === fx.enter)?.f(clamp(t / inL, 0, 1)));
@@ -543,4 +564,4 @@ export function splitFx(fx: Fx | undefined, cut: number, len: number): [Fx, Fx] 
   if (fx?.still) { a.still = r3(cut); b.still = r3(len - cut); }
   return [a, b];
 }
-export const moves = (fx?: Fx | null) => !!fx && !!(fx.keys?.length || fx.move || fx.loop || fx.enter || fx.leave || fx.rotate);
+export const moves = (fx?: Fx | null) => !!fx && !!(fx.keys?.length || fx.move || fx.loop || fx.enter || fx.leave || fx.rotate || fx.pulse?.length);

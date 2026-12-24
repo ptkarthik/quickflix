@@ -125,7 +125,7 @@ export default function OttDeskPage() {
 
   const toGrid = (r: OttRelease): GridItem => ({
     id: r.id, title: displayTitle(r), poster: r.posterPath, status: r.status as GridItem['status'], trust: r.trust, rating: r.myRating,
-    line: [r.releaseDate ? fmtDate(r.releaseDate, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Date TBA', r.platform ? null : 'Platform TBA', languageLabel(r.language)].filter(Boolean).join(' · '),
+    line: [r.releaseDate ? fmtDate(r.releaseDate, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Date TBA', r.platform ? null : 'Platform TBA', languageLabel(r.language), r.dubs?.length ? `also in ${r.dubs.map(l => languageLabel(l)).join(', ')}` : null].filter(Boolean).join(' · '),
     // the news platform: "Coming … · Netflix" for an upcoming date, "Reported: …" once the date has passed (until JustWatch India lists it)
     reported: r.platform ? (r.releaseDate && r.releaseDate.slice(0, 10) > todayIst() ? `⏳ ${r.platform} · ${fmtDate(r.releaseDate, { day: 'numeric', month: 'short' })}` : `Reported: ${r.platform}`) : null,
   });
