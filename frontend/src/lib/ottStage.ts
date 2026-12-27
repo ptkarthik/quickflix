@@ -4,16 +4,16 @@ import { addDays, fmtDate, todayIst } from './ott';
  * Where a title is in its life — and so what a post about it should say.
  *  upcoming → "get ready": when, where, why wait for it, will you watch it?
  *  released → "is it worth it?": verdict, ratings, what people say, watched it?
- * Worked out from the release date only (no guessing); a title with no date counts as upcoming.
+ * Worked out from the release date only (no guessing); a title with no date counts as upcoming, unless it is streaming in India now.
  */
 export type Stage = 'upcoming' | 'released';
 
-export function stageOf(r: { releaseDate?: string | null; date?: string | null }, today = todayIst()): Stage {
+export function stageOf(r: { releaseDate?: string | null; date?: string | null; liveStatus?: string }, today = todayIst()): Stage {
   const d = (r.releaseDate ?? r.date ?? '').slice(0, 10);
-  return d && d <= today ? 'released' : 'upcoming';
+  return (d ? d <= today : r.liveStatus === 'LIVE') ? 'released' : 'upcoming';
 }
 /** One stage for a group of titles: upcoming only when every title is still to come. */
-export const stageOfAll = (rs: Array<{ releaseDate?: string | null; date?: string | null }>, today = todayIst()): Stage =>
+export const stageOfAll = (rs: Array<{ releaseDate?: string | null; date?: string | null; liveStatus?: string }>, today = todayIst()): Stage =>
   rs.length && rs.every(r => stageOf(r, today) === 'upcoming') ? 'upcoming' : 'released';
 
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);

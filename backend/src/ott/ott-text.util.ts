@@ -34,6 +34,12 @@ export const PLATFORM_ALIASES: Array<{ name: string; patterns: RegExp }> = [
   { name: 'Addatimes', patterns: /\baddatimes\b/i },
   { name: 'Airtel Xstream', patterns: /\bairtel\s*xstream\b/i },
   { name: 'MUBI', patterns: /\bmubi\b/i },
+  { name: 'KableOne', patterns: /\bkable\s*one\b/i },
+  { name: 'Eros Now', patterns: /\beros\s*now\b/i },
+  { name: 'Discovery+', patterns: /\bdiscovery\s*(\+|plus\b)/i },
+  { name: 'Crunchyroll', patterns: /\bcrunchyroll\b/i },
+  { name: 'EPIC ON', patterns: /\bepic\s*on\b(?=\s*$|\s+(?:app|ott))/i },
+  { name: 'Ultra Play', patterns: /\bultra\s*play(?:box)?\b/i },
 ];
 
 export const KNOWN_PLATFORMS = PLATFORM_ALIASES.map(p => p.name);
@@ -41,7 +47,9 @@ export const KNOWN_PLATFORMS = PLATFORM_ALIASES.map(p => p.name);
 /** Map any platform spelling (TMDB, news, user input) to one canonical name. */
 export function normalizePlatform(raw?: string | null): string | undefined {
   if (!raw) return undefined;
-  const hit = PLATFORM_ALIASES.find(p => p.patterns.test(raw));
+  // "Lionsgate Play Apple TV Channel" is Lionsgate Play sold inside Apple TV, not Apple TV+
+  const own = raw.replace(/\s+(?:amazon|apple\s*tv)\s+channel\s*$/i, '').trim() || raw;
+  const hit = PLATFORM_ALIASES.find(p => p.patterns.test(own));
   return hit ? hit.name : raw.trim() || undefined;
 }
 
@@ -98,6 +106,10 @@ export function detectDate(text: string, referenceDate: Date): string | undefine
     month = MONTHS[b[1].toLowerCase()];
     day = parseInt(b[2], 10);
     year = b[3] ? parseInt(b[3], 10) : undefined;
+  } else {
+    // "premiering on 24-12-2026" (day first, as India writes it)
+    const n = text.match(/\b(\d{1,2})([-./])(\d{1,2})\2(20\d{2})\b/);
+    if (n && +n[3] <= 12) { day = +n[1]; month = +n[3]; year = +n[4]; }
   }
   if (!day || !month || day > 31) return undefined;
 
@@ -115,6 +127,7 @@ export function detectDate(text: string, referenceDate: Date): string | undefine
 /** Headlines that list many titles at once; they can't be split without AI. */
 export function isDigestHeadline(headline: string): boolean {
   return (
+    /\b(two|three|four|five|six|seven|eight|nine|ten)\s+(?:\w+\s+){0,2}(films|movies|shows|series|titles)\b/i.test(headline) ||
     /\bott\s+releases\b/i.test(headline) || // plural "OTT releases" = a list
     /\bott\s+release\s+(movies|films|shows|series)\b/i.test(headline) ||
     /\b(releases|movies|films|shows|series|titles|dramas)\s+(to watch|to stream|this week|this weekend|releasing|streaming)\b/i.test(headline) ||
@@ -130,10 +143,16 @@ const TRAILING_NOISE = new Set([
   'locks', 'lock', 'its', 'gets', 'get', 'finally', 'officially', 'reportedly', 'film', 'films', 'movie', 'movies',
   'series', 'web', 'show', 'on', 'which', 'tamil', 'telugu', 'malayalam', 'kannada', 'hindi', 'marathi', 'bengali',
   'dubbed', 'version', 'new', 'upcoming', 'release', 'now', 'is', 'has', 'set', 'confirmed', 'announced', 'date',
-  'released', 'arrive', 'arrives', 'to', 'debut', 'premieres',
+  'released', 'arrive', 'arrives', 'to', 'debut', 'premieres', 'sets', 'starts', 'announces', 'shines', 'online', 'the', 'an', 'likely',
 ]);
-const LEADING_NOISE = /^(?:exclusive|breaking|confirmed|official|watch|update|know|buzz|report|reports|have you heard\??|is the|is|when is|where to watch|days before|ahead of|now streaming|streaming now|out now|ott)\s*[:\-|?]?\s+/i;
-const JUNK_IN_TITLE = /\b(when and where|here'?s|everything|all you need|explained|reportedly|crore|deal|box office|cost it|reacts|guide to|the best|starring|novel|adapted|high court|supreme court|plea|petition|refuses to|rejects)\b|[;?]/i;
+const LEADING_NOISE = /^(?:alert|fact check|exclusive|breaking|confirmed|official|watch|update|know|buzz|report|reports|have you heard\??|is the|is|when is|where to watch|days before|ahead of|now streaming|streaming now|out now|ott)\s*[:\-|?]?\s+/i;
+const JUNK_IN_TITLE = /\b(when and where|here'?s|everything|all you need|explained|reportedly|crore|deal|box office|cost it|reacts|guide to|the best|starring|novel|adapted|high court|supreme court|plea|petition|refuses to|rejects|won['’]t|bought|disappointed)\b|[;?]/i;
+/** two or more describing words before a title: "Gothic Thriller Bouma", "Critically acclaimed courtroom drama Prahaar" (one alone may be the title: "Crime Patrol") */
+const DESCRIBING = /^(?:(?:critically|acclaimed|blockbuster|a-rated|courtroom|romantic|comedy|action-comedy|action|gothic|psychological|survival|thriller|horror|drama|crime|hollywood|bollywood|tamil|telugu|malayalam|kannada|hindi|talk|show|rom-com|supernatural|film|movie)\s+){2,}(?=\S)/i;
+/** what a headline says after a title */
+const AFTER_TITLE = /\s+(?:sets|gets|announces|starts|locks|finalizes|shines|makes|trailer out|teaser out|(?:is|are) all(?: set)?|to arrive)\b.*$/i;
+/** words that name no film */
+const NOT_A_NAME = /^(?:tentative|extended|extended cut|extended version|movie|film|series|trailer|teaser|official)$/i;
 // "Kannada movie Premada Oorali" / "Tamil debut Haiku" → the title after it (but "Hindi Medium" stays)
 const LANG_LEAD = /^(?:tamil|telugu|malayalam|kannada|hindi|marathi|bengali|punjabi|gujarati)\s+(?:debut\s+)?(?:movie|film|web series|series|debut)\s+/i;
 const BAD_START = /^(\d+\s|top\b|best\b|new\b|latest\b|this\b|friday\b|weekend\b|upcoming\b|how\b|why\b|what\b|which\b)/i;
@@ -163,6 +182,7 @@ export function extractTitle(headline: string): string | undefined {
   // 2) Unquoted: strip lead-ins and actor possessives, then take the shortest valid pattern match.
   const s = h
     .replace(LEADING_NOISE, '')
+    .replace(LEADING_NOISE, '')
     // "Rajinikanth's" / "Vijay Deverakonda and Rashmika Mandanna’s Film" / "India's first AI kids' movie"
     .replace(/^(?:[A-Z][\w.\-]*\s+){0,2}[A-Z][\w.\-]*(?:\s+(?:and|&)\s+(?:[A-Z][\w.\-]*\s+){0,2}[A-Z][\w.\-]*)?['’]s\s+(?:(?:new|upcoming|latest)\s+)?(?:(?:web\s+)?series|[Ff]ilm|[Mm]ovie|show)?\s*/, '');
   const patterns: RegExp[] = [
@@ -187,7 +207,17 @@ export function cleanTitle(raw: string): string | undefined {
   // "first AI kids' movie 'Khushi" -> "Khushi" (the quoted name is the title)
   const quoted = t.match(/(?:^|\s)['‘"“]([^'’"”‘“]{2,60})$/);
   if (quoted) t = quoted[1].trim();
-  t = t.replace(LANG_LEAD, '');
+  // "OTT Alert: Itllu Arjuna" -> "Itllu Arjuna" · "Sony LIV announces Aaram" -> "Aaram"
+  t = t.replace(LEADING_NOISE, '').replace(/^(?:netflix|prime video|jio\s*hotstar|sony\s*liv|zee\s*5|sun\s*nxt|aha|manorama\s*max|etv\s*win)\s+(?:announces|unveils|reveals|confirms|locks)\s+/i, '');
+  t = t.replace(DESCRIBING, '').replace(LANG_LEAD, '');
+  // "Fall 2, Hollywood Survival Thriller, Announces" · "Bouma, the Malayalam Gothic Thriller, Gets" -> the name before the description
+  t = t.replace(/,\s+(?:the|a|an|tamil|telugu|malayalam|kannada|hindi|hollywood|bollywood)\s+[^,]*\b(?:thriller|drama|comedy|film|movie|series|epic|action|horror)\b.*$/i, '');
+  // several films in one headline: not a title
+  if ((t.match(/,\s/g) || []).length >= 2 || /\bmovie,\s/i.test(t)) return undefined;
+  // "Aadarsha Kutumbam: Venkatesh-Trivikram film finalizes" · "Scene: Reports Suggest December" -> the name before the colon
+  t = t.replace(/\s*:\s+(?:(?:likely|reports?|check|best|recent|youthful)\b.*|[^:]*\b(?:announces|finalizes|starts|locks|confirms)\b.*)$/i, '');
+  t = t.replace(AFTER_TITLE, '');
+  t = t.replace(/[\s:,–-]+(?:the\s+)?extended(?:\s+(?:cut|version|edition))?$/i, '').replace(/\s+(?:netflix|jio\s*hotstar|sony\s*liv|zee\s*5)$/i, '');
   // "The Odyssey OTT: Christopher Nolan’s Epic" -> "The Odyssey"
   t = t.replace(/\s+OTT\b.*$/i, '').trim();
   // "Crazy Kalyanam: Anupama Parameswaran’s rom-com" -> "Crazy Kalyanam"
@@ -198,12 +228,12 @@ export function cleanTitle(raw: string): string | undefined {
 
   // Strip trailing noise words: "Ranabaali Locks Its" -> "Ranabaali", "All Pass Tamil Movie" -> "All Pass"
   const words = t.split(' ');
-  while (words.length > 1 && TRAILING_NOISE.has(words[words.length - 1].toLowerCase().replace(/[^a-z]/g, ''))) words.pop();
+  while (words.length > 1 && !/\bthe (?:movie|film)$/i.test(words.join(' ')) && TRAILING_NOISE.has(words[words.length - 1].toLowerCase().replace(/[^a-z]/g, ''))) words.pop();
   t = words.join(' ').replace(/['"‘’“”\s:\-|,–]+$/g, '').trim();
 
   if (t.length < 2 || t.length > 60) return undefined;
   if (t.split(/\s+/).length > 7) return undefined;
-  if (JUNK_IN_TITLE.test(t) || BAD_START.test(t)) return undefined;
+  if (JUNK_IN_TITLE.test(t) || BAD_START.test(t) || NOT_A_NAME.test(t)) return undefined;
   // a name, not a title: "Anupama Parameswaran’s" · a sentence fragment: "first AI kids…"
   if (/['’]s$/.test(t) || /^[a-z]/.test(t)) return undefined;
   if (!/[A-Za-z\u0900-\u0dff]/.test(t)) return undefined;

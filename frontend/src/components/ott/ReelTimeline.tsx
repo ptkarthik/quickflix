@@ -1,7 +1,7 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- local pictures */
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Blend, Bookmark, Check, ClipboardCopy, ClipboardPaste, Copy, Eye, EyeOff, Film, Layers2, Lock, LockOpen, Magnet, Maximize, Minus, Music, Pause, Play, Plus, Redo2, ScanLine, Scissors, SkipBack, Sparkles, Trash2, Type, Undo2, User, Volume2, VolumeX, WandSparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowLeftRight, Blend, Bookmark, Check, ClipboardCopy, ClipboardPaste, Copy, Eye, EyeOff, Film, Layers2, Lock, LockOpen, Magnet, Maximize, Minus, Music, Pause, Play, Plus, Redo2, ScanLine, Scissors, SkipBack, Sparkles, Trash2, Type, Undo2, User, Volume2, VolumeX, WandSparkles } from 'lucide-react';
 import { Scaled, type FrameSize } from './ReelPreview';
 import type { Over, Placed } from './ReelStage';
 import { transitionDef, type Fx } from '@/lib/pro-core';
@@ -14,8 +14,14 @@ export const DRAG = 'application/x-cineai-media';
 export interface Dropped { item: MediaItem; part?: { start: number; end: number } }
 
 const HEAD = 112;
-const MAIN_H = 54;
-const ROW_H = 26;
+const MAIN_H = 74;
+/** the name on top of each block of the main track */
+const NAME_H = 18;
+/** room for the cover and the ending above the blocks they lie on */
+const OVER_H = 18;
+const ROW_H = 28;
+/** pixels per second at which a usual slide can be read and grabbed */
+const EASY = 46;
 const time = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
 /** under a second: with hundredths */
 const short = (s: number) => s.toFixed(s < 1 ? 2 : 1);
@@ -29,7 +35,7 @@ interface Aim { owner?: string; join?: string; row?: 'fx' | 'text'; at: number }
  * The Reel's timeline: the main track (slides, story slides, trailer shots, your videos) and, over it, your face, texts and
  * sounds, each where you want it. Drag to move, drag an edge to trim, drop things from the tray on any row.
  */
-export function ReelTimeline({ clock, frames, overs, layers, total, size, music, selected, canSplit, undo, redo, onSelect, onStart, onMoveMain, onTrimMain, onMoveLayer, onDrop, onTrimCard, onMusic, musicOn, master, part, onPart, onFreePart, onPartSecs, onJoinLen, onTool, onSplit, onFrame, fps, onDelete, onText, onAdjust, onDuplicate, beats, inspector, rows: rowsView = 'open', tools, children, also = [], marks = [], onMarks, rowState = {}, onRow, musicWave, onCopy, onPaste }: {
+export function ReelTimeline({ onClean, cleaning, clock, frames, overs, layers, total, size, music, selected, canSplit, undo, redo, onSelect, onStart, onMoveMain, onSwap, onTrimMain, onMoveLayer, onDrop, onTrimCard, onMusic, musicOn, master, part, onPart, onFreePart, onPartSecs, onJoinLen, onTool, onSplit, onFrame, fps, onDelete, onText, onAdjust, onDuplicate, beats, inspector, rows: rowsView = 'open', tools, children, also = [], marks = [], onMarks, rowState = {}, onRow, musicWave, onCopy, onPaste }: {
   /** more blocks selected with Ctrl / Shift + click */
   also?: string[];
   marks?: number[];
@@ -58,7 +64,7 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
   onMusic: () => void;
   musicOn: boolean;
   /** fill = as high as there is room */
-  rows?: 'open' | 'fill';
+  rows?: 'open' | 'low' | 'fill';
   /** minimise / maximise buttons */
   tools?: React.ReactNode;
   clock: Clock;
@@ -78,6 +84,8 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
   /** a drag begins: remember how it was (for Undo) */
   onStart: () => void;
   onMoveMain: (id: string, to: number) => void;
+  /** two blocks of the main track change places */
+  onSwap: (a: string, b: string) => void;
   /** `dx` seconds from where the drag began */
   onTrimMain: (f: Placed, how: 'l' | 'r', dx: number) => void;
   onMoveLayer: (from: Layer, how: Grab, dx: number) => void;
@@ -92,7 +100,7 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
   onText: () => void;
   /** a layer of looks and effects over everything, at the white line */
   onAdjust: () => void;
-  onDuplicate: (() => void) | null;
+  onDuplicate: (() => void) | null; /** a video of yours is selected: closer, no grain, only your voice */ onClean: (() => void) | null; cleaning: string | null;
   /** beats of the music (seconds) */
   beats: number[];
   /** settings of the selected block */
@@ -102,7 +110,8 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
 }) {
   const [view, setView] = useState<HTMLDivElement | null>(null);
   const [room, setRoom] = useState(800);
-  const [zoom, setZoom] = useState(1);
+  /** null = wide enough to read and grab each block */
+  const [ownZoom, setZoom] = useState<number | null>(null);
   useEffect(() => {
     const el = view;
     if (!el) return;
@@ -113,11 +122,12 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
   /** seconds → pixels when everything is shown, and the zoom where each frame can be clicked (40 px wide) */
   const fitted = (room - 24) / Math.max(5, total);
   const frameZoom = Math.max(1, (40 * fps) / fitted);
+  const zoom = ownZoom ?? Math.max(1, EASY / fitted);
   const pps = Math.max(4, fitted * zoom);
   /** frames wide enough to see */
   const cells = pps / fps >= 8;
   // zooming keeps the white line in the middle
-  useLayoutEffect(() => { if (view && zoom > 1) view.scrollTo({ left: clock.t * pps - view.clientWidth / 2 }); }, [zoom]); // eslint-disable-line react-hooks/exhaustive-deps -- only when you zoom
+  useLayoutEffect(() => { if (view && ownZoom && ownZoom > 1) view.scrollTo({ left: clock.t * pps - view.clientWidth / 2 }); }, [ownZoom]); // eslint-disable-line react-hooks/exhaustive-deps -- only when you zoom
   const width = Math.max(room, total * pps + 24);
   const playing = useClock(clock, c => c.playing);
 
@@ -128,6 +138,9 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
   const [aim, setAim] = useState<Aim | null>(null);
   /** where a dragged piece would land (place on the main track) */
   const [land, setLand] = useState<number | null>(null);
+  /** a block of the main track in your hand: how far it went (pixels) and the place it would take */
+  const [drag, setDrag] = useState<{ id: string; dx: number; to: number } | null>(null);
+  const lastX = useRef(0);
   const movable = frames.filter(f => f.id);
   const timeAt = (clientX: number) => (view ? Math.max(0, (clientX - view.getBoundingClientRect().left + view.scrollLeft) / pps) : 0);
   const placeAt = (clientX: number) => {
@@ -135,11 +148,21 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
     const k = movable.findIndex(f => t < f.at + f.secs / 2);
     return k < 0 ? movable.length : k;
   };
+  /** its front edge past the middle of a neighbour: it takes that place */
+  const dropAt = (f: Placed, px: number) => {
+    const from = movable.findIndex(x => x.id === f.id);
+    let to = from;
+    const mid = (k: number) => movable[k].at + movable[k].secs / 2;
+    if (px > 0) while (to + 1 < movable.length && f.at + f.secs + px / pps > mid(to + 1)) to++;
+    else while (to > 0 && f.at + px / pps < mid(to - 1)) to--;
+    return { from, to };
+  };
   const down = (e: React.PointerEvent, how: Grab, what: { fx?: FxBlock; join?: { pid: string; d: number; cap: number }; frame?: Placed; layer?: Layer; card?: { sel: string; secs: number } }) => {
     if (e.button !== 0) return;
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    grab.current = { how, x: e.clientX, ...what, started: false };
+    lastX.current = e.clientX;
+    grab.current = { how, x: e.clientX + (view?.scrollLeft || 0), ...what, started: false };
     if (what.fx) { onPart(what.fx.owner!, what.fx.part!); return; }
     const id = (what.join && `join:${what.join.pid}`) || what.layer?.id || what.card?.sel || what.frame?.sel || null;
     const add = (e.ctrlKey || e.metaKey || e.shiftKey) && !!id && !what.join;
@@ -158,10 +181,11 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
     for (const m of mine) for (const t of to) { const d = t - (m + dx); if (Math.abs(d) < Math.abs(best)) { best = Math.abs(d); by = d; } }
     return dx + by;
   };
-  const move = (e: React.PointerEvent) => {
+  const move = (e: React.PointerEvent) => { lastX.current = e.clientX; follow(); };
+  const follow = () => {
     const g = grab.current;
     if (!g) return;
-    const px = e.clientX - g.x;
+    const px = lastX.current + (view?.scrollLeft || 0) - g.x;
     if (!g.started) { if (Math.abs(px) < 4 || (g.how === 'move' && !g.layer && !g.frame?.id && !g.fx?.free)) return; g.started = true; onStart(); }
     if (g.join) onJoinLen(g.join.pid, Math.round(Math.max(0.1, Math.min(g.join.cap, 2, g.join.d + (g.how === 'l' ? -px : px) / pps)) * 100) / 100);
     else if (g.fx) {
@@ -175,7 +199,7 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
     } else if (g.card) { if (g.how !== 'move') onTrimCard(g.card.sel, g.card.secs, g.how, px / pps); }
     else if (g.layer) onMoveLayer(g.layer, g.how, snap(g.layer, g.how, px / pps));
     else if (g.frame && g.how !== 'move') onTrimMain(g.frame, g.how, px / pps);
-    else if (g.frame?.id) setLand(placeAt(e.clientX));
+    else if (g.frame?.id) setDrag({ id: g.frame.id, dx: px, to: dropAt(g.frame, px).to });
   };
   const up = (e: React.PointerEvent) => {
     const g = grab.current;
@@ -186,20 +210,42 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
     }
     setGhost(null);
     if (g?.started && g.frame?.id && g.how === 'move') {
-      const from = movable.findIndex(f => f.id === g.frame!.id);
-      const to = placeAt(e.clientX);
-      const at = to > from ? to - 1 : to;
-      if (at !== from) onMoveMain(g.frame.id, at);
+      const { from, to } = dropAt(g.frame, e.clientX + (view?.scrollLeft || 0) - g.x);
+      if (to !== from) onMoveMain(g.frame.id, to);
     } else if (g && !g.started && g.frame && !g.card) clock.seek(Math.max(g.frame.at, Math.min(g.frame.at + g.frame.secs - 0.02, timeAt(e.clientX))));
-    setLand(null);
+    setLand(null); setDrag(null);
   };
+  // held at the side of the timeline: it scrolls on
+  const latest = useRef(follow);
+  useEffect(() => { latest.current = follow; });
+  useEffect(() => {
+    if (!view) return;
+    const id = window.setInterval(() => {
+      const g = grab.current;
+      if (!g?.started || g.how !== 'move') return;
+      const b = view.getBoundingClientRect();
+      const by = lastX.current > b.right - 36 ? 14 : lastX.current < b.left + 36 ? -14 : 0;
+      const was = view.scrollLeft;
+      if (by) view.scrollLeft = was + by;
+      if (view.scrollLeft !== was) latest.current();
+    }, 30);
+    return () => window.clearInterval(id);
+  }, [view]);
+  // the selected block stays in sight when it changes its place
+  const mine = frames.find(f => f.id && f.sel === selected);
+  const mineAt = mine?.at;
+  useEffect(() => {
+    if (!view || mineAt === undefined || grab.current) return;
+    const x = mineAt * pps;
+    if (x < view.scrollLeft || x > view.scrollLeft + view.clientWidth - 60) view.scrollTo({ left: Math.max(0, x - 80), behavior: 'smooth' });
+  }, [mineAt]); // eslint-disable-line react-hooks/exhaustive-deps -- only when it moved
   /** the frame under the white line on its own, shown wide enough to click */
   const frame = () => { if (pps / fps < 30) setZoom(frameZoom); onFrame(); };
   const dbl = (e: React.MouseEvent) => { e.stopPropagation(); clock.pause(); clock.seek(timeAt(e.clientX)); frame(); };
-  const edges = (what: { fx?: FxBlock; join?: { pid: string; d: number; cap: number }; frame?: Placed; layer?: Layer; card?: { sel: string; secs: number } }, left = true, right = true) => (
+  const edges = (what: { fx?: FxBlock; join?: { pid: string; d: number; cap: number }; frame?: Placed; layer?: Layer; card?: { sel: string; secs: number } }, left = true, right = true, lit = false) => (
     <>
-      {left && <span onPointerDown={e => down(e, 'l', what)} onPointerMove={move} onPointerUp={up} className="absolute inset-y-0 left-0 z-10 w-2 cursor-ew-resize rounded-l bg-white/0 hover:bg-white/60" />}
-      {right && <span onPointerDown={e => down(e, 'r', what)} onPointerMove={move} onPointerUp={up} className="absolute inset-y-0 right-0 z-10 w-2 cursor-ew-resize rounded-r bg-white/0 hover:bg-white/60" />}
+      {left && <span onPointerDown={e => down(e, 'l', what)} onPointerMove={move} onPointerUp={up} title="Drag to make it shorter or longer" className={`absolute inset-y-0 left-0 z-10 flex cursor-ew-resize touch-none items-center justify-center rounded-l ${lit ? 'w-2.5 bg-white' : 'w-2 bg-white/0 hover:bg-white/70'}`}>{lit && <i className="h-4 w-0.5 rounded bg-slate-500" />}</span>}
+      {right && <span onPointerDown={e => down(e, 'r', what)} onPointerMove={move} onPointerUp={up} title="Drag to make it shorter or longer" className={`absolute inset-y-0 right-0 z-10 flex cursor-ew-resize touch-none items-center justify-center rounded-r ${lit ? 'w-2.5 bg-white' : 'w-2 bg-white/0 hover:bg-white/70'}`}>{lit && <i className="h-4 w-0.5 rounded bg-slate-500" />}</span>}
     </>
   );
 
@@ -217,6 +263,15 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
     },
   });
 
+  const slot = (() => {
+    if (!drag) return null;
+    const from = movable.findIndex(f => f.id === drag.id), to = drag.to, f = movable[from], t = movable[to];
+    if (!f || !t) return null;
+    const seen = (x: Placed) => x.secs - (frames[frames.indexOf(x) + 1] && x.join?.d || 0);
+    return { from, to, secs: seen(f), at: to > from ? t.at + seen(t) - seen(f) : t.at };
+  })();
+  const above = overs.length ? OVER_H : 0;
+  const mainH = MAIN_H + above;
   const step = [0.5, 1, 2, 5, 10, 15, 30].find(s => s * pps >= 46) || 60;
   const landX = land === null ? null : land >= movable.length ? (movable.length ? movable[movable.length - 1].at + movable[movable.length - 1].secs : 0) : movable[land].at;
   const tool = 'flex h-7 items-center gap-1 rounded-md bg-slate-800 px-2 text-slate-200 hover:bg-slate-700 disabled:opacity-35 disabled:hover:bg-slate-800';
@@ -286,7 +341,7 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
             <span className="relative truncate">{l.kind === 'text' ? l.text : l.name}</span>{l.fx && <WandSparkles aria-label="has effects" className="h-2.5 w-2.5 shrink-0 text-white/70" />}
           </span>
           {(l.kind === 'sound' || (l.kind === 'video' && l.hasAudio)) && l.ref && l.volume > 0 && <Wave refId={l.ref} start={l.start} end={l.start + l.len * unitOf(l.fx)} width={l.len * pps} volume={l.volume} className="text-white/35" />}
-          {edges({ layer: l })}
+          {edges({ layer: l }, true, true, on(l.id) && l.len * pps > 40)}
         </div>
       ))}
       {row === 'text' && landing('text', 2.5)}
@@ -320,12 +375,9 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
         <button onClick={() => clock.seek(0)} aria-label="Back to the start" title="Back to the start" className={tool}><SkipBack className="h-3.5 w-3.5" /></button>
         <Now clock={clock} total={total} />
         <span className="mx-1 h-4 w-px bg-slate-700" />
-        <button onClick={onSplit} disabled={!canSplit} title="Cut in two at the white line (S): a slide, video, text, sound, sticker or effect, down to one picture of the video" className={tool}><Scissors className="h-3.5 w-3.5" /> Split</button>
         <button onClick={frame} disabled={!canSplit} title="Edit only the frame at the white line (F). Double-clicking a frame on the timeline does the same." className={tool}><ScanLine className="h-3.5 w-3.5" /> Edit this frame</button>
-        <button onClick={onDelete} disabled={!selected && !part} title="Remove the selected block (Delete)" className={tool}><Trash2 className="h-3.5 w-3.5" /> Remove</button>
         <button onClick={onText} title="A text at the white line" className={tool}><Type className="h-3.5 w-3.5" /> Text</button>
         <button onClick={onAdjust} title="Looks and effects over everything, from the white line on" className={tool}><Layers2 className="h-3.5 w-3.5" /> Adjustment</button>
-        <button onClick={onDuplicate || undefined} disabled={!onDuplicate} aria-label="Duplicate" title="The selected block once more (Ctrl+D)" className={tool}><Copy className="h-3.5 w-3.5" /></button>
         <button onClick={onCopy || undefined} disabled={!onCopy} aria-label="Copy" title="Copy the selected blocks (Ctrl+C)" className={tool}><ClipboardCopy className="h-3.5 w-3.5" /></button>
         <button onClick={onPaste || undefined} disabled={!onPaste} aria-label="Paste" title="Paste at the white line (Ctrl+V)" className={tool}><ClipboardPaste className="h-3.5 w-3.5" /></button>
         <button onClick={() => onMarks([...marks.filter(m => Math.abs(m - clock.t) > 0.05), Math.round(clock.t * 100) / 100].sort((a, b) => a - b))} title="A marker at the white line (M). Blocks snap to it; click it to jump there, double-click to remove it." className={tool}><Bookmark className="h-3.5 w-3.5" /> Marker</button>
@@ -333,19 +385,21 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
         <span className="mx-1 h-4 w-px bg-slate-700" />
         <button onClick={undo || undefined} disabled={!undo} aria-label="Undo" title="Undo (Ctrl+Z)" className={tool}><Undo2 className="h-3.5 w-3.5" /></button>
         <button onClick={redo || undefined} disabled={!redo} aria-label="Redo" title="Redo (Ctrl+Y)" className={tool}><Redo2 className="h-3.5 w-3.5" /></button>
-        <button onClick={() => setZoom(z => Math.max(1, z / 1.5))} disabled={zoom <= 1} aria-label="Zoom out" title="Zoom out" className={tool}><Minus className="h-3.5 w-3.5" /></button>
-        <button onClick={() => setZoom(z => Math.min(Math.max(24, frameZoom), z * 1.5))} aria-label="Zoom in" title="Zoom in" className={tool}><Plus className="h-3.5 w-3.5" /></button>
-        <button onClick={() => { clock.pause(); setZoom(cells ? 1 : frameZoom); }} aria-pressed={cells} title={cells ? 'Back to the whole Reel' : 'Zoom in until you see every single frame'} className={`${tool} ${cells ? '!bg-sky-700 text-white' : ''}`}><Film className="h-3.5 w-3.5" /> Frames</button>
-        <button onClick={() => setZoom(1)} disabled={zoom === 1} aria-label="Show everything" title="Show everything" className={tool}><Maximize className="h-3.5 w-3.5" /></button>
+        <button onClick={() => setZoom(Math.max(1, zoom / 1.5))} disabled={zoom <= 1} aria-label="Zoom out" title="Zoom out" className={tool}><Minus className="h-3.5 w-3.5" /></button>
+        <button onClick={() => setZoom(Math.min(Math.max(24, frameZoom), zoom * 1.5))} aria-label="Zoom in" title="Zoom in" className={tool}><Plus className="h-3.5 w-3.5" /></button>
+        <button onClick={() => { clock.pause(); setZoom(cells ? null : frameZoom); }} aria-pressed={cells} title={cells ? 'Back to the blocks' : 'Zoom in until you see every single frame'} className={`${tool} ${cells ? '!bg-sky-700 text-white' : ''}`}><Film className="h-3.5 w-3.5" /> Frames</button>
+        <button onClick={() => setZoom(zoom === 1 ? null : 1)} aria-pressed={zoom === 1} title={zoom === 1 ? 'Blocks wide enough to read and grab' : 'The whole Reel at once, without scrolling'} className={`${tool} ${zoom === 1 ? '!bg-sky-700 text-white' : ''}`}><Maximize className="h-3.5 w-3.5" /> Whole Reel</button>
         <div className="ml-auto flex items-center gap-2">{children}{tools}</div>
       </div>
       <div className="flex h-9 shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap border-y border-slate-800 bg-slate-950/50 px-3">
-        {inspector ? <>{inspector}<button onClick={() => onSelect(null)} title="Finished with this block (Esc)" className="sticky right-0 ml-auto flex h-6 shrink-0 items-center gap-1 rounded bg-slate-700 px-2 font-semibold text-white shadow-[-12px_0_12px_#0b1220] hover:bg-slate-600"><Check className="h-3 w-3" /> Done</button></> : <span className="text-slate-500">{cells ? 'Click a frame, then “Edit this frame” (or double-click it) to change only that one.' : 'Click a block to change everything in it. Double-click for only that one frame. Drag to move, drag its edge to trim.'}</span>}
+        {inspector ? <>{inspector}<button onClick={() => onSelect(null)} title="Finished with this block (Esc)" className="sticky right-0 ml-auto flex h-6 shrink-0 items-center gap-1 rounded bg-slate-700 px-2 font-semibold text-white shadow-[-12px_0_12px_#0b1220] hover:bg-slate-600"><Check className="h-3 w-3" /> Done</button></> : <span className="text-slate-500">{cells ? 'Click a frame, then “Edit this frame” (or double-click it) to change only that one.' : 'Click a block to change it. Drag it to another place, or drag its edge to make it shorter or longer.'}</span>}
       </div>
-      <div className={`flex overflow-y-auto bg-slate-950 ${rowsView === 'fill' ? 'min-h-0 flex-1' : 'max-h-[34vh]'}`}>
+      <BlockBar clock={clock} frames={frames} movable={movable} layers={layers} selected={selected} also={also} hasPart={!!part} canSplit={canSplit} lock={locked}
+        onStart={onStart} onSelect={onSelect} onMoveMain={onMoveMain} onSwap={onSwap} onTrimMain={onTrimMain} onMoveLayer={onMoveLayer} onJoinLen={onJoinLen} onSplit={onSplit} onDelete={onDelete} onDuplicate={onDuplicate} onClean={onClean} cleaning={cleaning} />
+      <div className={`flex overflow-y-auto bg-slate-950 ${rowsView === 'fill' ? 'min-h-0 flex-1' : rowsView === 'low' ? 'max-h-[20vh]' : 'max-h-[34vh]'}`}>
         <div style={{ width: HEAD }} className="shrink-0 border-r border-slate-800 text-[10px] font-semibold text-slate-400">
           <div className="h-5" />
-          {([[Film, 'Main', MAIN_H, 'main'], [Layers2, 'Effects', ROW_H * lane.fx.n, 'fx'], [User, 'On top', ROW_H * lane.over.n, 'over'], [Type, 'Text', ROW_H * lane.text.n, 'text'], [Volume2, 'Sounds', ROW_H * lane.sound.n, 'sound'], [Music, 'Music', ROW_H, 'music']] as const).map(([Icon, l, h, row]) => (
+          {([[Film, 'Main', mainH, 'main'], [Layers2, 'Effects', ROW_H * lane.fx.n, 'fx'], [User, 'On top', ROW_H * lane.over.n, 'over'], [Type, 'Text', ROW_H * lane.text.n, 'text'], [Volume2, 'Sounds', ROW_H * lane.sound.n, 'sound'], [Music, 'Music', ROW_H, 'music']] as const).map(([Icon, l, h, row]) => (
             <div key={l} style={{ height: h }} className={`group flex items-center gap-1 border-t border-slate-800/80 pl-3 pr-1 ${isOff(row) ? 'text-slate-600' : ''}`}><Icon className="h-3 w-3 shrink-0" /> <span className="min-w-0 flex-1 truncate">{l}</span>
               {row !== 'main' && <button onClick={() => onRow(row, 'off')} aria-pressed={isOff(row)} aria-label={`${isOff(row) ? 'Turn on' : 'Turn off'}: ${l}`} title={isOff(row) ? 'Turned off: not seen or heard, also not in the made Reel. Click to turn it on.' : 'Turn this row off (hide / mute it, also in the made Reel)'} className={`rounded p-0.5 hover:bg-slate-800 hover:text-white ${isOff(row) ? 'text-amber-400' : 'text-slate-500 opacity-0 group-hover:opacity-100'}`}>{row === 'sound' || row === 'music' ? (isOff(row) ? <VolumeX className="h-3 w-3" /> : <Volume2 className="h-3 w-3" />) : isOff(row) ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}</button>}
               <button onClick={() => onRow(row, 'lock')} aria-pressed={locked(row)} aria-label={`${locked(row) ? 'Unlock' : 'Lock'}: ${l}`} title={locked(row) ? 'Locked: nothing here moves by mistake. Click to unlock.' : 'Lock this row'} className={`rounded p-0.5 hover:bg-slate-800 hover:text-white ${locked(row) ? 'text-sky-400' : 'text-slate-500 opacity-0 group-hover:opacity-100'}`}>{locked(row) ? <Lock className="h-3 w-3" /> : <LockOpen className="h-3 w-3" />}</button>
@@ -353,51 +407,70 @@ export function ReelTimeline({ clock, frames, overs, layers, total, size, music,
           ))}
         </div>
         <div ref={setView} data-scroll className="relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden">
-          <div {...dropTool} style={{ width }} className="relative" onPointerDown={() => onSelect(null)}>
+          <div {...dropTool} style={{ width }} className="relative" onPointerDown={() => onSelect(null)} onPointerCancel={() => { grab.current = null; setGhost(null); setLand(null); setDrag(null); }}>
             <Ruler clock={clock} total={total} pps={pps} step={step} timeAt={timeAt} marks={marks} onMarks={onMarks} />
-            <div {...drop('main')} style={{ height: MAIN_H }} className={`relative border-t border-slate-800/80 ${over === 'main' ? 'bg-pink-500/15' : ''} ${shut('main')}`}>
+            <div {...drop('main')} style={{ height: mainH }} className={`relative border-t border-slate-800/80 ${over === 'main' ? 'bg-pink-500/15' : ''} ${shut('main')}`}>
               {!frames.length && <span className="pointer-events-none absolute left-2 top-4 text-slate-600">Drop a clip here, or tick what goes in above</span>}
-              {frames.map(f => {
-                const px = f.secs * pps;
-                const tone = f.mediaKey ? 'bg-emerald-800' : f.video ? 'bg-sky-800' : f.id ? 'bg-indigo-800' : 'bg-slate-700';
+              <div style={{ height: MAIN_H }} className="absolute inset-x-0 bottom-0">
+              {drag && slot && <div style={{ left: slot.at * pps, width: Math.max(12, slot.secs * pps - 3) }} className="pointer-events-none absolute inset-y-1 rounded-md border-2 border-dashed border-pink-400 bg-pink-500/20" />}
+              {frames.map((f, i) => {
+                // it ends where the next one starts: a transition's overlap is shown by its button
+                const px = (f.secs - (frames[i + 1] && f.join?.d || 0)) * pps;
+                const [, kind, name] = /^(Slide \d+|Story) · (.+)$/.exec(f.label) || ['', '', f.label];
+                const tone = f.mediaKey ? 'bg-emerald-800 border-emerald-500' : f.video ? 'bg-sky-800 border-sky-500' : kind === 'Story' ? 'bg-purple-900 border-purple-400' : f.id ? 'bg-indigo-800 border-indigo-400' : 'bg-slate-700 border-slate-500';
+                const no = f.id ? movable.indexOf(f) : -1;
+                const held = !!drag && drag.id === f.id;
+                // the others make room for the one in your hand
+                const shift = held ? drag.dx : slot && no >= 0 ? (no > slot.from && no <= slot.to ? -slot.secs * pps : no < slot.from && no >= slot.to ? slot.secs * pps : 0) : 0;
+                const lit = on(f.sel);
                 return (
-                  <div key={f.key} data-owner={f.pid && f.sel} style={{ left: f.at * pps, width: Math.max(6, px - 1) }} title={`${f.label} · ${short(f.secs)} s`}
-                    className={`absolute inset-y-1 flex overflow-hidden rounded text-white ${tone} ${on(f.sel) ? 'ring-2 ring-white' : aim?.owner && aim.owner === f.sel ? 'ring-2 ring-pink-400' : ''}`}>
-                    <div onPointerDown={e => down(e, 'move', { frame: f })} onPointerMove={move} onPointerUp={up} onDoubleClick={f.id ? dbl : undefined} className={`flex h-full min-w-0 flex-1 touch-none items-center ${f.id ? 'cursor-grab' : 'cursor-pointer'}`}>
-                      {px > 18 && (f.video
-                        ? f.thumb && <img src={f.thumb} alt="" draggable={false} className="h-full w-auto max-w-[70%] shrink-0 object-cover" />
-                        : <div className="pointer-events-none shrink-0"><Scaled width={Math.round(((MAIN_H - 8) * size.w) / size.h)} size={size}>{f.node}</Scaled></div>)}
-                      {f.video && (f.video.volume ?? 1) > 0 && !f.video.still && (() => { const r = refOfSrc(f.video.src); return r && <Wave refId={r} start={f.video.start} end={f.video.end} width={px} volume={f.video.volume ?? 1} className="text-white/30" />; })()}
-                      {px > 74 && <span className="relative min-w-0 px-1.5 text-[10px] leading-tight"><span className="line-clamp-2">{f.label}</span><span className="flex items-center gap-1 text-white/70">{short(f.secs)} s{partsOf(f.fx).length > 0 && <WandSparkles aria-label="has effects" className="h-2.5 w-2.5" />}</span></span>}
+                  <div key={f.key} data-owner={f.pid && f.sel} data-block={no >= 0 ? no + 1 : undefined} style={{ left: f.at * pps, width: Math.max(6, px - 3), transform: shift ? `translateX(${shift}px)` : undefined }} title={`${f.label} · ${short(f.secs)} s${f.id ? '. Drag it to another place.' : ''}`}
+                    className={`absolute inset-y-1 flex overflow-hidden rounded-md border text-white ${tone} ${held ? 'z-30 opacity-90 shadow-2xl shadow-black ring-2 ring-pink-400' : drag ? 'transition-transform duration-150' : ''} ${lit && !held ? 'ring-2 ring-white' : aim?.owner && aim.owner === f.sel ? 'ring-2 ring-pink-400' : ''}`}>
+                    <div onPointerDown={e => down(e, 'move', { frame: f })} onPointerMove={move} onPointerUp={up} onDoubleClick={f.id ? dbl : undefined} className={`flex h-full min-w-0 flex-1 touch-none flex-col ${f.id ? (held ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-pointer'}`}>
+                      <span style={{ height: NAME_H }} className={`relative flex w-full shrink-0 items-center gap-1 overflow-hidden whitespace-nowrap bg-black/35 text-[10px] font-semibold ${lit ? 'px-3.5' : 'px-1.5'}`}>
+                        {no >= 0 && px > 16 && <b className="text-white/70">{no + 1}</b>}
+                        {px > 56 && <span className="min-w-0 flex-1 truncate">{name}</span>}
+                        {partsOf(f.fx).length > 0 && px > 90 && <WandSparkles aria-label="has effects" className="h-2.5 w-2.5 shrink-0" />}
+                        {px > 38 && <span className="shrink-0 tabular-nums text-white/80">{short(f.secs)} s</span>}
+                      </span>
+                      <span className={`relative flex min-h-0 w-full flex-1 overflow-hidden ${i && px > 70 ? 'pl-4' : ''}`}>
+                        {px > 18 && (f.video
+                          ? f.thumb && <img src={f.thumb} alt="" draggable={false} className="h-full w-auto max-w-[70%] object-cover" />
+                          : <span className="pointer-events-none block w-max"><Scaled width={Math.round(((MAIN_H - 10 - NAME_H) * size.w) / size.h)} size={size}>{f.node}</Scaled></span>)}
+                        {kind && px > 90 && <span className="self-center pl-1.5 text-[10px] text-white/70">{kind.split(' ')[0]}</span>}
+                        {f.video && (f.video.volume ?? 1) > 0 && !f.video.still && (() => { const r = refOfSrc(f.video.src); return r && <Wave refId={r} start={f.video.start} end={f.video.end} width={px} volume={f.video.volume ?? 1} className="text-white/30" />; })()}
+                      </span>
                     </div>
-                    {f.id ? edges({ frame: f }, !!f.video) : f.sel && /^[ic]-/.test(f.sel) ? edges({ card: { sel: f.sel, secs: f.secs } }, false) : null}
+                    {f.id ? edges({ frame: f }, !!f.video, true, lit && px > 40) : f.sel && /^[ic]-/.test(f.sel) ? edges({ card: { sel: f.sel, secs: f.secs } }, false, true, lit && px > 40) : null}
                   </div>
                 );
               })}
-              {frames.slice(0, -1).map((f, k) => {
+              {!drag && frames.slice(0, -1).map((f, k) => {
                 const b = frames[k + 1];
                 if (!f.pid || !b.pid) return null;
                 const id = `join:${f.pid}`;
                 const d = f.join?.d || 0;
                 // next to a single frame the button would cover the frame itself
                 if (cells && !d && selected !== id && Math.min(f.secs, b.secs) * pps < 60) return null;
-                const w = Math.max(18, d * pps);
                 const name = transitionDef(f.join?.type || '')?.label || f.join?.type || '';
+                const near = Math.min(f.secs, b.secs) * pps;
+                const w = Math.max(near < 60 ? 20 : 26, d * pps, d && near > 150 ? 84 : 0);
                 const hot = aim?.join === f.pid;
                 return (
-                  <div key={id} style={{ left: (b.at + d / 2) * pps, width: w }} className={`absolute top-1/2 z-20 h-[20px] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[4px] border ${hot ? 'border-pink-300 bg-pink-500 text-white ring-2 ring-pink-400' : selected === id ? 'border-white bg-pink-600 text-white' : d ? 'border-slate-900 bg-white text-slate-900' : 'border-slate-600 bg-slate-800 text-slate-400 hover:text-white'}`}>
+                  <div key={id} style={{ left: b.at * pps - 1, width: w }} className={`absolute bottom-[14px] z-20 h-[26px] -translate-x-1/2 overflow-hidden rounded-md border-2 shadow shadow-black/60 ${hot ? 'border-pink-300 bg-pink-500 text-white ring-2 ring-pink-400' : selected === id ? 'border-white bg-pink-600 text-white' : d ? 'border-slate-900 bg-white text-slate-900 hover:bg-pink-100' : 'border-slate-500 bg-slate-900 text-slate-200 hover:border-pink-400 hover:bg-pink-600 hover:text-white'}`}>
                     <button onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onSelect(id); clock.pause(); clock.seek(Math.max(0, b.at - 0.3)); }} title={d ? `Transition: ${name}, ${d.toFixed(2)} s. Click to change it, drag an edge to make it longer.` : 'A plain cut. Click to add a transition.'} aria-label={`Transition after ${f.label}`}
-                      className="flex h-full w-full items-center justify-center gap-1 px-1 text-[9px] font-semibold"><Blend className="h-3 w-3 shrink-0" />{w > 58 && <span className="truncate">{name}</span>}</button>
+                      className="flex h-full w-full items-center justify-center gap-1 px-1 text-[10px] font-semibold">{d ? <Blend className="h-3.5 w-3.5 shrink-0" /> : <Plus className="h-3.5 w-3.5 shrink-0" />}{w > 58 && <span className="truncate">{name}</span>}</button>
                     {d > 0 && w >= 26 && edges({ join: { pid: f.pid, d, cap: Math.min(f.secs, b.secs) * 0.45 } })}
                   </div>
                 );
               })}
+              {cells && <FrameCells clock={clock} frames={frames} fps={fps} pps={pps} />}
+              {landX !== null && <div style={{ left: landX * pps }} className="pointer-events-none absolute inset-y-0 z-20 w-1 -translate-x-1/2 rounded bg-pink-400" />}
+              </div>
               {overs.map(o => <div key={o.key} data-owner={o.sel} title={`${o.label} · ${o.secs.toFixed(1)} s`} style={{ left: o.at * pps, width: Math.max(6, o.secs * pps - 1) }} className={`absolute top-0 z-10 flex h-4 overflow-hidden whitespace-nowrap rounded-sm bg-amber-500 text-[9px] font-semibold text-black ${selected === o.sel ? 'ring-2 ring-white' : aim?.owner === o.sel ? 'ring-2 ring-pink-400' : ''}`}>
                 <span onPointerDown={e => { down(e, 'move', { card: o }); clock.seek(Math.max(o.at, Math.min(o.at + o.secs - 0.02, timeAt(e.clientX)))); }} onPointerUp={up} className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-0.5 px-1"><Sparkles className="h-2.5 w-2.5 shrink-0" /><span className="truncate">{o.label}</span>{o.fx && <WandSparkles aria-label="has effects" className="h-2.5 w-2.5 shrink-0" />}</span>
                 {edges({ card: o }, o.key === 'end', o.key === 'cover')}
               </div>)}
-              {cells && <FrameCells clock={clock} frames={frames} fps={fps} pps={pps} />}
-              {landX !== null && <div style={{ left: landX * pps }} className="pointer-events-none absolute inset-y-0 z-20 w-1 -translate-x-1/2 rounded bg-pink-400" />}
             </div>
             {fxRow}
             {layerRow('over', 'bg-fuchsia-800', 'Your video, GIFs and pictures over the main track')}
@@ -422,6 +495,64 @@ function blocksOf(owner: string, name: string, at: number, len: number, fx: Fx |
     const n = p.side ? Math.min(len, p.secs || 0.4) : len;
     return { key: `${owner}|${p.key}`, label: p.label, title: `on ${name}`, at: p.side === 'leave' ? at + len - n : at, len: n, owner, part: p, free: loose && !!p.free };
   });
+}
+
+/** What can be done with the selected block, in words, right above the timeline. */
+function BlockBar({ clock, frames, movable, layers, selected, also, hasPart, canSplit, lock, onStart, onSelect, onMoveMain, onSwap, onTrimMain, onMoveLayer, onJoinLen, onSplit, onDelete, onDuplicate, onClean, cleaning }: {
+  clock: Clock; frames: Placed[]; movable: Placed[]; layers: Layer[]; selected: string | null; also: string[]; hasPart: boolean; canSplit: boolean; lock: (row: RowName) => boolean;
+  onStart: () => void; onSelect: (id: string | null) => void; onMoveMain: (id: string, to: number) => void; onSwap: (a: string, b: string) => void;
+  onTrimMain: (f: Placed, how: 'l' | 'r', dx: number) => void; onMoveLayer: (from: Layer, how: Grab, dx: number) => void; onJoinLen: (pid: string, d: number) => void;
+  onSplit: () => void; onDelete: () => void; onDuplicate: (() => void) | null; onClean: (() => void) | null; cleaning: string | null;
+}) {
+  const layer = layers.find(l => l.id === selected);
+  const no = movable.findIndex(f => f.sel === selected);
+  const f = no >= 0 ? movable[no] : undefined;
+  const b = layer ? { at: layer.at, len: layer.len } : f ? { at: f.at, len: f.secs } : null;
+  const inside = useClock(clock, c => !!b && c.t > b.at + 0.05 && c.t < b.at + b.len - 0.05);
+  const j = selected?.startsWith('join:') ? frames.findIndex(x => `join:${x.pid}` === selected) : -1;
+  const other = also.length === 1 ? movable.find(x => x.sel === also[0]) : undefined;
+  const shut = layer ? lock(layer.row) : lock('main');
+  // a transition after it; the last block: the one before it
+  const k = f ? frames.indexOf(f) : -1;
+  const joinAt = k < 0 ? undefined : f!.pid && frames[k + 1]?.pid ? f!.pid : frames[k - 1]?.pid && f!.pid ? frames[k - 1].pid : undefined;
+  const c = 'flex h-7 shrink-0 items-center gap-1 rounded-md bg-slate-700 px-2 font-semibold text-white hover:bg-slate-600 disabled:opacity-35 disabled:hover:bg-slate-700';
+  /** cut off what lies before / after the white line */
+  const cut = (how: 'l' | 'r') => { onStart(); const dx = how === 'l' ? clock.t - b!.at : clock.t - (b!.at + b!.len); if (layer) onMoveLayer(layer, how, dx); else onTrimMain(f!, how, dx); };
+  const remove = (label: string) => <button onClick={onDelete} disabled={shut} title="Remove it (Delete)" className={`${c} !bg-rose-800 hover:!bg-rose-700`}><Trash2 className="h-3.5 w-3.5" /> {label}</button>;
+  const splitIt = <button onClick={onSplit} disabled={!canSplit || shut || (!!b && !inside)} title="Two blocks out of one, at the white line (S)" className={c}><Scissors className="h-3.5 w-3.5" /> Split at the white line</button>;
+  return (
+    <div role="toolbar" aria-label="Selected block" className="flex h-10 shrink-0 items-center gap-1.5 overflow-x-auto whitespace-nowrap border-b border-slate-800 bg-slate-900 px-3">
+      {j >= 0 ? <>
+        <span className="text-slate-300">Between <b className="text-white">{frames[j].label}</b> and <b className="text-white">{frames[j + 1]?.label}</b></span>
+        {frames[j].join?.d ? <>
+          <button onClick={() => { onStart(); onJoinLen(frames[j].pid!, Math.max(0.1, Math.round((frames[j].join!.d - 0.1) * 100) / 100)); }} className={c}><Minus className="h-3.5 w-3.5" /> Shorter</button>
+          <button onClick={() => { onStart(); onJoinLen(frames[j].pid!, Math.round(Math.min(2, Math.min(frames[j].secs, frames[j + 1]?.secs ?? 2) * 0.45, frames[j].join!.d + 0.1) * 100) / 100); }} className={c}><Plus className="h-3.5 w-3.5" /> Longer</button>
+          {remove('Remove transition')}
+        </> : <span className="text-pink-300">Pick a transition in the panel above.</span>}
+      </> : also.length ? <>
+        <span className="text-slate-300">{also.length + 1} blocks selected</span>
+        {f?.id && other?.id && <button onClick={() => onSwap(f.id!, other.id!)} disabled={shut} className={`${c} !bg-pink-600 hover:!bg-pink-500`}><ArrowLeftRight className="h-3.5 w-3.5" /> Swap these two</button>}
+        {remove('Remove all')}
+      </> : <>
+        {f?.id && <>
+          <button onClick={() => onMoveMain(f.id!, no - 1)} disabled={no === 0 || shut} title="Changes places with the block before it" className={c}><ArrowLeft className="h-3.5 w-3.5" /> Move left</button>
+          <button onClick={() => onMoveMain(f.id!, no + 1)} disabled={no === movable.length - 1 || shut} title="Changes places with the block after it" className={c}>Move right <ArrowRight className="h-3.5 w-3.5" /></button>
+        </>}
+        {layer && <button onClick={() => { onStart(); onMoveLayer(layer, 'move', clock.t - layer.at); }} disabled={shut} title="It starts at the white line" className={c}><ArrowLeftRight className="h-3.5 w-3.5" /> Move to the white line</button>}
+        {splitIt}
+        {b && <>
+          {(layer || f?.video) && <button onClick={() => cut('l')} disabled={!inside || shut} title="Removes the part of this block before the white line" className={c}>Cut the start off</button>}
+          <button onClick={() => cut('r')} disabled={!inside || shut} title="Removes the part of this block after the white line" className={c}>Cut the end off</button>
+        </>}
+        {joinAt && <button onClick={() => onSelect(`join:${joinAt}`)} disabled={shut} title="How it changes to the next block" className={c}><Blend className="h-3.5 w-3.5" /> Transition</button>}
+        {onDuplicate && <button onClick={onDuplicate} title="The same block once more (Ctrl+D)" className={c}><Copy className="h-3.5 w-3.5" /> Duplicate</button>}
+        {(onClean || cleaning) && <button onClick={() => onClean?.()} disabled={!!cleaning || !onClean} title="Zooms in on you, blurs who’s behind you, removes grain and background sounds. Your recording itself stays as it is." className={c}><WandSparkles className="h-3.5 w-3.5" /> {cleaning || 'Clean my video'}</button>}
+        {(selected || hasPart) && remove('Remove')}
+        {!selected && !hasPart && <span className="text-slate-400">Click a block to move, cut or remove it. Ctrl+click a second one to swap the two.</span>}
+        {b && !inside && <span className="text-slate-400">To split or cut, put the white line inside this block.</span>}
+      </>}
+    </div>
+  );
 }
 
 /** Lines between the frames of each piece, and a box around the one under the white line. */

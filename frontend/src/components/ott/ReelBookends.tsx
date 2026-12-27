@@ -574,12 +574,14 @@ export interface BookendLook {
   intro: { pre: IntroProps | null; post: IntroProps | null; secs: number; preSecs?: number; postSecs?: number } | null;
 }
 
-export function ReelBookends({ films: given, handle, accent = '#facc15', controlRef, firstSlide, onLook, storyOn = false, ctx: ctxIn, shown = true, coverInReel = false, endInReel = false }: {
+export function ReelBookends({ films: given, out, handle, accent = '#facc15', controlRef, firstSlide, onLook, storyOn = false, ctx: ctxIn, shown = true, coverInReel = false, endInReel = false }: {
   /** the cover is a block of the Reel itself (it stands in for the post's cover slide), not laid on afterwards */
   coverInReel?: boolean; endInReel?: boolean;
   /** on screen now (the designs are only drawn then) */
   shown?: boolean;
   films: ReelFilm[];
+  /** titles left out of the Reel: not counted or named (your words and design stay the post's) */
+  out?: string[];
   /** where the Reel comes from (OTT / cinema / world / character / on this day) — covers and lines fit it */
   ctx?: ReelCtx;
   handle: string;
@@ -647,7 +649,7 @@ export function ReelBookends({ films: given, handle, accent = '#facc15', control
   const [tplGroup, setTplGroup] = useState<string>(TEMPLATE_GROUPS[0]);
   /** facts filled in from TMDB (genre / official tagline) when the post doesn't have them */
   const [facts, setFacts] = useState<Record<string, Partial<ReelFilm>>>({});
-  const films = useMemo(() => given.map(f => ({ ...f, ...Object.fromEntries(Object.entries(facts[f.title] || {}).filter(([k, v]) => v && !(f as unknown as Record<string, unknown>)[k])) })), [given, facts]);
+  const films = useMemo(() => given.filter(f => !out?.includes(f.title)).map(f => ({ ...f, ...Object.fromEntries(Object.entries(facts[f.title] || {}).filter(([k, v]) => v && !(f as unknown as Record<string, unknown>)[k])) })), [given, facts, out]);
   const [aiHooks, setAiHooks] = useState<Hook[]>([]);
   const [aiEnds, setAiEnds] = useState<string[]>([]);
   const [aiBusy, setAiBusy] = useState(false);

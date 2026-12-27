@@ -45,12 +45,13 @@ export interface Layer {
   hasAudio: boolean; volume: number; box: Box; round: boolean; mirror: boolean; duck: boolean; /** hidden or muted, but still there */ off?: boolean;
   text?: string; look?: TextLook; textSize?: number; style?: TextStyle; words?: WordMode; /** when each word is said (seconds into the text) */ timing?: number[];
   fx?: Fx;
+  /** a wide video that fills the screen: which part is seen, 0 = its left, 1 = its right (none = the middle) */ pan?: number;
   /** a film-title effect (lib/cine): how a text is drawn letter by letter, or what bursts behind a sticker */
   cine?: string;
   /** put there by auto-fill: for which film and what; where it was put (moved by you = it stays where you left it); away = its film isn't on the timeline now */
   auto?: { id: string; at: number; len: number; need?: number; away?: boolean };
 }
-export interface Tracks {
+export interface Tracks { /** what was done to this edit, newest last: goes along with Undo */ log?: Array<{ at: number; by: string; text: string; ops: string[] }>;
   media: MediaClip[]; layers: Layer[];
   /** looks, effects, speed … of the pieces on the main track (by their id) */
   fx?: Record<string, Fx>;
@@ -191,7 +192,7 @@ export function layersForRender(layers: Layer[], lead: number, size: { w: number
         return p.pics[i] === undefined || len < 0.01 ? [] : [{ ...base, kind: 'image', pic: p.pics[i], box: p.box, fit: 'contain', at: Math.max(0, at), len, from: s.from - Math.min(0, at), whole: l.len }];
       });
     }
-    return [{ ...base, kind: l.kind, ref: l.ref, box: boxOf(l, size), round: l.round, mirror: l.mirror, fit: l.kind === 'video' ? 'cover' : 'contain' }];
+    return [{ ...base, kind: l.kind, ref: l.ref, box: boxOf(l, size), round: l.round, mirror: l.mirror, pan: l.pan, fit: l.kind === 'video' ? 'cover' : 'contain' }];
   });
 }
 

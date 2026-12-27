@@ -186,8 +186,8 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
         style={{ position: 'absolute', left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%`, mixBlendMode: BLENDS.find(x => x.id === l.fx?.blend)?.css as React.CSSProperties['mixBlendMode'] }}
         className={`cursor-move touch-none `}>
         <FxWrap fx={l.fx} clock={clock} at={l.at} len={l.len} stage={stage} uid={l.id} lut={lutOf(l.fx)} style={whole ? undefined : { clipPath: clip, overflow: 'hidden', background: bd ? l.fx?.borderColor : undefined }}>
-          {l.cine && whole ? <div style={{ position: 'absolute', left: 0, top: -b.y * h, width: w, height: h, pointerEvents: 'none' }}><CineLive l={l} clock={clock} size={size} w={w} edit={!playing && selected === l.id} /></div> : whole
-            ? <div style={{ position: 'absolute', left: 0, top: -b.y * h, width: w, height: h, pointerEvents: 'none' }}><div style={{ transform: `scale(${w / size.w})`, transformOrigin: 'top left', width: size.w, height: size.h }}><TextLive l={l} clock={clock} size={size} accent={accent} /></div></div>
+          {l.cine && whole ? <div style={{ position: 'absolute', left: -b.x * w, top: -b.y * h, width: w, height: h, pointerEvents: 'none' }}><CineLive l={l} clock={clock} size={size} w={w} edit={!playing && selected === l.id} /></div> : whole
+            ? <div style={{ position: 'absolute', left: -b.x * w, top: -b.y * h, width: w, height: h, pointerEvents: 'none' }}><div style={{ transform: `scale(${w / size.w})`, transformOrigin: 'top left', width: size.w, height: size.h }}><TextLive l={l} clock={clock} size={size} accent={accent} /></div></div>
             : (
               <div style={{ position: 'absolute', inset: bd, clipPath: bd ? clip : undefined, overflow: 'hidden' }}>
                 {l.kind === 'video' ? <LayerVideo l={l} clock={clock} n={n} playing={playing} />
@@ -379,7 +379,7 @@ function LayerVideo({ l, clock, n, playing }: { l: Layer; clock: Clock; n: numbe
   const key = l.fx?.chroma;
   return (
     <>
-      <video key={key ? 'key' : 'plain'} ref={ref} src={mediaUrl(l.ref!)} crossOrigin={key ? 'anonymous' : undefined} playsInline preload="auto" muted={!playing || !l.volume} className="pointer-events-none h-full w-full object-cover" style={{ transform: l.mirror ? 'scaleX(-1)' : undefined, opacity: key ? 0 : 1 }} />
+      <video key={key ? 'key' : 'plain'} ref={ref} src={mediaUrl(l.ref!)} crossOrigin={key ? 'anonymous' : undefined} playsInline preload="auto" muted={!playing || !l.volume} className="pointer-events-none h-full w-full object-cover" style={{ objectPosition: l.pan === undefined ? undefined : `${l.pan * 100}% 50%`, transform: l.mirror ? 'scaleX(-1)' : undefined, opacity: key ? 0 : 1 }} />
       {key && <KeyCanvas video={ref} color={key} sim={(l.fx?.chromaSim ?? 16) / 100} soft={(l.fx?.chromaSoft ?? 8) / 100} mirror={l.mirror} />}
     </>
   );

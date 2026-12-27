@@ -4,6 +4,7 @@ import { CharactersModule } from './characters/characters.module';
 import { InspirationModule } from './inspiration/inspiration.module';
 import { MoodsModule } from './moods/moods.module';
 import { ReadyModule } from './ready/ready.module';
+import { CheckModule } from './check/check.module';
 import { Module } from '@nestjs/common';
 import { WorldModule } from './world/world.module';
 import { ExtrasModule } from './extras/extras.module';
@@ -57,6 +58,7 @@ import { MediaModule } from './media/media.module';
     GrowthModule,
     TrendsModule,
     ReadyModule,
+    CheckModule,
     MoodsModule,
     HandoffModule,
     LibraryModule,

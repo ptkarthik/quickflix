@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { ViralReelsButton } from '@/components/inspiration/ViralReels';
 import { charactersHref } from '@/lib/characters';
+import { CheckButton } from './CheckButton';
 import { Check, ChevronDown, ChevronUp, ExternalLink, ImageIcon, Loader2, Lock, Radio, Save, Search, Trash2, Undo2, X , ImagePlus } from 'lucide-react';
 import {
   EVIDENCE_LABEL,
@@ -268,6 +269,10 @@ export function ReleaseCard({
           <button onClick={findPoster} disabled={!!busy} className="flex items-center gap-1 rounded-md bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs">
             <Search className="w-3.5 h-3.5" /> Find poster
           </button>
+          {release.status !== 'REJECTED' && (
+            <span className="w-32"><CheckButton desk="ott" id={release.id} title={release.title} className="py-1.5! text-xs!" checkedByYou={release.status === 'APPROVED'} onSure={() => save('APPROVED')}
+              onDate={{ now: release.releaseDate, set: d => run('save', async () => onChanged(await ottApi.update(release.id, { releaseDate: d }))) }} /></span>
+          )}
           {onMakePost && release.status !== 'REJECTED' && (
             <button onClick={onMakePost} className="flex items-center gap-1 rounded-md bg-pink-600/80 hover:bg-pink-600 px-3 py-1.5 text-xs font-semibold">
               <ImagePlus className="w-3.5 h-3.5" /> Make post

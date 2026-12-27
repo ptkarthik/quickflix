@@ -12,10 +12,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { GenreService } from '../media/genre.service';
 import { TmdbProvider } from '../research/providers/tmdb.provider';
 import { NewsCollectorService } from './news-collector.service';
-import { OfficialYoutubeCollector, OfficialVideo, videoMatchesTitle, videoSegments } from './official-youtube.collector';
+import { OFFICIAL_CHANNELS, OfficialYoutubeCollector, OfficialVideo, videoMatchesTitle, videoSegments } from './official-youtube.collector';
 import { INDIAN_LANGS, TmdbOttCollector } from './tmdb-ott.collector';
 import { copiesOf, oneEach } from './copies.util';
-import { makeDedupeKey, normalizePlatform } from './ott-text.util';
+import { detectLanguage, extractTitle, isDigestHeadline, makeDedupeKey, normalizePlatform, splitSeason } from './ott-text.util';
 import { EvidenceType, LiveStatus, computeTrust, suggestFacts } from './trust.util';
 
 export type OttStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
@@ -341,6 +341,9 @@ export class OttService implements OnApplicationBootstrap, OnApplicationShutdown
       });
     }
 
+    // 1b) Everything Indian that is streaming in India now, with or without a known streaming date
+    await this.addStreamingNow(today).catch(e => this.logger.warn(`[OTT] Streaming-now list failed: ${e.message}`));
+
     // 2) Official platform YouTube channels (first drop stored official evidence that no longer passes the strict matcher)
     await this.pruneOfficialEvidence();
     const off = await this.official.collect();
@@ -371,11 +374,16 @@ export class OttService implements OnApplicationBootstrap, OnApplicationShutdown
       });
     }
 
+    // 3b) Titles that were really pieces of a headline
+    await this.repairNewsTitles();
+
     // 4) Posters / TMDB ids for new rows (also merges spelling duplicates)
     const needEnrich = await this.prisma.ottRelease.findMany({ where: { status: { not: 'REJECTED' }, tmdbId: null }, select: { id: true } });
     for (let i = 0; i < needEnrich.length; i += 4) {
       await Promise.all(needEnrich.slice(i, i + 4).map(r => this.enrich(r.id).catch(() => null)));
     }
+
+    await this.fillGaps(today);
 
     // 5) Live-in-India verification (re-run every collect = daily re-verification)
     const liveCandidates = await this.prisma.ottRelease.findMany({
@@ -409,6 +417,105 @@ export class OttService implements OnApplicationBootstrap, OnApplicationShutdown
     this.lastCollect = summary;
     this.logger.log(`[OTT] Collect: +${summary.created} releases, +${summary.evidenceAdded} evidence, trust ${JSON.stringify(summary.trust)}, ${summary.movedBackToReview} moved back to review.`);
     return summary;
+  }
+
+  /**
+   * Titles streaming in India that nothing else told us about. When each arrived isn't known, so no date is claimed.
+   * On a first look (or after a long break) they were simply there already: their own release day stands as "first seen",
+   * so old ones don't show up as new arrivals. On later looks a title that appears did arrive just now.
+   */
+  private async addStreamingNow(today: string) {
+    const found = await this.tmdbOtt.streamingNow(this.shiftDays(today, -150), today);
+    if (!found) return;
+    const last = await this.prisma.ottEvidence.findFirst({ where: { sourceKey: 'tmdb-streaming' }, orderBy: { observedAt: 'desc' } });
+    const watching = !!last && Date.now() - last.observedAt.getTime() < 7 * 86400000;
+    const have = new Set((await this.prisma.ottRelease.findMany({ where: { tmdbId: { not: null } }, select: { tmdbId: true, contentType: true } })).map(r => `${r.contentType}${r.tmdbId}`));
+    const fresh = found.filter(f => !have.has(`${f.contentType}${f.tmdbId}`));
+    let added = 0;
+    for (const f of fresh) {
+      // a long-running TV serial, not an OTT series
+      if (f.contentType === 'tv' && ((await this.tmdbOtt.details(f.tmdbId, 'tv'))?.episodes ?? 0) > 40) continue;
+      // two different titles can share a name: then the one already here stays as it is
+      const twin = await this.prisma.ottRelease.findUnique({ where: { dedupeKey: this.keyFor(f.title) } });
+      if (twin && (twin.tmdbId || twin.userLocked || twin.status === 'REJECTED')) continue;
+      const release = await this.findOrCreateRelease({ title: f.title, contentType: f.contentType, tmdbId: f.tmdbId, language: f.originalLanguage, posterPath: f.posterPath, overview: f.overview, originalYear: f.originalYear, origin: 'TMDB' });
+      if (!release) continue;
+      if (!watching && !release.liveFirstSeenAt) await this.prisma.ottRelease.update({ where: { id: release.id }, data: { liveFirstSeenAt: new Date(`${f.released}T00:00:00Z`) } });
+      await this.addEvidence(release.id, {
+        sourceType: 'TMDB_LIVE', sourceKey: 'tmdb-streaming', sourceName: 'JustWatch via TMDB (India)',
+        sourceUrl: `https://www.themoviedb.org/${f.contentType}/${f.tmdbId}/watch?locale=IN`, text: 'Listed as streaming in India',
+      });
+      added++;
+    }
+    // remember that we looked, even when nothing was new
+    if (!added && last) await this.prisma.ottEvidence.update({ where: { id: last.id }, data: { observedAt: new Date() } });
+    this.logger.log(`[OTT] Streaming in India: ${found.length} Indian titles, ${added} new here${watching ? '' : ' (first look)'}.`);
+  }
+
+  /**
+   * Rows named after a piece of a headline ("Alert: Itllu Arjuna Starts"), read again with today's rules: the name is put right,
+   * joined with the title's own row when there is one, or hidden when the headline names no film (you can unhide it).
+   * Only rows made from news alone that you never touched.
+   */
+  private async repairNewsTitles() {
+    const rows = await this.prisma.ottRelease.findMany({ where: { origin: 'NEWS', tmdbId: null, status: 'PENDING', userLocked: false, myRating: null, myReview: null, dubLanguage: null }, include: { evidence: true } });
+    let named = 0, hidden = 0;
+    for (const r of rows) {
+      if (!r.evidence.length || r.evidence.some(e => e.sourceType !== 'NEWS' || !e.text)) continue;
+      const read = r.evidence.map(e => (isDigestHeadline(e.text!) ? undefined : extractTitle(e.text!))).map(t => (t ? splitSeason(t) : undefined));
+      const own = r.dedupeKey.split('#')[0];
+      if (read.some(t => t && makeDedupeKey(t.base) === own)) continue;
+      const now = read.find(t => t);
+      if (!now) {
+        await this.prisma.ottRelease.update({ where: { id: r.id }, data: { status: 'REJECTED', notes: [r.notes, 'Hidden by the app: this came from a headline that names no film or series.'].filter(Boolean).join('\n') } });
+        hidden++;
+        continue;
+      }
+      const season = now.season && now.season > 1 ? now.season : null;
+      const dedupeKey = this.keyFor(now.base, season);
+      const twin = await this.prisma.ottRelease.findUnique({ where: { dedupeKey } });
+      if (twin && twin.id !== r.id) {
+        if (twin.status !== 'REJECTED') await this.merge(r.id, twin.id);
+        else await this.prisma.ottRelease.update({ where: { id: r.id }, data: { status: 'REJECTED' } });
+      } else await this.prisma.ottRelease.update({ where: { id: r.id }, data: { title: now.base, dedupeKey, seasonNumber: season, ...(now.season ? { contentType: 'tv' } : {}) } });
+      named++;
+    }
+    if (named || hidden) this.logger.log(`[OTT] Headline leftovers: ${named} named right, ${hidden} hidden.`);
+  }
+
+  /** Posters that TMDB got later, a special cut's film poster, and the language of titles TMDB only has a stub for. */
+  private async fillGaps(today: string) {
+    const rows = await this.prisma.ottRelease.findMany({
+      where: { status: { not: 'REJECTED' }, posterPath: null, OR: [{ releaseDate: null }, { releaseDate: { gte: this.shiftDays(today, -90) } }] },
+      include: { evidence: true },
+    });
+    for (let i = 0; i < rows.length; i += 6) await Promise.all(rows.slice(i, i + 6).map(async r => {
+      const data: Prisma.OttReleaseUpdateInput = {};
+      if (r.tmdbId) {
+        const d = await this.tmdbOtt.details(r.tmdbId, r.contentType);
+        if (d?.posterPath) data.posterPath = d.posterPath;
+        if (d?.overview && !r.overview) data.overview = d.overview;
+        // TMDB says "English" for an entry nobody filled in; what the platform and the papers call it is better
+        if (!d?.posterPath && r.language === 'en' && r.origin !== 'MANUAL') {
+          const votes = new Map<string, number>();
+          for (const e of r.evidence) {
+            const l = detectLanguage(e.text || '') || OFFICIAL_CHANNELS.find(c => (e.sourceName || '').includes(`(${c.handle})`))?.lang;
+            if (l) votes.set(l, (votes.get(l) || 0) + 1);
+          }
+          const best = [...votes].sort((a, b) => b[1] - a[1]);
+          if (best.length && (best.length === 1 || best[0][1] > best[1][1])) data.language = best[0][0];
+        }
+      } else {
+        // "Haiwaan: The Exclusive Cut" → the poster and language of "Haiwaan" (it stays its own release)
+        const film = r.title.replace(/[\s:–-]+(?:the\s+)?(?:exclusive|extended|uncut|director['’]?s)\s*(?:cut|version|edition)?$/i, '');
+        const m = film !== r.title && film.length > 2 ? await this.findTmdbMatch(film, 'movie') : undefined;
+        if (m?.posterPath) { data.posterPath = m.posterPath; if (m.originalLanguage) data.language = m.originalLanguage; }
+        // "New Episodes Every Thu", "Original Series": not a film
+        const said = r.evidence.filter(e => /\bnew episodes\b|\b(?:original|web)\s+series\b/i.test(e.text || '')).length;
+        if (r.contentType === 'movie' && r.origin !== 'MANUAL' && said && said * 2 >= r.evidence.length) data.contentType = 'tv';
+      }
+      if (Object.keys(data).length) await this.prisma.ottRelease.update({ where: { id: r.id }, data });
+    }));
   }
 
   /** Official video → evidence on a known release, or a new release when a segment exactly matches a TMDB title. */
@@ -445,7 +552,8 @@ export class OttService implements OnApplicationBootstrap, OnApplicationShutdown
 
     // New titles only from dated release announcements, and only on an exact TMDB title match.
     if (!v.isReleaseAnnouncement || !v.claimedDate) return 'skipped';
-    for (const seg of v.segments) {
+    // (only its first part: the later ones are cast names, and many a name is also some film's title)
+    for (const seg of v.segments.slice(0, 1)) {
       if (!mayLookup()) return 'skipped';
       const m = await this.findTmdbMatch(seg);
       if (!m) continue;
@@ -583,6 +691,17 @@ export class OttService implements OnApplicationBootstrap, OnApplicationShutdown
     });
   }
 
+  /** the platform's own announcements found by a check: kept as proof, and the card follows them */
+  async addOfficial(id: string, videos: Array<{ platform: string; channelHandle: string; url: string; videoTitle: string; claimedDate?: string }>) {
+    for (const v of videos) {
+      await this.addEvidence(id, {
+        sourceType: 'OFFICIAL_YOUTUBE', sourceKey: `official:${v.platform}`, sourceName: `${v.platform} (${v.channelHandle})`, sourceUrl: v.url,
+        claimedPlatform: v.platform, claimedDate: v.claimedDate ?? null, text: v.videoTitle,
+      });
+    }
+    await this.recompute(id, { keepStatus: true });
+  }
+
   private async addEvidence(releaseId: string, e: EvidenceInput) {
     const platform = e.claimedPlatform ? normalizePlatform(e.claimedPlatform) ?? null : null;
     try {
@@ -615,6 +734,13 @@ export class OttService implements OnApplicationBootstrap, OnApplicationShutdown
     if (bad.length) {
       await this.prisma.ottEvidence.deleteMany({ where: { id: { in: bad.map(e => e.id) } } });
       this.logger.warn(`[OTT] Removed ${bad.length} official-evidence row(s) that no longer match their title.`);
+    }
+    // a title we only know from a cast list ("… | Rashmi Gautam | Nataraja | Divya"): hidden, you can unhide it
+    const only = await this.prisma.ottRelease.findMany({ where: { origin: 'TMDB', status: 'PENDING', userLocked: false, myRating: null, myReview: null, liveStatus: { not: 'LIVE' } }, include: { evidence: true } });
+    for (const r of only) {
+      const videos = r.evidence.filter(e => !bad.some(b => b.id === e.id));
+      if (videos.some(e => e.sourceType !== 'OFFICIAL_YOUTUBE' || videoMatchesTitle(videoSegments(e.text || '', e.observedAt).slice(0, 1), r.title))) continue;
+      await this.prisma.ottRelease.update({ where: { id: r.id }, data: { status: 'REJECTED', notes: [r.notes, 'Hidden by the app: the name only appears as part of another video’s title.'].filter(Boolean).join('\n') } });
     }
   }
 

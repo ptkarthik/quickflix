@@ -490,3 +490,14 @@ model ReadyPost {
   @@unique([desk, templateId, periodKey])
   @@index([desk, status])
 }
+
+/// Result of the "Check" button on an OTT / Cinema card: is it really out, looked up live when clicked.
+model TitleCheck {
+  id        String   @id @default(uuid())
+  domain    String   // ott | cinema
+  refId     String
+  result    String   // JSON (see src/check)
+  updatedAt DateTime @updatedAt
+
+  @@unique([domain, refId])
+}

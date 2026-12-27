@@ -199,6 +199,42 @@ export class TmdbOttCollector {
     return { claims, errors };
   }
 
+  /**
+   * Indian films and series out since `from` that are streaming in India now, on any platform. Many never get an
+   * "India digital release" date on TMDB, so collectReleases() can't see them. No streaming date is known for these.
+   * null = a page couldn't be read (then nothing is concluded from it).
+   */
+  async streamingNow(from: string, to: string): Promise<Array<Omit<TmdbReleaseClaim, 'date' | 'text' | 'url'> & { released: string }> | null> {
+    if (!this.enabled) return null;
+    const out: Array<Omit<TmdbReleaseClaim, 'date' | 'text' | 'url'> & { released: string }> = [];
+    for (const kind of ['movie', 'tv'] as const) {
+      const day = kind === 'movie' ? 'primary_release_date' : 'first_air_date';
+      for (let page = 1; page <= 20; page++) {
+        const res = await this.get<any>(`/discover/${kind}`, {
+          watch_region: 'IN', with_watch_monetization_types: 'flatrate|ads|free', with_original_language: INDIAN_LANGS.join('|'),
+          [`${day}.gte`]: from, [`${day}.lte`]: to, sort_by: 'popularity.desc', include_adult: 'false', page,
+          // daily soaps, reality, talk and news shows aren't OTT releases
+          ...(kind === 'tv' ? { without_genres: '10766,10764,10767,10763' } : {}),
+        });
+        if (!res?.results) return null;
+        for (const m of res.results) {
+          const released = String(m.release_date || m.first_air_date || '').slice(0, 10);
+          if (!released) continue;
+          out.push({ tmdbId: m.id, contentType: kind, title: m.title || m.name, originalLanguage: m.original_language, posterPath: m.poster_path || undefined, overview: m.overview || undefined, popularity: m.popularity, originalYear: parseInt(released.slice(0, 4), 10), released });
+        }
+        if (page >= res.total_pages) break;
+      }
+    }
+    return out;
+  }
+
+  /** A title's own page: its poster as it is today, and how many episodes it has. */
+  async details(tmdbId: number, contentType: string): Promise<{ posterPath?: string; overview?: string; episodes?: number } | null> {
+    if (!this.enabled) return null;
+    const d = await this.get<any>(`/${contentType === 'tv' ? 'tv' : 'movie'}/${tmdbId}`);
+    return d && { posterPath: d.poster_path || undefined, overview: d.overview || undefined, episodes: d.number_of_episodes };
+  }
+
   /** Platforms (ours) where the title is streaming in India right now. null = lookup failed. */
   async livePlatformsInIndia(tmdbId: number, contentType: 'movie' | 'tv'): Promise<string[] | null> {
     if (!this.enabled) return null;

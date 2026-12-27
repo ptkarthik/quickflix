@@ -216,7 +216,7 @@ export function PostBuilder({ approved, all, cinema = [], stage, kind = 'both', 
                   <input type="checkbox" checked={!excluded.has(r.id)}
                     onChange={() => { const n = new Set(excluded); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); setExcluded(n); }} />
                   <span className="flex-1 truncate">{displayTitle(r)}</span>
-                  <span className="text-xs text-slate-500 whitespace-nowrap">{r.platform || 'TBA'} • {up ? comingLine(r.releaseDate, today) : fmtDate(r.releaseDate)}</span>
+                  <span className="text-xs text-slate-500 whitespace-nowrap">{r.platform || 'TBA'} • {up ? comingLine(r.releaseDate, today) : r.releaseDate ? fmtDate(r.releaseDate) : 'Streaming now'}</span>
                 </label>
               </li>
             ))}

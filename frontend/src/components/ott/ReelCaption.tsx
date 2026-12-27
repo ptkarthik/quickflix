@@ -3,27 +3,37 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Hash, Languages, Loader2, Plus, RotateCcw, Sparkles, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { AI_TONES } from '@/lib/ott';
-import { CAPTION_LANGS, TAG_LIMIT, defaultTags, hashtag, suggestTags, tagsIn, translatePhrases, withTags, withoutTags, type TagFilm } from '@/lib/reelCaption';
+import { CAPTION_LANGS, TAG_LIMIT, defaultTags, hashtag, suggestTags, tagsIn, captionWithout, translatePhrases, withTags, withoutTags, type TagFilm } from '@/lib/reelCaption';
 
 const read = (k: string, d: string) => { try { return localStorage.getItem(k) || d; } catch { return d; } };
 const write = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* only this time */ } };
 
+const NONE: string[] = [];
 /**
  * The Reel's caption, yours to change: edit it, rewrite its words in another language / tone (AI — facts and
  * hashtags are never touched; or the app's own phrases, no AI), and pick related hashtags.
  */
-export function ReelCaption({ caption, films, handle, credit, onCaption }: {
+export function ReelCaption({ caption: whole, out = NONE, films, handle, credit, onCaption }: {
   /** the post's caption (the starting point) */
   caption: string;
+  /** films you left out of the Reel */
+  out?: string[];
   films: TagFilm[];
   handle?: string;
   /** music / emoji credits added at the end */
   credit?: string;
   onCaption: (c: string) => void;
 }) {
+  const caption = useMemo(() => captionWithout(whole, out), [whole, out]);
   const groups = useMemo(() => suggestTags(films, caption, handle), [films, caption, handle]);
   const [text, setText] = useState(() => withoutTags(caption));
   const [tags, setTags] = useState<string[]>(() => { const t = tagsIn(caption); return t.length ? t : defaultTags(suggestTags(films, caption, handle)); });
+  // a film left out or back in: the caption follows; in one you changed yourself, only that film's lines go
+  const [from, setFrom] = useState(caption);
+  if (from !== caption) {
+    setFrom(caption);
+    setText(t => (t === withoutTags(from) ? withoutTags(caption) : captionWithout(t, out)));
+  }
   const [lang, setLang] = useState(() => read('reelCaption.lang', 'tanglish'));
   const [tone, setTone] = useState(() => read('reelCaption.tone', 'friendly'));
   const [busy, setBusy] = useState(false);

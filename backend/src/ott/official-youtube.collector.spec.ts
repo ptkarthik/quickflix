@@ -47,3 +47,12 @@ describe('OfficialYoutubeCollector.parse (real video titles, Nov 2026)', () => {
     expect(detectDubLanguage('Now streaming in Hindi, Tamil and Telugu')).toBeUndefined();
   });
 });
+
+describe('cast names are not titles', () => {
+  const day = new Date('2026-12-24T00:00:00Z');
+  it('keeps the title first and drops premiere, day and episode words', () => {
+    expect(videoSegments('Trailer - The Eken: Kerala-e Kurukshetra | Anirban C | 24 DEC |World Premiere', day)).toEqual(['The Eken: Kerala-e Kurukshetra', 'Anirban C']);
+    expect(videoSegments('Kaakamma Kathalu S3 | Ep 7 Promo | Sunaina | 26th Dec On Aha', day)[0]).toBe('Kaakamma Kathalu S3');
+    expect(videoSegments('15th | Live', day)).not.toContain('15th');
+  });
+});

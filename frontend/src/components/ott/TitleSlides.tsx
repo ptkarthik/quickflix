@@ -167,7 +167,7 @@ function defaults(kind: InfoKind, r: PostItem, extra: TitleExtra | null, review:
   const copy = STAGE_COPY[stage];
   if (kind === 'date') {
     const cinema = !!r.cinema;
-    const when = r.releaseDate ? fmtDate(r.releaseDate, { weekday: 'long', day: 'numeric', month: 'long' }) : 'Date to be announced';
+    const when = r.releaseDate ? fmtDate(r.releaseDate, { weekday: 'long', day: 'numeric', month: 'long' }) : r.liveStatus === 'LIVE' ? 'Now streaming' : 'Date to be announced';
     const where = cinema ? '🎬 In cinemas' : r.platform ? `📺 ${r.platform}` : '';
     const bullets = stage === 'upcoming'
       ? [where, countdown(r.releaseDate) ? `⏳ ${countdown(r.releaseDate)}` : '', '🔔 Save this post as a reminder']

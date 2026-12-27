@@ -176,7 +176,7 @@ export function TitleSlide({
     title: displayTitle(item),
     badge: badge ? size => <TicketBadge text={badge} accent={t.accent} size={size} /> : showPill ? size => <PlatformPill platform={item.platform} size={size} /> : undefined,
     // numbered picks and World lists carry no date (old titles' dates would read like new releases)
-    date: dateLine || (rank === undefined && ratingText === undefined ? fmtDate(item.releaseDate, { weekday: 'short', day: 'numeric', month: 'short' }) : undefined),
+    date: dateLine || (rank === undefined && ratingText === undefined ? !item.releaseDate && item.liveStatus === 'LIVE' ? 'Now streaming' : fmtDate(item.releaseDate, { weekday: 'short', day: 'numeric', month: 'short' }) : undefined),
     prevDate: rank === undefined ? prevDateLine : undefined,
     meta,
     metaBits: metaLine ? undefined : metaBits(item as PostItem),

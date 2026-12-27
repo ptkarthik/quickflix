@@ -64,7 +64,7 @@ export class ReelsController {
 
   /** POST /reels/film-trailers/render (multipart): cards[] (the post's slides), outro (JPEG); options = JSON {films:[{trailerId, clips, card}], style, …}. */
   @Post('film-trailers/render')
-  @UseInterceptors(FileFieldsInterceptor([{ name: 'cards', maxCount: 40 }, { name: 'outro', maxCount: 1 }, { name: 'audio', maxCount: 1 }, { name: 'overlay', maxCount: 1 }, { name: 'pics', maxCount: 160 }], { limits: { fileSize: 30 * 1024 * 1024 } }))
+  @UseInterceptors(FileFieldsInterceptor([{ name: 'cards', maxCount: 40 }, { name: 'outro', maxCount: 1 }, { name: 'audio', maxCount: 1 }, { name: 'overlay', maxCount: 1 }, { name: 'pics', maxCount: 1500 }], { limits: { fileSize: 30 * 1024 * 1024 } }))
   async filmTrailerRender(@UploadedFiles() files: Record<string, Express.Multer.File[] | undefined>, @Body('options') options: string, @Res({ passthrough: true }) res: Response) {
     let o: Record<string, unknown> = {};
     try { o = JSON.parse(options || '{}'); } catch {}
@@ -257,7 +257,7 @@ export class ReelsController {
 
   /** POST /reels/bookend (multipart): reel (MP4), cover / end (JPEG cards); options = JSON {coverSecs, coverMode: over|add, endSecs, endMode}. */
   @Post('bookend')
-  @UseInterceptors(FileFieldsInterceptor([{ name: 'reel', maxCount: 1 }, { name: 'cover', maxCount: 1 }, { name: 'end', maxCount: 1 }], { limits: { fileSize: 300 * 1024 * 1024 } }))
+  @UseInterceptors(FileFieldsInterceptor([{ name: 'reel', maxCount: 1 }, { name: 'cover', maxCount: 1 }, { name: 'end', maxCount: 1 }], { limits: { fileSize: 900 * 1024 * 1024 } }))
   async bookend(@UploadedFiles() files: Record<string, Express.Multer.File[] | undefined>, @Body('options') options: string, @Res({ passthrough: true }) res: Response) {
     let o: Record<string, unknown> = {};
     try { o = JSON.parse(options || '{}'); } catch {}

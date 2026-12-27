@@ -1,7 +1,7 @@
 'use client';
 /* eslint-disable @next/next/no-img-element */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowUp, Check, CheckCircle2, Loader2, Pencil, RefreshCw, RotateCcw, ShieldCheck, Trash2, X, Zap } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, Check, CheckCircle2, Clapperboard, Loader2, Pencil, RefreshCw, RotateCcw, ShieldCheck, Trash2, X, Zap } from 'lucide-react';
 import { AiCaptionCopy, OTT_CTAS, OttRelease, addDays, isVerified, ottApi, ottCtaOf, posterUrl, releasedCaption, todayIst, upcomingCaption, weekStart } from '@/lib/ott';
 import { STAGE_COPY, Stage, comingLine, sinceLine, stageOf, verdictOf } from '@/lib/ottStage';
 import { CinemaRelease, cinemaApi } from '@/lib/cinema';
@@ -9,17 +9,22 @@ import { CINEMA_CTAS, CinemaPostKind, cinemaDateLine, cinemaListCaption, ctaOf, 
 import { WORLD_CTAS, WorldTitle, awardLabel, ratingLabel, worldApi, worldCtaOf, worldListCaption } from '@/lib/world';
 import { CINEMA_DOMAIN, OTT_DOMAIN, PostItem, WORLD_DOMAIN, cinemaPostItem, worldPostItem } from '@/lib/postDomain';
 import { DEFAULT_CHOICE, ThemeChoice } from '@/lib/themes';
-import { WORLD_LANGS, baseTemplate, buildInLanguages, deskLanguages, langLabel, recountText } from '@/lib/readyPosts';
+import { WORLD_LANGS, baseTemplate, buildInLanguages, confirmedCinema, confirmedOtt, officialOtt, readyOrder, dateStatus, deskLanguages, platformKind, platformOf, langLabel, recountText } from '@/lib/readyPosts';
 import { Desk, Dropped, ReadyInput, ReadyPost, ReadyStatus, buildCinema, buildOtt, buildWorld, cinemaMisfit, keepPeriods, ottMisfit, ottNext, readyApi, readyStage, worldScope, usable, worldMisfit, worldPresetOf } from '@/lib/readyPosts';
 import { MoodAbout, buildMoods, moodCaption, moodIdOf, moodsApi, ownNotes } from '@/lib/moods';
+import { answerOf, checksLoaded, loadChecks, runAll, useChecks } from '@/lib/titleCheck';
 import { useStored } from '@/lib/useStored';
 import { SlideBrand } from './OttSlides';
 import { CarouselComposer, CustomSlide, TitleSlideExtras } from './CarouselComposer';
 import { ClickToScroll } from './ClickToScroll';
 import { TitleFinder } from './TitleFinder';
+import { MOST, MoviePicker } from './MoviePicker';
+import { movedTo } from '@/lib/postOrder';
 
 export type ReadyRow = Row;
 type Row = Omit<ReadyPost, 'status'> & { status: ReadyStatus };
+/** you put this title on the post yourself */
+const ownPick = (p: Pick<Row, 'preview'>, id: string) => !!p.preview?.find(x => x.id === id)?.own;
 const DOMAIN = { ott: OTT_DOMAIN, cinema: CINEMA_DOMAIN, world: WORLD_DOMAIN };
 const DESK_WORD = { ott: 'OTT', cinema: 'Cinema', world: 'World' };
 
@@ -48,14 +53,22 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
   /** World: titles approved through "Accept" (so the desk's lists can update) */
   onAddedTitles?: (ids: string[]) => void;
 }) {
-  const today = todayIst();
+  /** follows the clock: a page left open overnight moves on to the new day by itself */
+  const [today, setToday] = useState(todayIst);
+  useEffect(() => { const t = setInterval(() => setToday(todayIst()), 60000); return () => clearInterval(t); }, []);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [lastRefresh, setLastRefresh] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ text: string; err?: boolean } | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  /** opened with the card's Movies button: only to choose its movies */
+  const [picking, setPicking] = useState(false);
+  /** every title in the ready-mades of this desk */
+  const inReady = useMemo(() => new Set((rows || []).filter(r => r.status === 'READY' || r.status === 'NEEDS_OK').flatMap(r => r.itemIds)), [rows]);
   const [view, setView] = useState<'todo' | 'posted'>('todo');
   const [group, setGroup] = useState<string>('All');
+  /** only one platform's posts */
+  const [plat, setPlat] = useState<string | null>(null);
   const autoRan = useRef(false);
   /** languages you want every ready-made list in too (Tamil, Malayalam, Chinese…) — remembered per desk */
   const langKey = `ready.langs.${desk}`;
@@ -64,6 +77,12 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
   });
   const [langOpen, setLangOpen] = useState(false);
 
+  // the Check button's answers: a new one can put a title in the posts or take it out
+  const answers = useChecks('ott').done;
+  const okOtt = useCallback((r: OttRelease) => confirmedOtt(r, answerOf('ott', r.id), today), [today]);
+  const cinemaAnswers = useChecks('cinema').done;
+  const okCinema = useCallback((r: CinemaRelease) => confirmedCinema(r, answerOf('cinema', r.id)), []);
+  const okSig = useMemo(() => (answers && cinemaAnswers && desk !== 'world' ? [...ott.map(r => (okOtt(r) ? 1 : 0)), '|', ...(desk === 'cinema' ? cinema.map(r => (okCinema(r) ? 1 : 0)) : [])].join('') : ''), [desk, ott, cinema, okOtt, okCinema, answers, cinemaAnswers]);
   const ottById = useMemo(() => new Map(ott.map(r => [r.id, r])), [ott]);
   const cinemaById = useMemo(() => new Map(cinema.map(r => [r.id, r])), [cinema]);
 
@@ -74,6 +93,29 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
     return res;
   }, [desk]);
 
+  /** what the posts are made from: today, and every title's date, platform and status. Changed = the posts are made again. */
+  const sigKey = `ready.made.${desk}`;
+  const sig = useMemo(() => {
+    if (desk === 'world') return '';
+    let h = 0;
+    const src = [today, langs.join(), okSig, ...ott.map(r => [r.id, r.releaseDate, r.platform, r.status, r.trust, r.liveStatus, r.myRating].join()), ...cinema.map(r => [r.id, r.releaseDate, r.ottDate, r.status, r.trust, r.myRating].join())].sort().join('|');
+    for (let i = 0; i < src.length; i++) h = (h * 31 + src.charCodeAt(i)) | 0;
+    return `${today}:v5:${h}`;
+  }, [desk, today, langs, ott, cinema, okSig]);
+  /** may this title be on this ready-made? ("From Cinemas to OTT": its streaming title must be confirmed) */
+  const titleOk = useCallback((templateId: string, id: string): boolean => {
+    if (desk === 'world') return true;
+    if (desk === 'ott') { const t = ottById.get(id); return !!t && okOtt(t); }
+    const c = cinemaById.get(id);
+    if (!c) return false;
+    return baseTemplate(templateId) === 'leaving' ? !!ottNext({ ...c, ottDate: null }, ott.filter(okOtt)) : okCinema(c);
+  }, [desk, ott, ottById, cinemaById, okOtt, okCinema]);
+  /** the moods with only their confirmed titles (a mood needs two) */
+  const confirmedOnly = useCallback((posts: ReadyInput[]) => (desk === 'world' ? posts : posts.flatMap(p => {
+    const ids = p.itemIds.filter(id => titleOk(p.templateId, id));
+    if (ids.length < 2) return [];
+    return ids.length === p.itemIds.length ? [p] : [{ ...p, itemIds: ids, preview: p.preview.filter(x => ids.includes(x.id)), heading: recountText(p.heading, p.itemIds.length, ids.length), subheading: recountText(p.subheading, p.itemIds.length, ids.length) }];
+  })), [desk, titleOk]);
   /** Today's refresh: build every post, keep your edits (dropping titles that stopped qualifying), clear old periods. */
   const refresh = useCallback(async (existing?: Row[], langsNow: string[] = langs) => {
     setBusy(desk === 'world' ? 'Filling the ready-made lists… (about a minute)' : 'Making today’s ready-made posts…');
@@ -85,15 +127,24 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
       const at = new Date().toISOString();
       const edited = current.filter(p => p.edited && p.status !== 'POSTED' && p.status !== 'DISMISSED');
       if (desk === 'ott') {
-        posts = [...buildOtt(ott, today, cinema), ...buildInLanguages(ott, langsNow, items => buildOtt(items, today, cinema))];
+        // last-minute changes: this week's and next week's confirmed titles are looked up again before they go in a post
+        await loadChecks('ott');
+        const due = ott.filter(r => r.status === 'PENDING' && r.releaseDate && r.releaseDate >= addDays(today, -7) && r.releaseDate <= addDays(today, 14) && officialOtt(r) && !answerOf('ott', r.id));
+        if (due.length) { setBusy(`Checking ${due.length} title${due.length === 1 ? '' : 's'} for last-minute changes…`); await runAll('ott', due.map(r => r.id)); }
+        posts = [...buildOtt(ott, today, cinema, okOtt), ...buildInLanguages(ott, langsNow, items => buildOtt(items, today, cinema, okOtt))];
         for (const p of edited) {
-          const bad = p.itemIds.map(id => ({ id, why: ottMisfit(ottById.get(id), p) })).filter(x => x.why);
+          const bad = p.itemIds.map(id => ({ id, why: ottMisfit(ottById.get(id), p, ownPick(p, id)) })).filter(x => x.why);
           if (bad.length) drops.push({ id: p.id, itemIds: p.itemIds.filter(id => !bad.some(b => b.id === id)), dropped: bad.map(b => ({ id: b.id, title: ottById.get(b.id)?.title || p.preview?.find(x => x.id === b.id)?.title || 'A title', why: b.why!, at })) });
         }
       } else if (desk === 'cinema') {
-        posts = [...buildCinema(cinema, today, ott), ...buildInLanguages(cinema, langsNow, items => buildCinema(items, today, ott))];
+        // what is running now, or comes in the next weeks, is looked up live: only proven films go in
+        await Promise.all([loadChecks('cinema'), loadChecks('ott')]);
+        const due = cinema.filter(r => r.status === 'PENDING' && isVerified(r) && r.releaseDate && r.releaseDate >= addDays(today, -35) && r.releaseDate <= addDays(today, 14) && !answerOf('cinema', r.id));
+        if (due.length) { setBusy(`Checking ${due.length} film${due.length === 1 ? '' : 's'} live: only confirmed ones go in… (about a minute)`); await runAll('cinema', due.map(r => r.id)); }
+        const sure = ott.filter(okOtt);
+        posts = [...buildCinema(cinema, today, sure, okCinema), ...buildInLanguages(cinema, langsNow, items => buildCinema(items, today, sure, okCinema))];
         for (const p of edited) {
-          const bad = p.itemIds.map(id => ({ id, why: cinemaMisfit(cinemaById.get(id), p, today) })).filter(x => x.why);
+          const bad = p.itemIds.map(id => ({ id, why: cinemaMisfit(cinemaById.get(id), p, today, ownPick(p, id)) })).filter(x => x.why);
           if (bad.length) drops.push({ id: p.id, itemIds: p.itemIds.filter(id => !bad.some(b => b.id === id)), dropped: bad.map(b => ({ id: b.id, title: cinemaById.get(b.id)?.title || p.preview?.find(x => x.id === b.id)?.title || 'A film', why: b.why!, at })) });
         }
       } else {
@@ -105,8 +156,9 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
           if (bad.length) drops.push({ id: p.id, itemIds: p.itemIds.filter(id => !bad.some(b => b.id === id)), dropped: bad.map(b => ({ id: b.id, title: p.preview?.find(x => x.id === b.id)?.title || 'A title', why: b.why!, at })) });
         }
       }
-      posts = [...await buildMoods(desk, langsNow, today), ...posts];
+      posts = [...confirmedOnly(await buildMoods(desk, langsNow, today)), ...posts];
       const res = await readyApi.sync(desk, { today, posts, drops, keepPeriods: keepPeriods(desk, today) });
+      if (sig) try { localStorage.setItem(sigKey, sig); } catch { /* checked again next time */ }
       await load();
       const droppedN = drops.reduce((a, d) => a + d.dropped.length, 0);
       setMsg({ text: `Refreshed: ${res.added} new, ${res.refreshed} updated${res.kept ? `, ${res.kept} of yours kept as you left them` : ''}${droppedN ? `, ${droppedN} title${droppedN === 1 ? '' : 's'} dropped from your edited posts (see the card)` : ''}${res.removed ? `, ${res.removed} old removed` : ''}.` });
@@ -115,7 +167,20 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
     } finally {
       setBusy(null);
     }
-  }, [desk, ott, cinema, ottById, cinemaById, today, load, langs]);
+  }, [desk, ott, cinema, ottById, cinemaById, today, load, langs, sig, sigKey, okOtt, okCinema, confirmedOnly]);
+
+  // a date passed, or a title came, moved or was hidden → the posts follow by themselves (never while you have one open)
+  const tried = useRef('');
+  useEffect(() => {
+    if (!sig || !rows || busy || openId || tried.current === sig || !(desk === 'ott' ? ott : cinema).length) return;
+    const t = setTimeout(() => {
+      tried.current = sig;
+      let made: string | null = null;
+      try { made = localStorage.getItem(sigKey); } catch { /* not known: make them */ }
+      if (made !== sig || lastRefresh !== today) refresh();
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [sig, sigKey, rows, busy, openId, desk, ott, cinema, lastRefresh, today, refresh]);
 
   // first visit of the day → refresh automatically (once)
   useEffect(() => {
@@ -126,9 +191,13 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
       setLastRefresh(res.lastRefresh);
       if (autoRan.current) return;
       autoRan.current = true;
-      if (res.lastRefresh !== today) refresh(res.posts);
+      // OTT and Cinema: the effect above does it
+      if (res.lastRefresh !== today) { if (desk === 'world') refresh(res.posts); }
       // the weekday moods may have been read after today's refresh (or only one was made on the Moods page) — add the missing ones
-      else buildMoods(desk, langs, today).then(async all => {
+      // (OTT and Cinema: only with the check's answers known, so an unconfirmed title never slips in)
+      else buildMoods(desk, langs, today).then(async found => {
+        await loadChecks(desk === 'cinema' ? 'cinema' : 'ott');
+        const all = confirmedOnly(found);
         const have = new Set(res.posts.map(p => `${p.templateId}|${p.periodKey}`));
         const posts = all.filter(p => !have.has(`${p.templateId}|${p.periodKey}`));
         if (posts.length) { await readyApi.sync(desk, { today, posts }); if (!stop) await load(); }
@@ -162,6 +231,7 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
   if (open) {
     return (
       <ReadyEditor key={open.id} desk={desk} post={open} ott={ottById} cinema={cinemaById} allOtt={ott} allCinema={cinema} brand={brand} extraTags={extraTags} controlsTop={controlsTop}
+        ready={inReady} sure={id => titleOk(open.templateId, id)} picking={picking} onPicked={() => { setPicking(false); setOpenId(null); }}
         onBack={() => setOpenId(null)} onSaved={patchRow} onDelete={() => dismiss(open)} onApproved={onAddedTitles}
         onApprovedOtt={onApprovedOtt} onApprovedCinema={onApprovedCinema} />
     );
@@ -170,24 +240,40 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
   // posts from an earlier week/day are only still here because you edited them — mark them and put them last
   const current = new Set(keepPeriods(desk, today));
   const isOld = (r: Row) => !current.has(r.periodKey);
+  /** the release dates of a post's titles as they are now */
+  const datesOf = (r: Row) => (desk === 'world' ? [] : r.itemIds.flatMap(id => { const t = desk === 'ott' ? ottById.get(id) : cinemaById.get(id); return t ? [t.releaseDate] : []; }));
   /** OTT "Movies" / "Series": a post fits when every title on it is that kind */
   const postKinds = (r: Row) => new Set(r.itemIds.map(id => ottById.get(id)?.contentType).filter(Boolean));
-  const kindFits = (r: Row) => desk !== 'ott' || !ottKind || ottKind === 'both' || [...postKinds(r)].every(k => k === ottKind);
+  // a movies-only version of a platform post shows in the Movies view only ("Both" has the post with everything on it)
+  const hasOwnKind = (r: Row) => !!platformOf(r.templateId) && !r.edited && r.status !== 'POSTED' && (rows || []).some(x => x.templateId === `${baseTemplate(r.templateId)}~${ottKind}`);
+  const kindFits = (r: Row) => desk !== 'ott' || (!ottKind || ottKind === 'both' ? !platformKind(r.templateId) || r.edited || r.status === 'POSTED' : platformKind(r.templateId) ? platformKind(r.templateId) === ottKind : !hasOwnKind(r) && [...postKinds(r)].every(k => k === ottKind));
   const mixedHidden = desk === 'ott' && ottKind && ottKind !== 'both'
-    ? (rows || []).filter(r => (r.status === 'READY' || r.status === 'NEEDS_OK') && (!stage || readyStage(desk, r, today) === stage) && !kindFits(r) && postKinds(r).has(ottKind)).length
+    ? (rows || []).filter(r => (r.status === 'READY' || r.status === 'NEEDS_OK') && (!stage || readyStage(desk, r, today, datesOf(r)) === stage) && !kindFits(r) && postKinds(r).has(ottKind)).length
     : 0;
+  /** titles of a post that aren't confirmed */
+  const doubtful = (r: Row) => (desk === 'world' || r.status === 'POSTED' ? 0 : r.itemIds.filter(id => !titleOk(r.templateId, id)).length);
+  /** an untouched post shows only when every title on it is confirmed; one you edited stays, and says how many aren't */
+  const sure = (r: Row) => desk === 'world' || r.edited || (checksLoaded(desk) && doubtful(r) === 0);
   const inStage = (r: Row) => desk === 'world'
     ? !worldKind || (worldScope(r.templateId, today)?.filter.kind ?? worldKind) === worldKind
-    : (!stage || readyStage(desk, r, today) === stage) && kindFits(r);
+    : (!stage || readyStage(desk, r, today, datesOf(r)) === stage) && kindFits(r);
   // the same list made on several days: show the newest, plus any older copy you already edited
   const newest = new Map<string, string>();
   for (const r of rows || []) if (r.status === 'READY' || r.status === 'NEEDS_OK') if ((newest.get(r.templateId) || '') < r.periodKey) newest.set(r.templateId, r.periodKey);
   const latestCopy = (r: Row) => r.edited || newest.get(r.templateId) === r.periodKey;
-  const todo = (rows || []).filter(inStage).filter(r => (r.status === 'READY' || r.status === 'NEEDS_OK') && latestCopy(r)).sort((a, b) => Number(isOld(a)) - Number(isOld(b)));
+  const todo = (rows || []).filter(inStage).filter(r => (r.status === 'READY' || r.status === 'NEEDS_OK') && latestCopy(r) && sure(r)).sort((a, b) => Number(isOld(a)) - Number(isOld(b)) || (desk === 'ott' ? readyOrder(a, b) : 0));
   const posted = (rows || []).filter(inStage).filter(r => r.status === 'POSTED').sort((a, b) => (b.postedAt || '').localeCompare(a.postedAt || ''));
   const shown = view === 'posted' ? posted : todo;
   const groups = ['All', ...new Set(todo.map(r => r.group))];
-  const list = view === 'posted' || group === 'All' ? shown : shown.filter(r => r.group === group);
+  /** every platform with a post here, named as on the desk */
+  const plats = [...new Map(todo.flatMap(r => { const p = platformOf(r.templateId); return p ? [[p, r] as const] : []; })).keys()]
+    .map(id => ({ id, label: ott.find(o => o.platform && o.platform.toLowerCase().replace(/[^a-z0-9]+/g, '-') === id)?.platform || id, n: todo.filter(r => platformOf(r.templateId) === id).length }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  /** posts with titles from two or more platforms */
+  const isMix = (r: Row) => new Set(r.itemIds.map(id => ottById.get(id)?.platform).filter(Boolean)).size > 1;
+  const mixN = desk === 'ott' ? todo.filter(isMix).length : 0;
+  const onPlat = plat === '*mix' ? (mixN ? plat : null) : plats.some(p => p.id === plat) ? plat : null;
+  const list = view === 'posted' ? shown : onPlat ? shown.filter(r => (onPlat === '*mix' ? isMix(r) : platformOf(r.templateId) === onPlat)) : group === 'All' ? shown : shown.filter(r => r.group === group);
 
   return (
     <div className="space-y-4">
@@ -198,15 +284,15 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
           {stage && desk === 'ott' && <p className="text-xs text-amber-100/80">{STAGE_COPY[stage].panelHelp}</p>}
           <p className="text-xs text-slate-400">
             {stage && desk === 'cinema' ? (stage === 'upcoming'
-              ? 'Made every day: this week, this weekend, next week, this month, coming soon, box office clashes (same language, same day) and date changes. Each film shows its date and a countdown.'
-              : 'Made every day: now showing (by language and genre), worth the ticket? (films you rated) and films heading from cinemas to OTT with their streaming dates.') + ' '
+              ? 'Only confirmed films: announced by the makers, proven to be running, or checked by you. Made every day: this week, this weekend, next week, this month, coming soon, box office clashes (same language, same day) and date changes. Each film shows its date and a countdown.'
+              : 'Only confirmed films: proven to be running now (tickets and box office), or checked by you. Made every day: now showing (by language and genre), worth the ticket? (films you rated) and films heading from cinemas to OTT with their streaming dates.') + ' '
               : stage && desk === 'ott' ? (stage === 'upcoming'
-              ? 'Made every day: this week, this weekend and next week (by language, platform, movies / series), coming soon, and films heading from cinemas to OTT. Each title shows its date and a countdown.'
-              : 'Made every day: just landed, out today, watch or skip (titles you rated), straight from cinemas, and picks by genre and language. Each title shows since when it’s streaming and your verdict.') + ' ' : null}
+              ? 'Only confirmed titles: announced by the platform itself, streaming now, or checked by you. Made every day: this week, day by day, this weekend and next week (mixed, by language, platform, movies / series), coming soon, what’s coming to every platform, and films heading from cinemas to OTT. Each title shows its date and a countdown.'
+              : 'Made every day: just landed, out today, watch or skip (titles you rated), straight from cinemas, what’s streaming now on every platform, and picks by genre and language. Each title shows since when it’s streaming and your verdict.') + ' ' : null}
             {stage && desk !== 'world' ? null : desk === 'world'
               ? 'Every ready-made list filled with the best-rated titles, plus fresh mixes every day. Titles you posted in the last 30 days are skipped.'
               : `Made every day — this week’s releases by language, platform and genre, what’s ${desk === 'ott' ? 'streaming now' : 'in cinemas now'}, what’s coming. Uses ✅ Confirmed / 🟢 Corroborated titles and ones you checked yourself. A title you hide or that moves out of the week is dropped automatically.`}
-            {' '}Posts with titles that aren’t ✅ Confirmed / 🟢 Corroborated (or approved, on World) say “Needs your OK” — Accept marks them checked (nothing is posted without your click).
+            {desk === 'world' ? ' Posts with titles you haven’t approved say “Needs your OK”; Accept approves them.' : ''} Nothing is posted without your click.
             {' '}Open one to change anything; your edits are kept.
           </p>
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -226,7 +312,7 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
             {langs.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {langs.map(l => (
-                  <button key={l} onClick={() => setGroup(`🗣 ${langLabel(l)}`)} className={`rounded-full px-2.5 py-1 text-xs ${group === `🗣 ${langLabel(l)}` ? 'bg-amber-500 font-semibold text-black' : 'bg-amber-900/40 text-amber-100 hover:bg-amber-800/60'}`}>
+                  <button key={l} onClick={() => { setGroup(`🗣 ${langLabel(l)}`); setPlat(null); }} className={`rounded-full px-2.5 py-1 text-xs ${group === `🗣 ${langLabel(l)}` ? 'bg-amber-500 font-semibold text-black' : 'bg-amber-900/40 text-amber-100 hover:bg-amber-800/60'}`}>
                     {langLabel(l)} · {todo.filter(r => r.group === `🗣 ${langLabel(l)}`).length}
                   </button>
                 ))}
@@ -254,11 +340,23 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
           <button onClick={() => setView('posted')} className={`rounded-md px-3 py-1.5 font-semibold ${view === 'posted' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}>Posted ({posted.length})</button>
         </div>
         {view === 'todo' && groups.map(g => (
-          <button key={g} onClick={() => setGroup(g)} className={`rounded-full px-2.5 py-1 text-xs ${group === g ? 'bg-amber-500 text-black font-semibold' : 'bg-slate-800 text-slate-300 hover:text-white'}`}>
+          <button key={g} onClick={() => { setGroup(g); setPlat(null); }} className={`rounded-full px-2.5 py-1 text-xs ${group === g && !onPlat ? 'bg-amber-500 text-black font-semibold' : 'bg-slate-800 text-slate-300 hover:text-white'}`}>
             {g}{g !== 'All' ? ` · ${todo.filter(r => r.group === g).length}` : ''}
           </button>
         ))}
       </div>
+
+      {view === 'todo' && plats.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Posts by platform">
+          <span className="mr-1 text-xs font-semibold text-slate-300">📺 By platform</span>
+          {([[null, 'All', todo.length], ['*mix', '🔀 Mixed platforms', mixN]] as const).filter(x => x[2] > 0).map(([id, label, n]) => (
+            <button key={label} aria-pressed={onPlat === id} onClick={() => { setPlat(id); setGroup('All'); }} className={`rounded-full px-2.5 py-1 text-xs ${onPlat === id ? 'bg-sky-500 font-semibold text-black' : 'bg-slate-800 text-slate-300 hover:text-white'}`}>{label} · {n}</button>
+          ))}
+          {plats.map(p => (
+            <button key={p.id} aria-pressed={onPlat === p.id} onClick={() => setPlat(onPlat === p.id ? null : p.id)} className={`rounded-full px-2.5 py-1 text-xs ${onPlat === p.id ? 'bg-sky-500 font-semibold text-black' : 'bg-slate-800 text-slate-300 hover:text-white'}`}>{p.label} · {p.n}</button>
+          ))}
+        </div>
+      )}
 
       {rows === null ? (
         <div className="flex justify-center py-10"><Loader2 className="w-5 h-5 animate-spin text-amber-400" /></div>
@@ -268,14 +366,14 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3">
-          {list.map(r => <ReadyCard key={r.id} r={r} old={view === 'todo' && isOld(r)} onOpen={() => setOpenId(r.id)} onDelete={() => dismiss(r)} />)}
+          {list.map(r => <ReadyCard key={r.id} r={r} doubtful={r.edited ? doubtful(r) : 0} when={view === 'todo' ? dateStatus(datesOf(r), today, desk === 'cinema' ? 'in cinemas' : 'streaming') : null} old={view === 'todo' && isOld(r)} onOpen={() => { setPicking(false); setOpenId(r.id); }} onMovies={() => { setPicking(true); setOpenId(r.id); }} onDelete={() => dismiss(r)} />)}
         </div>
       )}
     </div>
   );
 }
 
-function ReadyCard({ r, old, onOpen, onDelete }: { r: Row; old?: boolean; onOpen: () => void; onDelete: () => void }) {
+function ReadyCard({ r, doubtful = 0, when, old, onOpen, onMovies, onDelete }: { r: Row; /** choose which movies are on it */ onMovies: () => void; /** what its titles are doing today */ when?: ReturnType<typeof dateStatus>; /** titles you kept that aren't confirmed */ doubtful?: number; old?: boolean; onOpen: () => void; onDelete: () => void }) {
   const pics = (r.preview || []).slice(0, 5);
   return (
     <div className={`group flex flex-col rounded-xl border bg-slate-900/70 p-3 ${old ? 'opacity-60 ' : ''}${r.status === 'NEEDS_OK' ? 'border-amber-700/60' : r.status === 'POSTED' ? 'border-emerald-800/60' : 'border-slate-800 hover:border-slate-600'}`}>
@@ -293,13 +391,16 @@ function ReadyCard({ r, old, onOpen, onDelete }: { r: Row; old?: boolean; onOpen
       </button>
       <div className="mt-2 flex flex-wrap items-center gap-1 text-[10px]">
         <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">{r.itemIds.length} title{r.itemIds.length === 1 ? '' : 's'}</span>
+        {when && <span className={`rounded px-1.5 py-0.5 ${when.tone === 'today' ? 'bg-pink-500/20 text-pink-200' : when.tone === 'out' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-indigo-500/20 text-indigo-200'}`}>{when.text}</span>}
         {r.status === 'NEEDS_OK' && <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-300">Needs your OK</span>}
         {r.status === 'POSTED' && <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-emerald-300">Posted {r.postedAt ? new Date(r.postedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : ''}</span>}
         {r.edited && <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-sky-300">Edited by you</span>}
+        {doubtful > 0 && <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-300" title="You edited this post, so nothing was taken out. Open it to see and remove them.">{doubtful} not confirmed</span>}
         {old && <span className="rounded bg-red-500/20 px-1.5 py-0.5 text-red-300" title={`Made for ${r.windowFrom && r.windowTo ? `${r.windowFrom} – ${r.windowTo}` : `the week of ${r.periodKey}`} — kept only because you edited it. Its “this week” dates are out of date; delete it or check before posting.`}>Out of date · {r.windowFrom ? r.windowFrom.slice(5) : r.periodKey.slice(5)}</span>}
         {r.dropped.length > 0 && <span className="rounded bg-red-500/20 px-1.5 py-0.5 text-red-300" title={r.dropped.map(d => `${d.title}: ${d.why}`).join('\n')}>{r.dropped.length} dropped</span>}
         <span className="ml-auto flex gap-1 opacity-70 group-hover:opacity-100">
           {r.permalink && <a href={r.permalink} target="_blank" rel="noreferrer" className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-200 hover:bg-slate-700">View</a>}
+          {r.status !== 'POSTED' && <button onClick={onMovies} title="Add, insert, remove or reorder its movies" className="flex items-center gap-1 rounded bg-pink-600 px-2 py-0.5 font-semibold text-white hover:bg-pink-500"><Clapperboard className="w-3 h-3" /> Movies</button>}
           <button onClick={onOpen} className="flex items-center gap-1 rounded bg-indigo-600 px-2 py-0.5 font-semibold text-white hover:bg-indigo-500"><Pencil className="w-3 h-3" /> Open</button>
           {r.status !== 'POSTED' && <button onClick={onDelete} title="Delete" className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-400 hover:text-red-400"><Trash2 className="w-3 h-3" /></button>}
         </span>
@@ -312,7 +413,10 @@ function ReadyCard({ r, old, onOpen, onDelete }: { r: Row; old?: boolean; onOpen
 
 const CAPTION_HEAD = /^(🍿 OTT Releases This Week.*|🎬 New in Cinemas This Week.*|🗓 .* in Cinemas|🍿 Now Playing in Cinemas|⚠️ Release Date Updates)$/m;
 
-export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand, extraTags, controlsTop, onBack, onSaved, onDelete, onApproved, onApprovedOtt, onApprovedCinema }: {
+export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand, extraTags, controlsTop, onBack, onSaved, onDelete, onApproved, onApprovedOtt, onApprovedCinema, ready, sure, picking = false, onPicked }: {
+  /** titles of all ready-mades (the movie picker starts with them) */ ready?: Set<string>;
+  /** is a title confirmed? */ sure?: (id: string) => boolean;
+  /** opened only to choose its movies: `onPicked` when done */ picking?: boolean; onPicked?: () => void;
   desk: Desk; post: Row; ott: Map<string, OttRelease>; cinema: Map<string, CinemaRelease>; allOtt: OttRelease[]; allCinema: CinemaRelease[];
   brand: SlideBrand; extraTags: string; controlsTop: React.ReactNode;
   onBack: () => void; onSaved: (r: Row) => void; onDelete: () => void; onApproved?: (ids: string[]) => void;
@@ -336,7 +440,11 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
   const [status, setStatus] = useState<ReadyStatus>(post.status);
   const [save, setSave] = useState<'saved' | 'saving' | 'error' | null>(null);
   const [world, setWorld] = useState<Map<string, WorldTitle>>(new Map());
-  const [finder, setFinder] = useState(true);
+  const [picker, setPicker] = useState(picking);
+  /** titles you added by hand */
+  const [own, setOwn] = useState<Set<string>>(() => new Set((post.preview || []).filter(x => x.own).map(x => x.id)));
+  /** the lists before your last changes (for Undo) */
+  const [past, setPast] = useState<string[][]>([]);
   const [busy, setBusy] = useState(false);
 
   // World titles: load the post's titles
@@ -388,20 +496,26 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
   const editKey = JSON.stringify({ ids, kicker, heading, sub, notes, cta, numbered, base: theme.base });
   // only a real change is saved — just opening a post must not mark it "edited by you" (React runs effects twice in development)
   const lastKey = useRef(editKey);
+  /** a change that isn't saved yet: saved at once when you leave */
+  const unsaved = useRef<(() => void) | null>(null);
+  useEffect(() => () => { unsaved.current?.(); }, []);
   useEffect(() => {
     if (lastKey.current === editKey) return;
     lastKey.current = editKey;
-    const t = setTimeout(() => {
+    const send = () => {
+      unsaved.current = null;
       setSave('saving');
-      const preview = ids.map(id => { const it = itemOf(id); const old = post.preview?.find(x => x.id === id); return { id, title: it?.title || old?.title || '', poster: it?.posterPath ?? old?.poster ?? null }; });
+      const preview = ids.map(id => { const it = itemOf(id); const old = post.preview?.find(x => x.id === id); return { id, title: it?.title || old?.title || '', poster: it?.posterPath ?? old?.poster ?? null, ...(own.has(id) ? { own: true } : {}) }; });
       readyApi.update(post.id, { itemIds: ids, preview, kicker, heading, subheading: sub, notes, cta, numbered, themeBase: theme.base })
         .then(r => { onSaved(r as Row); setSave('saved'); }, () => setSave('error'));
-    }, 700);
+    };
+    unsaved.current = send;
+    const t = setTimeout(send, 700);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editKey]);
 
-  const move = (i: number, d: -1 | 1) => setIds(xs => { const n = [...xs]; const j = i + d; if (j < 0 || j >= n.length) return xs; [n[i], n[j]] = [n[j], n[i]]; return n; });
+  const move = (i: number, d: -1 | 1) => { if (i + d >= 0 && i + d < ids.length) change(movedTo(ids, i, i + d)); };
   /** "Top 3 …" / "3 movies worth…" follow the number of titles (only that number changes) */
   const recount = (from: number, to: number) => {
     if (from === to) return;
@@ -409,11 +523,21 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
     setHeading(h => recountText(h, from, to));
     setSub(x => recountText(x, from, to));
   };
-  const remove = (id: string) => { if (ids.includes(id)) recount(ids.length, ids.length - 1); setIds(xs => xs.filter(x => x !== id)); };
-  const addId = (it: PostItem) => {
+  /** a new list of titles: counted again in the heading, and Undo knows the old one */
+  const change = (next: string[], back = false) => {
+    if (next.join() === ids.join()) return;
+    setPast(p => (back ? p.slice(0, -1) : [...p.slice(-30), ids]));
+    recount(ids.length, next.length);
+    setIds(next);
+  };
+  const remove = (id: string) => change(ids.filter(x => x !== id));
+  const addId = (it: PostItem, at: number | null = null) => {
+    if (ids.includes(it.id) || ids.length >= MOST) return;
     if (it.world) setWorld(m => new Map(m).set(it.world!.id, it.world!));
-    if (!ids.includes(it.id)) recount(ids.length, ids.length + 1);
-    setIds(xs => (xs.includes(it.id) ? xs : [...xs, it.id]));
+    setOwn(o => new Set(o).add(it.id));
+    const next = [...ids];
+    next.splice(at ?? next.length, 0, it.id);
+    change(next);
   };
 
   const unapproved: Array<{ id: string; title: string; year?: number | null }> = ids
@@ -460,9 +584,9 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
   const from = post.windowFrom || weekStart(today);
   const to = post.windowTo || addDays(weekStart(today), 6);
   const ctas: ReadonlyArray<{ id: string; label: string }> = desk === 'world' ? WORLD_CTAS : desk === 'cinema' ? CINEMA_CTAS : OTT_CTAS;
-  const outroLine = desk === 'world' ? worldCtaOf(cta).outro : desk === 'cinema' ? ctaOf(cta).outro : cta !== 'auto' ? ottCtaOf(cta).outro : readyStage('ott', post, today) === 'upcoming' ? 'Which one are you waiting for?' : 'Watched any? Rate them below!';
+  const outroLine = desk === 'world' ? worldCtaOf(cta).outro : desk === 'cinema' ? ctaOf(cta).outro : cta !== 'auto' ? ottCtaOf(cta).outro : readyStage('ott', post, today, items.map(i => i.releaseDate)) === 'upcoming' ? 'Which one are you waiting for?' : 'Watched any? Rate them below!';
   const headLine = (c: string) => baseTemplate(post.templateId) === 'week-all' && style !== 'cinema-weekly' ? c : c.replace(CAPTION_HEAD, `${post.emoji || '🎬'} ${heading}${sub && style !== 'picks' && style !== 'cinema-picks' ? ` (${sub})` : ''}`);
-  const ottStage: Stage = desk === 'world' ? 'released' : readyStage(desk, post, today);
+  const ottStage: Stage = desk === 'world' ? 'released' : readyStage(desk, post, today, items.map(i => i.releaseDate));
   const ottOf = (r: PostItem) => (r.cinema ? ottNext(r.cinema, allOtt) : null);
   const caption = (ordered: PostItem[], ai: AiCaptionCopy | null) => {
     if (moodId) return moodCaption(desk, ordered, { kicker, heading, sub, notes, about, ...moodShow, numbered, cta, handle: brand.handle, extraTags, ai });
@@ -558,6 +682,7 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
 
       <section className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/60 p-4">
         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Titles on this post ({ids.length})</h3>
+        <button onClick={() => setPicker(true)} className="flex w-full items-center justify-center gap-1.5 rounded-md bg-pink-600 px-3 py-2 text-sm font-semibold text-white hover:bg-pink-500"><Clapperboard className="h-4 w-4" /> Add, insert or remove movies</button>
         {loading && <div className="flex items-center gap-2 text-xs text-slate-500"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading titles…</div>}
         <ClickToScroll maxH="max-h-96" count={ids.length} noun="titles">
           <ol className="space-y-1.5">
@@ -586,13 +711,6 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
         </ClickToScroll>
       </section>
 
-      <section className="space-y-2 rounded-xl border border-indigo-900/60 bg-slate-900/60 p-4">
-        <button onClick={() => setFinder(v => !v)} className="flex w-full items-center justify-between text-left">
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-400">➕ Find titles to add</span>
-          <span className="text-[11px] text-slate-500">{finder ? 'Hide' : 'Show'}</span>
-        </button>
-        {finder && <TitleFinder desk={desk} templateId={post.templateId} windowFrom={post.windowFrom} windowTo={post.windowTo} inPost={ids} onAdd={addId} ott={allOtt} cinema={allCinema} />}
-      </section>
     </>
   );
 
@@ -600,7 +718,21 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
   const pool: PostItem[] = desk === 'ott' ? (allOtt.filter(r => usable(r) && !usedIds.has(r.id)).slice(0, 40) as PostItem[])
     : desk === 'cinema' ? allCinema.filter(r => usable(r) && !usedIds.has(r.id)).slice(0, 40).map(cinemaPostItem) : [];
 
+  const word = desk === 'ott' ? 'titles' : desk === 'cinema' ? 'films' : 'titles';
+  const pickDialog = picker && (
+    <MoviePicker heading={heading} word={word} onMove={(a, b) => change(movedTo(ids, a, b))} onRemove={remove} undo={past.length ? () => change(past[past.length - 1], true) : null}
+      onDone={() => { setPicker(false); if (picking) onPicked?.(); }}
+      movies={ids.map(id => {
+        const it = itemOf(id), old = post.preview?.find(x => x.id === id);
+        const day = it && desk !== 'world' && it.releaseDate ? new Date(`${it.releaseDate.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' }) : '';
+        return { id, title: it?.title || old?.title || 'Title', poster: it?.posterPath ?? old?.poster ?? null, sub: [desk === 'ott' ? it?.platform : world.get(id)?.year, day].filter(Boolean).join(' · '), warn: !it ? (loading ? undefined : 'Not on the desk any more') : sure && !sure(id) ? 'Not confirmed' : undefined };
+      })}
+      finder={(at, added) => <TitleFinder desk={desk} templateId={post.templateId} windowFrom={post.windowFrom} windowTo={post.windowTo} inPost={ids} onAdd={it => { if (ids.length < MOST) { addId(it, at); added(); } }} onRemove={remove} ott={allOtt} cinema={allCinema} wide ready={ready} sure={sure} />} />
+  );
+
   return (
+    <>
+    {pickDialog}
     <CarouselComposer
       domain={domain}
       items={items}
@@ -620,11 +752,13 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
       publishKind={publishKind}
       slug={`ready-${desk}-${post.templateId}-${post.periodKey}`}
       onRemoveItem={remove}
+      onTitleOrder={next => { if (next.length === ids.length) change(next); }}
       emptyHint="All titles were removed — add some on the left."
       theme={theme}
       onTheme={setTheme}
       onPosted={markPosted}
       publishBlocked={blocked}
     />
+    </>
   );
 }

@@ -96,10 +96,11 @@ export class ReadyService {
       const prev = parse<Dropped[]>(old.dropped, []);
       await this.prisma.readyPost.update({ where: { id: old.id }, data: { itemIds: JSON.stringify(d.itemIds), preview: JSON.stringify(parse<Array<{ id: string }>>(old.preview, []).filter(x => d.itemIds.includes(x.id))), dropped: JSON.stringify([...prev, ...d.dropped].slice(-30)), generatedOn: today } });
     }
-    // a language you no longer want: its untouched lists go (edited / posted ones stay)
+    // a language you no longer want, or a list whose titles moved on ("Coming to Netflix" when all are out): its untouched posts go
+    // (edited / posted ones stay). World mixes and the weekday moods are made from other data, so they aren't judged here.
     const made = new Set((body.posts || []).map(p => `${p.templateId}|${p.periodKey}`));
     // (only on a full refresh — a sync of just a few posts says nothing about the others)
-    const gone = !body.keepPeriods?.length ? [] : existing.filter(r => r.templateId.includes('@') && !r.edited && (r.status === 'READY' || r.status === 'NEEDS_OK') && !made.has(`${r.templateId}|${r.periodKey}`));
+    const gone = !body.keepPeriods?.length ? [] : existing.filter(r => (r.templateId.includes('@') || (desk !== 'world' && !r.templateId.startsWith('mood-') && (body.posts || []).length > 0)) && !r.edited && (r.status === 'READY' || r.status === 'NEEDS_OK') && !made.has(`${r.templateId}|${r.periodKey}`));
     if (gone.length) removed += (await this.prisma.readyPost.deleteMany({ where: { id: { in: gone.map(r => r.id) } } })).count;
     // periods that are over: untouched ones go; edited / posted ones stay (you can delete them)
     if (body.keepPeriods?.length) {

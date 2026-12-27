@@ -14,6 +14,6 @@ import { OttAiService } from './ott-ai.service';
   imports: [ResearchModule, MediaModule], // for TmdbProvider (title search)
   controllers: [OttController],
   providers: [OttService, NewsCollectorService, OfficialYoutubeCollector, TmdbOttCollector, OttMediaService, InstagramService, OttAiService],
-  exports: [OttService, OttMediaService, OttAiService, InstagramService],
+  exports: [OttService, OfficialYoutubeCollector, OttMediaService, OttAiService, InstagramService],
 })
 export class OttModule {}

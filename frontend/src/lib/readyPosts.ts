@@ -14,7 +14,7 @@ import { THEME_LIBRARY } from './themeLibrary';
  * "Needs your OK" until you accept them (that approves their titles).
  */
 export type Desk = 'ott' | 'cinema' | 'world';
-export interface Preview { id: string; title: string; poster?: string | null }
+export interface Preview { id: string; title: string; poster?: string | null; /** you added it by hand */ own?: boolean }
 export interface Dropped { id: string; title: string; why: string; at: string }
 export interface ReadyInput {
   templateId: string;
@@ -94,7 +94,8 @@ export function langName(code: string) {
  * Every ready-made list can also be made in one language: "week-all@ta" is the Tamil version of "week-all"
  * (only Tamil titles), "list-crime@zh" the Chinese version of "Top Crime Movies". Pick the languages on the desk.
  */
-export const baseTemplate = (id: string) => id.split('@')[0];
+/** ("-p2" = the second carousel of a list that has more titles than fit in one) */
+export const baseTemplate = (id: string) => id.split('@')[0].replace(/-p\d+$/, '');
 export const templateLang = (id: string): string | null => id.split('@')[1] || null;
 /** World: languages you can ask for (TMDB codes; Chinese = Mandarin + Cantonese) */
 export const WORLD_LANGS: Array<{ code: string; label: string }> = [
@@ -120,7 +121,7 @@ function withLang(h: string, name: string): string {
 export function inLanguage(posts: ReadyInput[], code: string): ReadyInput[] {
   const name = langLabel(code);
   // the desk's own per-language lists ("week-lang-ta") already are "this week" in that language
-  return posts.filter(p => !/-lang-/.test(p.templateId) && p.templateId !== 'week-all').map(p => ({ ...p, templateId: `${p.templateId}@${code}`, group: `🗣 ${name}`, heading: withLang(p.heading, name) }));
+  return posts.filter(p => !/-lang-/.test(p.templateId) && baseTemplate(p.templateId) !== 'week-all').map(p => ({ ...p, templateId: `${p.templateId}@${code}`, group: `🗣 ${name}`, heading: withLang(p.heading, name) }));
 }
 /** OTT / Cinema: the language versions — each list built again from that language's titles only */
 export function buildInLanguages<T extends { language: string | null; alsoIn?: string | null }>(all: T[], langs: string[], build: (items: T[]) => ReadyInput[]): ReadyInput[] {
@@ -167,9 +168,11 @@ const inRange = (d: string | null, from: string, to: string) => !!d && d >= from
 // ───────────────────────── OTT ─────────────────────────
 
 /** Why an OTT title no longer fits a post (null = still fits). */
-export function ottMisfit(r: OttRelease | undefined, p: Pick<ReadyInput, 'windowFrom' | 'windowTo'>): string | null {
+/** `own` = you added it by hand: its date may lie outside the post's days */
+export function ottMisfit(r: OttRelease | undefined, p: Pick<ReadyInput, 'windowFrom' | 'windowTo'>, own = false): string | null {
   if (!r) return 'removed from the OTT desk';
   if (r.status === 'REJECTED') return 'hidden by you';
+  if (own) return null;
   if (p.windowFrom && p.windowTo && !inRange(r.releaseDate, p.windowFrom, p.windowTo))
     return r.releaseDate ? `date moved to ${r.releaseDate}` : 'date no longer announced';
   return null;
@@ -177,6 +180,18 @@ export function ottMisfit(r: OttRelease | undefined, p: Pick<ReadyInput, 'window
 
 /** Titles a ready-made post may use: ✅ Confirmed / 🟢 Corroborated, or ones you checked yourself (never hidden ones). */
 export const usable = isVerified;
+/** the platform's own channel announced exactly this date */
+export const officialOtt = (r: OttRelease) => !!r.releaseDate && r.trust !== 'CONFLICT' && !!r.evidence?.some(e => e.sourceType === 'OFFICIAL_YOUTUBE' && e.claimedDate === r.releaseDate);
+/**
+ * OTT ready-mades use confirmed titles only: the platform announced the day itself, or it streams in India now, or you
+ * checked it. The Check button's answer (`answer`) wins: a delay it found takes the title out, a proof puts it in.
+ */
+export function confirmedOtt(r: OttRelease, answer: 'OUT' | 'COMING' | 'UNSURE' | 'WRONG' | null = null, today = todayIst()): boolean {
+  if (r.status === 'REJECTED') return false;
+  if (r.status === 'APPROVED') return true;
+  if (answer) return answer === 'OUT' || answer === 'COMING';
+  return officialOtt(r) || ((!r.releaseDate || r.releaseDate <= today) && r.liveStatus === 'LIVE' && isVerified(r));
+}
 
 /**
  * Which tab of the OTT desk a ready-made post belongs to:
@@ -184,7 +199,7 @@ export const usable = isVerified;
  *  released → "is it worth it?" lists (just landed, watch or skip, genre & language picks, my top-rated)
  */
 export function ottTemplateStage(templateId: string): 'upcoming' | 'released' {
-  return /^(week-|weekend$|next-week$|coming-soon$|from-cinemas$)/.test(baseTemplate(templateId)) ? 'upcoming' : 'released';
+  return /^(week-|weekend$|day-|next-week|coming-soon$|from-cinemas$|platform-soon-)/.test(baseTemplate(templateId)) ? 'upcoming' : 'released';
 }
 /** Cinema: "book it?" (upcoming) vs "worth the ticket?" (now showing). */
 export function cinemaTemplateStage(templateId: string): 'upcoming' | 'released' {
@@ -192,10 +207,13 @@ export function cinemaTemplateStage(templateId: string): 'upcoming' | 'released'
 }
 /**
  * Which tab a ready-made post belongs to. "This week" / "this weekend" posts move to the released tab once
- * their last day has come (on Sunday every film of the week is already out).
+ * their last day has come (on Sunday every film of the week is already out), or as soon as every title on them is out
+ * (`dates` = the release dates of its titles).
  */
-export function readyStage(desk: 'ott' | 'cinema', p: { templateId: string; windowTo?: string | null }, today = todayIst()): 'upcoming' | 'released' {
+export function readyStage(desk: 'ott' | 'cinema', p: { templateId: string; heading?: string; windowTo?: string | null }, today = todayIst(), dates: Array<string | null | undefined> = []): 'upcoming' | 'released' {
   const s = desk === 'ott' ? ottTemplateStage(p.templateId) : cinemaTemplateStage(p.templateId);
+  // the parts of one list ("… (1/3)") stay together on one tab
+  if (s === 'upcoming' && !/\(\d+\/\d+\)$/.test(p.heading || '') && dates.length && dates.every(d => d && d.slice(0, 10) <= today)) return 'released';
   if (s === 'upcoming' && /^(week-|weekend$)/.test(baseTemplate(p.templateId)) && p.windowTo && p.windowTo <= today) return 'released';
   return s;
 }
@@ -216,8 +234,8 @@ function fromCinemas(rs: OttRelease[], cinema: CinemaRelease[]) {
   });
 }
 
-export function buildOtt(all: OttRelease[], today = todayIst(), cinema: CinemaRelease[] = []): ReadyInput[] {
-  const approved = all.filter(usable);
+export function buildOtt(all: OttRelease[], today = todayIst(), cinema: CinemaRelease[] = [], ok: (r: OttRelease) => boolean = r => confirmedOtt(r, null, today)): ReadyInput[] {
+  const approved = all.filter(ok);
   const week = weekStart(today);
   const end = addDays(week, 6);
   const out: ReadyInput[] = [];
@@ -232,31 +250,82 @@ export function buildOtt(all: OttRelease[], today = todayIst(), cinema: CinemaRe
   const range = fmtRange(week, end);
   const wk = { style: 'weekly', windowFrom: week, windowTo: end, numbered: false };
 
-  add({ templateId: 'week-all', group: 'This week', emoji: '🍿', kicker: 'This week on OTT', heading: 'OTT Releases', subheading: range, items: thisWeek, ...wk }, 1);
+  /** a list longer than one carousel becomes two, three… so no confirmed title is left out */
+  const addAll = (x: Parameters<typeof add>[0], min = 2) => {
+    const n = Math.ceil(x.items.length / MAX_TITLES);
+    for (let i = 0; i < Math.max(n, 1); i++) {
+      // even parts: 9 titles are 5 + 4, not 8 + 1
+      const part = x.items.slice(Math.round((i * x.items.length) / Math.max(n, 1)), Math.round(((i + 1) * x.items.length) / Math.max(n, 1)));
+      add({ ...x, templateId: i ? `${x.templateId}-p${i + 1}` : x.templateId, heading: n > 1 ? `${x.heading} (${i + 1}/${n})` : x.heading, items: part }, min);
+    }
+  };
+  /** "Officially announced" only when the platforms announced every one of them */
+  const said = (items: OttRelease[], other: string) => (items.length && items.every(officialOtt) ? 'Officially announced' : other);
+  addAll({ templateId: 'week-all', group: 'This week', emoji: '🍿', kicker: 'This week on OTT', heading: 'OTT Releases', subheading: range, items: thisWeek, ...wk }, 1);
+  const left = thisWeek.filter(r => r.releaseDate! > today);
+  addAll({ templateId: 'week-left', group: 'This week', emoji: '⏳', kicker: said(left, 'Mark your calendar'), heading: 'Still to Come This Week', subheading: fmtRange(addDays(today, 1), end), items: left, ...wk, windowFrom: addDays(today, 1) });
+  // one post per day still to come, this week and next
+  for (let d = addDays(today, 1); d <= addDays(end, 7); d = addDays(d, 1)) {
+    const items = approved.filter(r => r.releaseDate === d);
+    if (d <= end && items.length === left.length) continue; // the same titles as "Still to Come This Week"
+    addAll({ templateId: `day-${d}`, group: 'By day', emoji: '📅', kicker: said(items, d === addDays(today, 1) ? 'Tomorrow on OTT' : 'Mark your calendar'), heading: `${fmtDate(d, { weekday: 'long' })}’s OTT Releases`, subheading: fmtDate(d, { weekday: 'long', day: 'numeric', month: 'short' }), items, style: 'weekly', windowFrom: d, windowTo: d, numbered: false });
+  }
+  for (const g of GENRES) {
+    add({ templateId: `week-genre-${g.id}`, group: 'This week', emoji: g.emoji, kicker: 'This week on OTT', heading: `${g.label} This Week`, subheading: range, items: thisWeek.filter(r => g.re.test(r.genres || '')), ...wk }, 3);
+  }
   const langs = [...new Set(thisWeek.map(r => r.language).filter(Boolean))] as string[];
   for (const l of langs) {
     const items = thisWeek.filter(r => r.language === l);
-    add({ templateId: `week-lang-${l}`, group: 'Languages', emoji: '🗣', kicker: 'This week on OTT', heading: `${langName(l)} OTT Releases`, subheading: range, items, ...wk });
+    addAll({ templateId: `week-lang-${l}`, group: 'Languages', emoji: '🗣', kicker: 'This week on OTT', heading: `${langName(l)} OTT Releases`, subheading: range, items, ...wk });
   }
   const platforms = [...new Set(thisWeek.map(r => r.platform).filter(Boolean))] as string[];
   for (const pl of platforms) {
     const items = thisWeek.filter(r => r.platform === pl);
-    add({ templateId: `week-platform-${pl.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, group: 'Platforms', emoji: '📺', kicker: 'This week', heading: `New on ${pl}`, subheading: range, items, ...wk });
+    addAll({ templateId: `week-platform-${pl.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, group: 'Platforms', emoji: '📺', kicker: 'This week', heading: `New on ${pl}`, subheading: range, items, ...wk });
   }
-  add({ templateId: 'week-movies', group: 'This week', emoji: '🎬', kicker: 'This week on OTT', heading: 'New Movies on OTT', subheading: range, items: thisWeek.filter(r => r.contentType === 'movie'), ...wk });
-  add({ templateId: 'week-series', group: 'This week', emoji: '📺', kicker: 'This week on OTT', heading: 'New Series to Binge', subheading: range, items: thisWeek.filter(r => r.contentType === 'tv'), ...wk });
-  add({ templateId: 'weekend', group: 'This week', emoji: '🛋', kicker: 'Weekend watchlist', heading: 'OTT Releases This Weekend', subheading: fmtRange(fri(week), end), items: approved.filter(r => inRange(r.releaseDate, fri(week), end)).sort(byDate), style: 'weekly', windowFrom: fri(week), windowTo: end, numbered: false });
-  add({ templateId: 'today', periodKey: today, group: 'Today', emoji: '🔔', kicker: 'Streaming from today', heading: 'New on OTT Today', subheading: fmtDate(today, { weekday: 'long', day: 'numeric', month: 'short' }), items: approved.filter(r => r.releaseDate === today), style: 'weekly', windowFrom: today, windowTo: today, numbered: false }, 1);
+  // every platform, always: what's coming to it, and what's streaming on it now (one title is enough)
+  // a platform with both also gets a movies-only and a series-only version ("~movie"), for the desk's Movies / Series view
+  const onPlatform = [...new Set(approved.map(r => r.platform).filter(Boolean) as string[])].flatMap(pl => {
+    const own = approved.filter(r => r.platform === pl && (r.releaseDate || r.liveStatus === 'LIVE'));
+    const kinds = ['movie', 'tv'].filter(k => own.some(r => r.contentType === k));
+    return ['', ...(kinds.length > 1 ? kinds : [])].map(kind => ({ pl, kind, own: kind ? own.filter(r => r.contentType === kind) : own }));
+  });
+  for (const { pl, kind, own } of onPlatform) {
+    const id = pl.toLowerCase().replace(/[^a-z0-9]+/g, '-') + (kind ? `~${kind}` : '');
+    const what = kind === 'movie' ? 'Movies ' : kind === 'tv' ? 'Series ' : '';
+    const ahead = own.filter(r => inRange(r.releaseDate, addDays(today, 1), addDays(today, 45))).sort(byDate).slice(0, MAX_TITLES);
+    if (ahead.length) {
+      const a = ahead[0].releaseDate!, b = ahead[ahead.length - 1].releaseDate!;
+      add({ templateId: `platform-soon-${id}`, group: 'Platforms', emoji: '⏳', kicker: said(ahead, 'Mark your calendar'), heading: `${what}Coming to ${pl}`, subheading: a === b ? fmtDate(a, { weekday: 'long', day: 'numeric', month: 'short' }) : fmtRange(a, b), items: ahead, style: 'weekly', windowFrom: addDays(today, 1), windowTo: addDays(today, 45), numbered: false }, 1);
+    }
+    const newest = own.filter(r => r.releaseDate && r.releaseDate <= today).sort((a, b) => -byDate(a, b));
+    const month = newest.filter(r => r.releaseDate! >= addDays(today, -30));
+    // a quiet platform: its latest titles, only ones listed as streaming in India right now
+    // (then ones streaming now whose arrival day isn't known)
+    const out30 = month.length ? month : [...newest.filter(r => r.liveStatus === 'LIVE' && r.releaseDate! >= addDays(today, -120)), ...own.filter(r => !r.releaseDate).sort((a, b) => (b.liveFirstSeenAt || '').localeCompare(a.liveFirstSeenAt || ''))];
+    const outToday = month.filter(r => r.releaseDate === today).length;
+    add({ templateId: `platform-now-${id}`, group: 'Platforms', emoji: '▶️', kicker: outToday ? 'Out today and more' : 'Streaming now', heading: what ? `${what}Streaming on ${pl}` : `Now Streaming on ${pl}`, subheading: month.length ? 'new in the last 30 days' : 'to watch now', items: out30, style: 'picks', numbered: false }, 1);
+  }
+  addAll({ templateId: 'week-movies', group: 'This week', emoji: '🎬', kicker: 'This week on OTT', heading: 'New Movies on OTT', subheading: range, items: thisWeek.filter(r => r.contentType === 'movie'), ...wk });
+  addAll({ templateId: 'week-series', group: 'This week', emoji: '📺', kicker: 'This week on OTT', heading: 'New Series to Binge', subheading: range, items: thisWeek.filter(r => r.contentType === 'tv'), ...wk });
+  addAll({ templateId: 'weekend', group: 'This week', emoji: '🛋', kicker: 'Weekend watchlist', heading: 'OTT Releases This Weekend', subheading: fmtRange(fri(week), end), items: approved.filter(r => inRange(r.releaseDate, fri(week), end)).sort(byDate), style: 'weekly', windowFrom: fri(week), windowTo: end, numbered: false });
+  addAll({ templateId: 'today', periodKey: today, group: 'Today', emoji: '🔔', kicker: 'Streaming from today', heading: 'New on OTT Today', subheading: fmtDate(today, { weekday: 'long', day: 'numeric', month: 'short' }), items: approved.filter(r => r.releaseDate === today), style: 'weekly', windowFrom: today, windowTo: today, numbered: false }, 1);
   add({ templateId: 'week-dubbed', group: 'This week', emoji: '🎙', kicker: 'Dubbed & streaming', heading: 'Dubbed Releases This Week', subheading: range, items: thisWeek.filter(r => !!r.dubLanguage || !!r.dubs?.length), ...wk });
   add({ templateId: 'just-landed', group: 'Streaming now', emoji: '🆕', kicker: 'Just landed', heading: 'Just Landed on OTT', subheading: fmtRange(addDays(today, -7), addDays(today, -1)), items: approved.filter(r => inRange(r.releaseDate, addDays(today, -7), addDays(today, -1))).sort((a, b) => -byDate(a, b)), style: 'weekly', windowFrom: addDays(today, -7), windowTo: addDays(today, -1), numbered: false });
   const nextFrom = addDays(end, 1), nextTo = addDays(end, 7);
-  add({ templateId: 'next-week', group: 'Coming up', emoji: '🗓', kicker: 'Coming next week', heading: 'Coming to OTT Next Week', subheading: fmtRange(nextFrom, nextTo), items: approved.filter(r => inRange(r.releaseDate, nextFrom, nextTo)).sort(byDate), style: 'weekly', windowFrom: nextFrom, windowTo: nextTo, numbered: false });
+  const next = approved.filter(r => inRange(r.releaseDate, nextFrom, nextTo)).sort(byDate);
+  const nw = { group: 'Next week', kicker: said(next, 'Coming next week'), subheading: fmtRange(nextFrom, nextTo), style: 'weekly', windowFrom: nextFrom, windowTo: nextTo, numbered: false };
+  addAll({ templateId: 'next-week', emoji: '🗓', heading: 'Coming to OTT Next Week', items: next, ...nw });
+  add({ templateId: 'next-week-movies', emoji: '🎬', heading: 'Movies Coming Next Week', items: next.filter(r => r.contentType === 'movie'), ...nw });
+  add({ templateId: 'next-week-series', emoji: '📺', heading: 'Series Coming Next Week', items: next.filter(r => r.contentType === 'tv'), ...nw });
+  for (const l of new Set(next.map(r => r.language).filter(Boolean) as string[])) add({ templateId: `next-week-lang-${l}`, emoji: '🗣', heading: `${langName(l)} OTT Releases Next Week`, items: next.filter(r => r.language === l), ...nw });
+  for (const pl of new Set(next.map(r => r.platform).filter(Boolean) as string[])) add({ templateId: `next-week-platform-${pl.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, emoji: '📺', heading: `Next Week on ${pl}`, items: next.filter(r => r.platform === pl), ...nw });
 
   // ── upcoming: what's coming after this week, and films heading from cinemas to OTT ──
   // after next week (this week and next week have their own posts), up to ~6 weeks ahead
   const soonFrom = addDays(nextTo, 1), soonTo = addDays(today, 45);
   const soon = approved.filter(r => inRange(r.releaseDate, soonFrom, soonTo)).sort(byDate);
-  add({ templateId: 'coming-soon', group: 'Coming up', emoji: '⏳', kicker: 'Mark your calendar', heading: 'Coming Soon to OTT', subheading: `from ${fmtDate(soonFrom, { day: 'numeric', month: 'short' })}`, items: soon, style: 'weekly', windowFrom: soonFrom, windowTo: soonTo, numbered: false }, 3);
+  addAll({ templateId: 'coming-soon', group: 'Coming up', emoji: '⏳', kicker: said(soon.slice(0, MAX_TITLES), 'Mark your calendar'), heading: 'Coming Soon to OTT', subheading: `from ${fmtDate(soonFrom, { day: 'numeric', month: 'short' })}`, items: soon, style: 'weekly', windowFrom: soonFrom, windowTo: soonTo, numbered: false }, 3);
   add({ templateId: 'from-cinemas', group: 'Coming up', emoji: '🎬', kicker: 'Missed it in theatres?', heading: 'From Cinemas to OTT', subheading: 'coming to streaming soon', items: fromCinemas(approved.filter(r => (r.releaseDate || '') > today), cinema).sort(byDate), style: 'weekly', numbered: false }, 1);
 
   // ── released: is it worth it? ──
@@ -286,9 +355,10 @@ export function buildOtt(all: OttRelease[], today = todayIst(), cinema: CinemaRe
 
 // ───────────────────────── Cinema ─────────────────────────
 
-export function cinemaMisfit(r: CinemaRelease | undefined, p: Pick<ReadyInput, 'windowFrom' | 'windowTo' | 'style'>, today = todayIst()): string | null {
+export function cinemaMisfit(r: CinemaRelease | undefined, p: Pick<ReadyInput, 'windowFrom' | 'windowTo' | 'style'>, today = todayIst(), own = false): string | null {
   if (!r) return 'removed from the Cinema desk';
   if (r.status === 'REJECTED') return 'hidden by you';
+  if (own) return null;
   if (p.style === 'cinema-now' && cinemaBucket(r, today) !== 'now') return cinemaBucket(r, today) === 'ott' ? 'left cinemas (now on OTT)' : 'not in cinemas now';
   if (p.windowFrom && p.windowTo && !inRange(r.releaseDate, p.windowFrom, p.windowTo)) return r.releaseDate ? `date moved to ${r.releaseDate}` : 'date no longer announced';
   return null;
@@ -301,8 +371,16 @@ export function ottNext(c: CinemaRelease, ott: OttRelease[] = []): { date: strin
   return c.ottDate ? { date: c.ottDate, platform: null } : null;
 }
 
-export function buildCinema(all: CinemaRelease[], today = todayIst(), ott: OttRelease[] = []): ReadyInput[] {
-  const approved = all.filter(usable);
+/** Cinema ready-mades: the makers announced the date, the check proved it is running, or you checked it. Two sites agreeing isn't enough. */
+export function confirmedCinema(r: CinemaRelease, answer: 'OUT' | 'COMING' | 'UNSURE' | 'WRONG' | null = null): boolean {
+  if (r.status === 'REJECTED') return false;
+  if (r.status === 'APPROVED') return true;
+  return answer ? answer === 'OUT' || answer === 'COMING' : r.trust === 'CONFIRMED';
+}
+
+/** `ott` = confirmed OTT titles only (their streaming dates are used) */
+export function buildCinema(all: CinemaRelease[], today = todayIst(), ott: OttRelease[] = [], ok: (r: CinemaRelease) => boolean = r => confirmedCinema(r)): ReadyInput[] {
+  const approved = all.filter(ok);
   const week = weekStart(today);
   const end = addDays(week, 6);
   const out: ReadyInput[] = [];
@@ -349,7 +427,8 @@ export function buildCinema(all: CinemaRelease[], today = todayIst(), ott: OttRe
   // ── now showing: worth the ticket? ──
   const rated = now.filter(r => r.myRating != null).sort((a, b) => (b.myRating ?? 0) - (a.myRating ?? 0));
   add({ templateId: 'worth-ticket', group: 'Worth the ticket?', emoji: '🤔', kicker: 'My verdicts', heading: 'Worth the Ticket?', subheading: plural(Math.min(rated.length, MAX_TITLES), 'film') + ' in cinemas — rated', items: rated, style: 'cinema-verdicts', numbered: false, cta: 'review' });
-  const leaving = approved.filter(r => { const n = ottNext(r, ott); return !!n?.date && (r.releaseDate || '') <= today && n.date >= addDays(today, -3) && n.date <= addDays(today, 45); })
+  // these have often left cinemas: what must be confirmed is the streaming date, by a confirmed OTT title
+  const leaving = all.filter(r => { const n = r.status !== 'REJECTED' && isVerified(r) ? ottNext({ ...r, ottDate: null }, ott) : null; return !!n?.date && (r.releaseDate || '') <= today && n.date >= addDays(today, -3) && n.date <= addDays(today, 45); })
     .sort((a, b) => (ottNext(a, ott)?.date || '').localeCompare(ottNext(b, ott)?.date || ''));
   add({ templateId: 'leaving', group: 'Coming to OTT', emoji: '📺', kicker: 'Missed it in theatres?', heading: 'From Cinemas to OTT', subheading: 'streaming dates are here', items: leaving, style: 'cinema-leaving', numbered: false, cta: 'watch' }, 1);
   for (const g of GENRES) {
@@ -447,6 +526,15 @@ export const keepPeriods = (desk: Desk, today = todayIst()) =>
 
 // ───────────────────────── what a post is "about" (for the title finder) ─────────────────────────
 
+/** the order ready-mades show in: today and this week first, the parts of one list together */
+const GROUP_ORDER = ['Today', 'This week', 'By day', 'Next week', 'Platforms', 'Languages', 'Coming up'];
+export function readyOrder(a: { group: string; templateId: string }, b: { group: string; templateId: string }): number {
+  const g = (x: string) => (GROUP_ORDER.indexOf(x) + 1 || 99);
+  const first = (x: string) => (baseTemplate(x) === 'week-all' ? 0 : baseTemplate(x) === 'week-left' ? 1 : 2);
+  const [x, y] = [baseTemplate(a.templateId), baseTemplate(b.templateId)];
+  return g(a.group) - g(b.group) || first(a.templateId) - first(b.templateId) || (x === y ? a.templateId.localeCompare(b.templateId) : g(a.group) < 99 ? x.localeCompare(y) : 0);
+}
+
 /** The list preset behind a World ready-made post (for its rating source / awards), if any. */
 export function worldPresetOf(templateId: string, today = todayIst()) {
   const m = baseTemplate(templateId).match(/^(?:list|more)-(.+)$/);
@@ -478,6 +566,21 @@ function worldScope0(templateId: string, today: string): WorldScope | null {
   return null;
 }
 
+/** The platform a post is about ("platform-now-prime-video" → "prime-video"), if any. */
+export const platformOf = (templateId: string) => baseTemplate(templateId).match(/^(?:week-platform|next-week-platform|platform-soon|platform-now)-([^~]+)/)?.[1] || null;
+/** … and only its movies or its series, if so */
+export const platformKind = (templateId: string) => baseTemplate(templateId).match(/^platform-(?:soon|now)-[^~]+~(movie|tv)$/)?.[1] || null;
+/** What a post's titles are doing today, from their dates: still to come, out today, or all out. */
+export function dateStatus(dates: Array<string | null | undefined>, today = todayIst(), word = 'streaming'): { text: string; tone: 'soon' | 'today' | 'out' } | null {
+  const ds = dates.filter(Boolean).map(d => d!.slice(0, 10)).sort();
+  if (!ds.length) return null;
+  const now = ds.filter(d => d === today).length, next = ds.find(d => d > today), done = ds.filter(d => d <= today).length;
+  if (now) return { text: ds.length === 1 ? '🔔 Out today' : `🔔 ${now} out today`, tone: 'today' };
+  if (!next) return { text: ds.length === 1 ? `▶️ Now ${word}` : `▶️ All ${word}`, tone: 'out' };
+  const when = next === addDays(today, 1) ? 'tomorrow' : fmtDate(next, { day: 'numeric', month: 'short' });
+  return { text: done ? `${done} of ${ds.length} out · next ${when}` : ds.length === 1 ? `⏳ ${when === 'tomorrow' ? 'Tomorrow' : when}` : `⏳ First ${when}`, tone: 'soon' };
+}
+
 export interface DeskScope<T> { label: string; test: (r: T) => boolean }
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 /** OTT / Cinema: language, platform, type, genre or "in cinemas now" — whatever the post is built around. */
@@ -495,8 +598,8 @@ function deskScope0<T extends { language: string | null; genres: string | null; 
 ): DeskScope<T> | null {
   let m = templateId.match(/^(?:week|now)-lang-(.+)$/);
   if (m) return { label: `🗣 ${langName(m[1])}`, test: r => r.language === m![1] || (desk === 'cinema' && ((r as unknown as CinemaRelease).alsoIn || '').split(',').includes(m![1])) };
-  m = templateId.match(/^week-platform-(.+)$/);
-  if (m) return { label: '📺 This platform', test: r => !!r.platform && slug(r.platform) === m![1] };
+  const [pf, pk] = [platformOf(templateId), platformKind(templateId)];
+  if (pf) return { label: pk ? `📺 This platform’s ${pk === 'tv' ? 'series' : 'movies'}` : '📺 This platform', test: r => !!r.platform && slug(r.platform) === pf && (!pk || r.contentType === pk) };
   if (templateId === 'week-movies') return { label: '🎬 Movies', test: r => r.contentType === 'movie' };
   if (templateId === 'week-series') return { label: '📺 Series', test: r => r.contentType === 'tv' };
   if (templateId === 'week-dubbed') return { label: '🎙 Dubbed', test: r => !!r.dubLanguage || !!r.dubs?.length };

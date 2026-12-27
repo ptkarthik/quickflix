@@ -21,7 +21,7 @@ export function inboxList(): InboxEntry[] {
     const at = Number(n.split('-')[1]);
     if (now - at > KEEP_MS) { inboxDelete(n); return []; }
     let label = n;
-    try { label = fs.readFileSync(`${p}.label`, 'utf8').slice(0, 120) || n; } catch { /* sent before names were kept */ }
+    try { label = fs.readFileSync(`${p}.label`, 'utf8').slice(0, 120) || n; } catch { return []; /* still arriving: its name is written when all of it is here */ }
     try { return [{ name: n, label, at, size: fs.statSync(p).size, video: n.startsWith('v-') }]; } catch { return []; }
   }).sort((a, b) => b.at - a.at);
 }

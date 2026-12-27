@@ -231,6 +231,15 @@ export interface PlanEdits {
   last?: string[];
   /** pictures you split: `id` = the new half, right after `of` */
   cuts?: Array<{ id: string; of: string }>;
+  /** slides about a film you put back in by hand, though the film's own slide is left out */
+  alone?: string[];
+}
+/** Films whose every slide you left out: their stories, shots and names leave the Reel with them. Not when that would be all of them. */
+export function filmsOut(labels: string[], skip: Set<number>, notShown: Set<number> = new Set()): string[] {
+  const inReel = new Map<string, boolean>();
+  labels.forEach((l, i) => { if (l && !notShown.has(i)) inReel.set(l, !!inReel.get(l) || !skip.has(i)); });
+  const out = [...inReel].filter(([, on]) => !on).map(([l]) => l);
+  return out.length === inReel.size ? [] : out;
 }
 export const NO_EDITS: PlanEdits = { order: null, removed: [], secs: {} };
 

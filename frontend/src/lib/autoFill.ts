@@ -81,7 +81,7 @@ export function optionsFor(films: ReelFilm[], data: Record<string, FilmData>, li
 /* ───────────── how they look and where they sit ───────────── */
 
 /** film-title effects (lib/cine) that suit each kind of film */
-const TITLES: Record<GenreMood, [string, string]> = {
+export const TITLES: Record<GenreMood, [string, string]> = {
   horror: ['dark', 'glitch'], thriller: ['glitch', 'focus'], action: ['slam', 'cards'], comedy: ['comic', 'neon'], romance: ['soft', 'sweep'],
   scifi: ['holo', 'neon'], drama: ['focus', 'sweep'], true: ['cards', 'focus'], any: ['sweep', 'slam'],
 };

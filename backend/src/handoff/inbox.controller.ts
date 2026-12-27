@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Delete, Get, Header, Logger, NotFoundException, Param, Post, Query, Req, Res, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, HttpCode, Delete, Get, Header, Logger, NotFoundException, Param, Post, Query, Req, Res, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import { randomBytes } from 'node:crypto';
@@ -9,6 +9,10 @@ import { diskStorage } from 'multer';
 import { HandoffService } from './handoff.service';
 import { fixName } from '../reels/zip.util';
 import { inboxPage } from './inbox.page';
+import { cameraPage } from './camera.page';
+import { CameraServer } from './camera.server';
+import { videoFacts, type VideoFacts } from './video-facts';
+import { LiveMeet, isOwnScreen, type FromPhone, type FromScreen } from './live.store';
 import { INBOX_DIR as DIR, OTHER_EXT, VIDEO_EXT, inboxDelete, inboxList } from './inbox.store';
 
 const TOKEN_FILE = path.join(DIR, 'token.json');
@@ -41,7 +45,8 @@ const storage = diskStorage({
 @Controller('phone-inbox')
 export class InboxController {
   private readonly logger = new Logger(InboxController.name);
-  constructor(private readonly handoff: HandoffService) {}
+  private readonly live = new LiveMeet();
+  constructor(private readonly handoff: HandoffService, private readonly camera: CameraServer) {}
 
   private check(token: string) {
     if (token !== inboxToken()) throw new NotFoundException('Link not found — scan the QR code in the app again.');
@@ -75,12 +80,47 @@ export class InboxController {
     }
   }
 
+  /** GET /phone-inbox/about/:name — size, smoothness and length of an arrived video. */
+  private readonly known = new Map<string, VideoFacts>();
+  @Get('about/:name')
+  async about(@Param('name') name: string): Promise<VideoFacts> {
+    const f = inboxList().find(x => x.name === name && x.video);
+    if (!f) throw new NotFoundException('That video is gone (kept 48 hours).');
+    let a = this.known.get(name);
+    if (!a) { a = await videoFacts(path.join(DIR, f.name)); this.known.set(name, a); }
+    return a;
+  }
+
   @Delete('file/:name')
   remove(@Param('name') name: string) {
     const f = inboxList().find(x => x.name === name);
     if (f) inboxDelete(f.name);
     return { deleted: !!f };
   }
+
+  /** POST /phone-inbox/live — the app on this computer: is a phone camera on? (swaps the live picture's offer and answer) */
+  @Post('live')
+  @HttpCode(200)
+  watch(@Req() req: Request, @Body() b: FromScreen) {
+    if (!isOwnScreen(req.socket.remoteAddress, req.headers.origin)) throw new ForbiddenException('Only the app on this computer can watch.');
+    if (typeof b?.viewer !== 'string') throw new BadRequestException('viewer missing');
+    return this.live.fromScreen(b);
+  }
+
+  /** POST /phone-inbox/:token/live — the phone's camera page. */
+  @Post(':token/live')
+  @HttpCode(200)
+  show(@Param('token') token: string, @Body() b: FromPhone) {
+    this.check(token);
+    if (typeof b?.phone !== 'string') throw new BadRequestException('phone missing');
+    return this.live.fromPhone(b);
+  }
+
+  /** The recorder whose picture also shows on the computer. */
+  @Get(':token/camera')
+  @Header('Content-Type', 'text/html; charset=utf-8')
+  @Header('Cache-Control', 'no-store')
+  cameraOnPhone(@Param('token') token: string) { this.check(token); return cameraPage(); }
 
   /** The phone page. */
   @Get(':token')
@@ -89,7 +129,7 @@ export class InboxController {
   page(@Param('token') token: string, @Res() res: Response) {
     if (token !== inboxToken()) return res.status(404).send('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font:16px system-ui;background:#0b0b10;color:#eee;padding:24px">Link not found — scan the QR code in the app again.</body>');
     if (!res.req.originalUrl.split('?')[0].endsWith('/')) return res.redirect(301, `${token}/`);
-    return res.send(inboxPage());
+    return res.send(inboxPage(this.camera.port));
   }
 
   /** POST /phone-inbox/:token/upload (multipart, field "video") — from the phone page; streamed to disk, up to 4 GB. */

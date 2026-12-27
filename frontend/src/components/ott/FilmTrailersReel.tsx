@@ -11,7 +11,7 @@ import type { ImageResults } from '@/lib/postDomain';
 export type PictureSource = { label: string; load: (q?: string) => Promise<ImageResults> };
 
 /** A trailer you added for one film of the post (files and links stay saved; film pictures a few hours). */
-export interface FilmTrailer { id: string; name: string; duration: number; clips: Clip[]; src: TrailerSrc; /** the trailer has its own sound (film pictures don't) */ hasAudio?: boolean; /** its black bars (letterbox): the picture inside them, and the trailer's size */ bars?: { w: number; h: number; x: number; y: number; srcW: number; srcH: number } | null }
+export interface FilmTrailer { id: string; name: string; duration: number; clips: Clip[]; /** you cut these moments yourself: “Edit it for me” uses them first */ own?: boolean; src: TrailerSrc; /** the trailer has its own sound (film pictures don't) */ hasAudio?: boolean; /** its black bars (letterbox): the picture inside them, and the trailer's size */ bars?: { w: number; h: number; x: number; y: number; srcW: number; srcH: number } | null }
 /** where a film's visuals come from: your trailer file, a link, or official stills of the film (fetched from TMDB by its title) */
 export type TrailerSrc = { file?: File; url?: string; stills?: string; /** the film it's saved under */ film?: string };
 export type FilmTrailers = Record<string, FilmTrailer>;
@@ -87,7 +87,7 @@ export function FilmShots({ films, value, onChange, cut, onCut, trailerTitles = 
     onCut(o);
     for (const [label, t] of Object.entries(value)) {
       const r = await apiFetch(`/reels/film-trailers/${t.id}/recut`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) }, 0).catch(() => null);
-      if (r?.ok) { const j = await r.json(); onChange(v => (v[label] ? { ...v, [label]: { ...v[label], clips: j.clips } } : v)); }
+      if (r?.ok) { const j = await r.json(); onChange(v => (v[label] ? { ...v, [label]: { ...v[label], clips: j.clips, own: undefined } } : v)); }
     }
   };
   const loaded = films.filter(f => value[f.label]?.clips.length);
@@ -166,7 +166,7 @@ export function FilmShots({ films, value, onChange, cut, onCut, trailerTitles = 
                       <TrailerClipEditor file={ownFile}
                         onFile={file => { if (file) { setOpened(file); load(f.label, { file }); } }}
                         clips={t?.clips || []}
-                        onClips={c => onChange(v => (v[f.label] ? { ...v, [f.label]: { ...v[f.label], clips: c } } : v))}
+                        onClips={c => onChange(v => (v[f.label] ? { ...v, [f.label]: { ...v[f.label], clips: c, own: c.length > 0 || undefined } } : v))}
                         titles={trailerTitles.length ? trailerTitles : undefined} />
                       {!t && <p className="text-[11px] text-slate-500">{loading[f.label] ? 'Adding the trailer for this film…' : 'Open the trailer (file or link) — it’s added for this film; then mark its moments.'}</p>}
                     </>

@@ -121,3 +121,23 @@ describe('extractTitle — headline fragments seen in the review queue (Nov 2026
     expect(extractTitle('Kantara Chapter 1 now streaming on Prime Video')).toBe('Kantara Chapter 1');
   });
 });
+
+describe('titles out of real headlines (Dec 2026)', () => {
+  it.each([
+    ['OTT Alert: Itllu Arjuna Starts Streaming in Five Languages', 'Itllu Arjuna'],
+    ['OTT Alert: Gothic Thriller Bouma Now Streaming in Telugu', 'Bouma'],
+    ['Critically acclaimed courtroom drama Prahaar sets its OTT release date', 'Prahaar'],
+    ['Fall 2, Hollywood Survival Thriller, Announces OTT Release Date in India', 'Fall 2'],
+    ['Sony LIV announces Aaram OTT release date', 'Aaram'],
+    ['Suriya’s Scene Is All Set To Stream On Netflix', 'Scene'],
+    ['Bhogi, Itllu Arjuna, Donga Naa Koduku OTT Release: Three Telugu Films Stream Tonight', undefined],
+    ['Tentative OTT release date of Dhanush’s OM is here', undefined],
+    ['Crime Patrol OTT release date announced', 'Crime Patrol'],
+  ])('%s', (h, t) => expect(extractTitle(h)).toBe(t));
+  it('knows a platform sold inside another one', () => {
+    expect(normalizePlatform('Lionsgate Play Apple TV Channel')).toBe('Lionsgate Play');
+    expect(normalizePlatform('ManoramaMAX Amazon Channel')).toBe('ManoramaMAX');
+    expect(normalizePlatform('Apple TV Amazon Channel')).toBe('Apple TV+');
+    expect(normalizePlatform('Amazon Prime Video with Ads')).toBe('Prime Video');
+  });
+});

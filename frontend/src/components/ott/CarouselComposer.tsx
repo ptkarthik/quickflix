@@ -9,6 +9,7 @@ import { titleKeysOnly, useStored } from '@/lib/useStored';
 import React, { useEffect, useRef, useState } from 'react';
 import { toJpeg } from '@/lib/snapshot';
 import { Check, ChevronDown, ChevronUp, Copy, Download, Eye, LayoutTemplate, Loader2, MessageSquareQuote, RotateCcw, X, SlidersHorizontal } from 'lucide-react';
+import { followTitles } from '@/lib/postOrder';
 import { usePostLook, DEFAULT_ADJUST, PostLook, SlideAdjust } from '@/lib/postLook';
 import { LookPanel } from './PostLayout';
 import { ExtrasMap, TitleExtra, extrasApi, ratingChips, withOneLiners } from '@/lib/extras';
@@ -103,7 +104,7 @@ export interface TitleSlideExtras {
 export function CarouselComposer({
   domain, items, pool, brand, controlsTop, controls, cover, outroLine, titleExtras,
   includeOutro, setIncludeOutro, hideCover, setHideCover, customSlides, setCustomSlides,
-  captionTemplate, aiRequest, captionKey, publishKind, slug, onRemoveItem, emptyHint, theme: themeProp, onTheme, onPosted, publishBlocked,
+  captionTemplate, aiRequest, captionKey, publishKind, slug, onRemoveItem, onTitleOrder, emptyHint, theme: themeProp, onTheme, onPosted, publishBlocked,
 }: {
   domain: PostDomain;
   /** Titles on this post (in selection order). */
@@ -130,6 +131,8 @@ export function CarouselComposer({
   publishKind: string;
   slug: string;
   onRemoveItem: (id: string) => void;
+  /** you moved a title among the slides: the post's titles in their new order */
+  onTitleOrder?: (ids: string[]) => void;
   emptyHint: string;
   /** a theme chosen from outside (ready-made posts) instead of the desk's remembered one */
   theme?: ThemeChoice;
@@ -216,6 +219,12 @@ export function CarouselComposer({
     ...customSlides.filter(c => !c.info).map(c => `c:${c.id}`),
     ...(includeOutro ? ['outro'] : []),
   ];
+  // a title was added, taken out or moved in the post's list: the slides follow, with your own arrangement around them
+  const [seenIds, setSeenIds] = useState(itemIds);
+  if (seenIds !== itemIds) {
+    setSeenIds(itemIds);
+    if (order.length) setOrder(followTitles(order, items.map(r => r.id), k => (k.startsWith('c:') ? customSlides.find(c => `c:${c.id}` === k)?.info?.titleId : undefined)));
+  }
   const keys = mergeOrder(order, allKeys);
   // Titles in the order you arranged them — drives ranks, the cover and the caption.
   const slideItems = keys.filter(k => k.startsWith('t:')).map(k => items.find(r => `t:${r.id}` === k)).filter(Boolean) as PostItem[];
@@ -311,6 +320,7 @@ export function CarouselComposer({
     const rest = keys.filter((_, i) => i < from || i >= end);
     rest.splice(at > from ? at - block.length : at, 0, ...block);
     setOrder(rest);
+    onTitleOrder?.(rest.filter(x => x.startsWith('t:')).map(x => x.slice(2)));
   };
   const removeSlide = (key: string) => {
     if (key === 'cover') setHideCover(true);

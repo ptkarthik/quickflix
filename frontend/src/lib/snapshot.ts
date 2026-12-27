@@ -14,7 +14,16 @@ export const BROKEN_PICTURE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAE
  * includeQueryParams matters: pictures come through /api/proxy-image?url=…, and html-to-image remembers each one by its address
  * WITHOUT the part after "?" — so every film would get the first film's poster.
  */
-const safe = (o?: Options): Options => ({ imagePlaceholder: BROKEN_PICTURE, includeQueryParams: true, ...(o || {}) });
+const plain = (o?: Options): Options => ({ imagePlaceholder: BROKEN_PICTURE, includeQueryParams: true, ...(o || {}) });
+/** The fonts a drawing uses, ready to put in it. Collecting them takes seconds, so it's done once per set of fonts, not for every subtitle. */
+const fonts = new Map<string, Promise<string | undefined>>();
+const safe = async (node: HTMLElement, o?: Options): Promise<Options> => {
+  const used = new Set([node, ...node.querySelectorAll('*')].map(e => getComputedStyle(e).fontFamily));
+  const key = [...used].sort().join('|');
+  if (!fonts.has(key)) fonts.set(key, h2i.getFontEmbedCSS(node, plain(o)).catch(() => { fonts.delete(key); return undefined; }));
+  const css = await fonts.get(key);
+  return { ...plain(o), ...(css === undefined || o?.fontEmbedCSS !== undefined ? {} : { fontEmbedCSS: css }) };
+};
 
 /**
  * Pictures are always saved at full JPEG quality. Below 100 the browser halves the colour detail (4:2:0), which smears
@@ -30,13 +39,13 @@ let recording: Array<Design & { size: number }> | null = null;
 const PREFIX = 'data:image/svg+xml;charset=utf-8,';
 /** the page has the fonts already: they'd only make it heavy */
 const lighter = (url: string) => decodeURIComponent(url.slice(PREFIX.length)).replace(/<style[^>]*>[\s\S]*?<\/style>/g, m => (m.includes('@font-face') ? '' : m));
-export const designOf = async (node: HTMLElement, w: number, h: number): Promise<Design> => ({ svg: lighter(await h2i.toSvg(node, safe({ width: w, height: h }))), w, h });
+export const designOf = async (node: HTMLElement, w: number, h: number): Promise<Design> => ({ svg: lighter(await h2i.toSvg(node, await safe(node, { width: w, height: h }))), w, h });
 
 export async function toJpeg(node: HTMLElement, o?: Options): Promise<string> {
   const list = recording;
-  if (!list || !o?.width || !o.height || (o.pixelRatio ?? 0) !== 1) return h2i.toJpeg(node, { ...safe(o), quality: JPEG_QUALITY });
+  if (!list || !o?.width || !o.height || (o.pixelRatio ?? 0) !== 1) return h2i.toJpeg(node, { ...(await safe(node, o)), quality: JPEG_QUALITY });
   // the same steps as h2i.toJpeg, but the drawing in between is kept
-  const url = await h2i.toSvg(node, safe(o));
+  const url = await h2i.toSvg(node, await safe(node, o));
   const img = new Image();
   await new Promise<void>((ok, no) => { img.onload = () => ok(); img.onerror = () => no(new Error('The slide couldn’t be drawn.')); img.src = url; });
   await img.decode().catch(() => null);
@@ -60,9 +69,9 @@ export async function withDesigns(draw: () => Promise<Blob[]>): Promise<{ blobs:
     return { blobs, designs: blobs.map(b => { const k = list.findIndex((r, i) => i >= from && r.size === b.size); if (k < 0) return null; from = k + 1; return list[k]; }) };
   } finally { recording = null; }
 }
-export const toPng = (node: HTMLElement, o?: Options) => h2i.toPng(node, safe(o));
-export const toBlob = (node: HTMLElement, o?: Options) => h2i.toBlob(node, safe(o));
-export const toCanvas = (node: HTMLElement, o?: Options) => h2i.toCanvas(node, safe(o));
+export const toPng = async (node: HTMLElement, o?: Options) => h2i.toPng(node, await safe(node, o));
+export const toBlob = async (node: HTMLElement, o?: Options) => h2i.toBlob(node, await safe(node, o));
+export const toCanvas = async (node: HTMLElement, o?: Options) => h2i.toCanvas(node, await safe(node, o));
 
 /** Does this picture load (through the app's proxy, as the export loads it)? */
 export function pictureLoads(url: string, timeoutMs = 12000): Promise<boolean> {

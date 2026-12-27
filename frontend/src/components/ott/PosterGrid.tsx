@@ -5,6 +5,7 @@ import { EyeOff, Film, ImagePlus, LayoutGrid, LayoutList, Rows3, Undo2, X } from
 import { TRUST_STYLE, Trust, posterUrl } from '@/lib/ott';
 import { TileLabels, useIndiaOtt } from './OttPill';
 import { useOttScopeCtx } from './OttFilters';
+import { CheckBadge, CheckButton } from './CheckButton';
 
 /** One film in the grid (OTT or cinema — each desk maps its own rows to this). */
 export interface GridItem {
@@ -21,6 +22,8 @@ export interface GridItem {
   flag?: string | null;
   /** the platform the news named (shown as "Reported" until JustWatch India lists it) */
   reported?: string | null;
+  /** the date on the card, YYYY-MM-DD */
+  date?: string | null;
 }
 
 export type DeskView = 'grid' | 'list' | 'cards';
@@ -58,12 +61,14 @@ export function ViewToggle({ view, setView, options }: { view: DeskView; setView
  * Posters in a grid (like World Movies & Series): trust badge, post / hide right on the tile; click the poster for
  * everything about the film (its evidence, editing) — `detail` renders the desk's own full card.
  */
-export function PosterGrid({ items, onStatus, onPost, detail, selected, onToggleSelect, ottDomain }: {
+export function PosterGrid({ items, onStatus, onPost, detail, selected, onToggleSelect, ottDomain, onSetDate }: {
   items: GridItem[];
   /** show the verified India OTT label on every tile (where-to-watch for this desk) */
   ottDomain?: 'ott' | 'cinema';
   onStatus: (id: string, status: 'APPROVED' | 'REJECTED' | 'PENDING') => Promise<void> | void;
   onPost?: (id: string) => void;
+  /** put another release date on the card (from the Check button's answer) */
+  onSetDate?: (id: string, date: string) => Promise<void> | void;
   /** the desk's full card for one film (opens over the grid) */
   detail: (id: string, close: () => void) => React.ReactNode;
   selected?: Set<string>;
@@ -95,7 +100,10 @@ export function PosterGrid({ items, onStatus, onPost, detail, selected, onToggle
                     : <span className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center text-slate-500"><Film className="h-8 w-8" /><span className="text-xs">{t.title}</span></span>}
                 </button>
                 <span className="pointer-events-none absolute top-1.5 left-1.5 flex flex-col items-start gap-1">
-                  <span className="rounded bg-black/85" title={tr.hint}><span className={`block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${tr.cls}`}>{tr.icon} {tr.label}</span></span>
+                  {(() => {
+                    const trust = <span className="rounded bg-black/85" title={tr.hint}><span className={`block rounded border px-1.5 py-0.5 text-[10px] font-semibold ${tr.cls}`}>{tr.icon} {tr.label}</span></span>;
+                    return ottDomain ? <CheckBadge desk={ottDomain} id={t.id}>{trust}</CheckBadge> : trust;
+                  })()}
                   {t.status === 'APPROVED' && <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white" title="You checked this yourself">✔ Checked by you</span>}
                   {t.status === 'REJECTED' && <span className="rounded bg-slate-700 px-1.5 py-0.5 text-[10px] text-slate-200">Hidden</span>}
                   {t.flag && <span className="rounded bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-semibold text-black">{t.flag}</span>}
@@ -111,6 +119,10 @@ export function PosterGrid({ items, onStatus, onPost, detail, selected, onToggle
                 <div className="truncate text-sm font-medium" title={t.title}>{t.title}</div>
                 <div className="truncate text-[11px] text-slate-500" title={t.line}>{t.line}</div>
                 {ottDomain && <TileLabels domain={ottDomain} id={t.id} entry={ott[t.id]} reported={t.reported} onRefresh={refreshOtt} />}
+                {ottDomain && t.status !== 'REJECTED' && (
+                  <CheckButton brief desk={ottDomain} id={t.id} title={t.title} checkedByYou={t.status === 'APPROVED'} onSure={() => onStatus(t.id, 'APPROVED')}
+                    onDate={onSetDate && { now: t.date ?? null, set: d => onSetDate(t.id, d) }} />
+                )}
                 <div className="flex gap-1">
                   {t.status === 'REJECTED' ? (
                     <button disabled={busy === t.id} onClick={() => run(t.id, 'PENDING')} className="flex-1 flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-50 py-1 text-[11px]"><Undo2 className="w-3 h-3" /> Show again</button>

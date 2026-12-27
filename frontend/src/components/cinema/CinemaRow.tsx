@@ -5,6 +5,7 @@ import { AlertTriangle, ChevronDown, ChevronRight, ExternalLink, EyeOff, ImagePl
 import Link from 'next/link';
 import { ViralReelsButton } from '@/components/inspiration/ViralReels';
 import { charactersHref } from '@/lib/characters';
+import { CheckButton } from '@/components/ott/CheckButton';
 import { LANGUAGES, TRUST_STYLE, addDays, posterUrl } from '@/lib/ott';
 import { CINEMA_EVIDENCE_LABEL, CinemaRelease, cinemaApi, cinemaLanguages, dateHistory, fmtCinemaDate, relativeDay } from '@/lib/cinema';
 
@@ -108,6 +109,7 @@ export function CinemaRow({
         ) : (
           <div className="flex shrink-0 gap-1">
             {r.status === 'APPROVED' && <span className="self-center rounded bg-emerald-600/80 px-1.5 py-0.5 text-[10px] font-semibold text-white" title="You checked this yourself">✔ Checked</span>}
+            <span className="w-28"><CheckButton desk="cinema" id={r.id} title={r.title} checkedByYou={r.status === 'APPROVED'} onSure={() => setStatus('APPROVED')} /></span>
             {onMakePost && (
               <button onClick={onMakePost} title="Make an Instagram post for this film" className="flex items-center gap-1 rounded-md bg-indigo-600/90 hover:bg-indigo-600 px-2 py-1 text-[11px] font-semibold">
                 <ImagePlus className="w-3.5 h-3.5" /> Post

@@ -24,6 +24,8 @@ export interface LayerSpec {
   volume: number;
   box: Box;
   fit: 'cover' | 'contain';
+  /** which part of a wide picture is seen when it fills: 0 = its left, 0.5 = the middle, 1 = its right */
+  pan?: number;
   round: boolean;
   mirror: boolean;
   /** lower everything else while it plays */
@@ -42,7 +44,18 @@ export interface ReadyLayer extends LayerSpec { file: string; hasAudio: boolean 
 const num = (v: unknown, lo: number, hi: number, d: number) => { const n = typeof v === 'number' ? v : Number.NaN; return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
-export const MAX_LAYERS = 160;
+export const MAX_LAYERS = 1500;
+/** the loudest moment stays below the limit, also between two samples: phones and Instagram turn those into crackle */
+const LOUDEST = 'aresample=192000,alimiter=limit=0.8:level=0:attack=2:release=60,aresample=48000';
+/** so many go on in one pass; more would be too long a command and too much memory */
+export const IN_ONE_PASS = 90;
+/** Many layers in several passes. The look of the whole Reel goes on once: under the first text, else in the last pass. */
+export function passes<T extends { pic?: number; under?: boolean }>(order: T[], most = IN_ONE_PASS): Array<{ layers: T[]; master: boolean }> {
+  const out: T[][] = [];
+  for (let i = 0; i < order.length || !i; i += most) out.push(order.slice(i, i + most));
+  const text = out.findIndex(l => l.some(x => x.pic !== undefined && !x.under));
+  return out.map((layers, i) => ({ layers, master: i === (text < 0 ? out.length - 1 : text) }));
+}
 
 export function readLayers(raw: unknown): LayerSpec[] {
   return (Array.isArray(raw) ? raw : []).slice(0, MAX_LAYERS).flatMap((x: Record<string, unknown>): LayerSpec[] => {
@@ -58,7 +71,7 @@ export function readLayers(raw: unknown): LayerSpec[] {
     return [{
       kind, ref, pic, at: num(x.at, 0, 600, 0), len, start: num(x.start, 0, 36000, 0), volume: num(x.volume, 0, 2, 1),
       box: { w, h, x: num(b.x, 0, 1 - w, 0), y: num(b.y, 0, 1 - h, 0) },
-      fit: x.fit === 'contain' ? 'contain' : 'cover', round: x.round === true, mirror: x.mirror === true, duck: x.duck === true, fx: readFx(x.fx), from: num(x.from, 0, 600, 0) || undefined, whole: num(x.whole, 0, 600, 0) || undefined, seq: readSeq(x.seq), under: x.under === true || undefined,
+      fit: x.fit === 'contain' ? 'contain' : 'cover', ...(typeof x.pan === 'number' ? { pan: num(x.pan, 0, 1, 0.5) } : {}), round: x.round === true, mirror: x.mirror === true, duck: x.duck === true, fx: readFx(x.fx), from: num(x.from, 0, 600, 0) || undefined, whole: num(x.whole, 0, 600, 0) || undefined, seq: readSeq(x.seq), under: x.under === true || undefined,
     }];
   });
 }
@@ -108,7 +121,7 @@ export const onlyWhile = (f: string, at: number, len: number) => f.replace(/^((?
  * One pass: the Reel + what lies on it, in order (the last one on top), + the look of the whole Reel under the texts.
  * Sounds are mixed and kept from clipping.
  */
-export function layerArgs(base: string, layers: ReadyLayer[], size: Size, total: number, out: string, o: { files: FxFiles; /** the whole Reel */ master?: Fx | null }): string[] {
+export function layerArgs(base: string, layers: ReadyLayer[], size: Size, total: number, out: string, o: { files: FxFiles; /** the whole Reel */ master?: Fx | null; /** more passes follow: nearly lossless */ draft?: boolean }): string[] {
   const args = ['-hide_banner', '-loglevel', 'error', '-y', '-i', base];
   const f: string[] = [];
   const { files, master } = o;
@@ -151,7 +164,7 @@ export function layerArgs(base: string, layers: ReadyLayer[], size: Size, total:
       const iw = even(w - 2 * bd);
       const ih = even(h - 2 * bd);
       const own = l.kind !== 'video'; // has see-through parts of its own
-      const fit = l.fit === 'contain' && !l.round ? `scale=${iw}:${ih}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba,pad=${iw}:${ih}:(ow-iw)/2:(oh-ih)/2:color=black@0` : `scale=${iw}:${ih}:force_original_aspect_ratio=increase,crop=${iw}:${ih}`;
+      const fit = l.fit === 'contain' && !l.round ? `scale=${iw}:${ih}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba,pad=${iw}:${ih}:(ow-iw)/2:(oh-ih)/2:color=black@0` : `scale=${iw}:${ih}:force_original_aspect_ratio=increase,crop=${iw}:${ih}${l.pan === undefined ? '' : `:(iw-ow)*${r3(l.pan)}:(ih-oh)/2`}`;
       f.push(`[${n}:v]fps=30,${l.mirror ? 'hflip,' : ''}${fit},setsar=1[i${n}]`);
       // the picture itself (colour, effects) and, apart from it, what is see-through
       const alphas: string[] = [];
@@ -203,7 +216,7 @@ export function layerArgs(base: string, layers: ReadyLayer[], size: Size, total:
   }
   f.push(`${v}format=yuv420p[vout]`);
   // several sounds at once must not clip
-  f.push(sounds.length > 1 ? `${sounds.join('')}amix=inputs=${sounds.length}:duration=first:normalize=0${soundChain(master, total)},alimiter=limit=0.95:level=0[aout]` : `[a0]anull${soundChain(master, total)}[aout]`);
-  args.push('-filter_complex', f.join(';'), '-map', '[vout]', '-map', '[aout]', '-t', String(r3(total)), ...FINAL, '-movflags', '+faststart', out);
+  f.push(sounds.length > 1 ? `${sounds.join('')}amix=inputs=${sounds.length}:duration=first:normalize=0${soundChain(master, total)},${LOUDEST}[aout]` : `[a0]anull${soundChain(master, total)},${LOUDEST}[aout]`);
+  args.push('-filter_complex', f.join(';'), '-map', '[vout]', '-map', '[aout]', '-t', String(r3(total)), ...(o.draft ? FINAL.map((a, i) => (FINAL[i - 1] === '-crf' ? '12' : FINAL[i - 1] === '-maxrate' ? '60M' : FINAL[i - 1] === '-bufsize' ? '120M' : a)) : FINAL), '-movflags', '+faststart', out);
   return args;
 }

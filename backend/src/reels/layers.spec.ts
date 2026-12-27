@@ -1,5 +1,5 @@
 import { FxFiles } from './pro-ffmpeg';
-import { ReadyLayer, layerArgs, placeLayers, readLayers, toReelTime } from './layers.util';
+import { passes, ReadyLayer, layerArgs, placeLayers, readLayers, toReelTime } from './layers.util';
 
 const you = (o: Partial<ReadyLayer> = {}): ReadyLayer => ({ kind: 'video', file: 'me.mp4', hasAudio: true, at: 2, len: 3, start: 1, volume: 1, box: { x: 0.6, y: 0.1, w: 0.3, h: 0.2 }, fit: 'cover', round: false, mirror: false, duck: true, ...o });
 
@@ -37,5 +37,13 @@ describe('layers over the Reel', () => {
     expect(layerArgs('r.mp4', [you({ kind: 'sound', duck: false })], { w: 1080, h: 1920 }, 10, 'o.mp4', { files: new FxFiles('.') }).join(' ')).not.toContain('overlay=');
     const g = layerArgs('r.mp4', [you({ kind: 'gif', file: 'g.webm', hasAudio: false })], { w: 1080, h: 1920 }, 10, 'o.mp4', { files: new FxFiles('.') });
     expect(g.slice(g.indexOf('libvpx-vp9') - 1, g.indexOf('libvpx-vp9') + 3)).toEqual(['-c:v', 'libvpx-vp9', '-stream_loop', '-1']);
+  });
+});
+describe('many layers', () => {
+  const l = (pic?: number) => ({ pic });
+  it('go on in several passes; the look of the Reel once, under the first text', () => {
+    expect(passes([l(), l(), l(1), l(2), l(3)], 2).map(p => [p.layers.length, p.master])).toEqual([[2, false], [2, true], [1, false]]);
+    expect(passes([l(), l(), l()], 2).map(p => p.master)).toEqual([false, true]);
+    expect(passes([], 2)).toEqual([{ layers: [], master: true }]);
   });
 });

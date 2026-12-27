@@ -10,7 +10,7 @@ const btn = 'flex items-center gap-1.5 rounded-md bg-slate-800 px-3 py-1.5 font-
 export interface Idea { idea: string; steps: EditStep[]; offers: MediaItem[] }
 /** Suggested changes to tick, then they're made. */
 export function StepPick({ idea, pieces, busy, onApply, onClose }: { idea: Idea; pieces: AiPiece[]; busy: boolean; onApply: (steps: EditStep[], keep: boolean) => void; onClose: () => void }) {
-  const [off, setOff] = useState<Set<number>>(() => new Set(idea.steps.flatMap((s, i) => (s.off ? [i] : []))));
+  const [off, setOff] = useState<Set<number>>(() => new Set(idea.steps.flatMap((s, i) => (s.off || s.do === 'music' ? [i] : []))));
   const [keep, setKeep] = useState(true);
   const name = (id?: string) => { const i = pieces.findIndex(p => p.id === id); return i < 0 ? 'that piece' : `${i + 1}. ${pieces[i].label}`; };
   return (

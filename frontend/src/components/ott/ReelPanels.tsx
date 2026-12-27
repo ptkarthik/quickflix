@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { Maximize2, Minimize2, Minus, PanelLeftOpen, X } from 'lucide-react';
 
 /** The Reel maker's panels: tools (left), stage (the preview), rows (the timeline). */
-export interface ReelView { tools: 'open' | 'min'; stage: 'open' | 'min'; big: null | 'tools' | 'stage' | 'rows'; full: boolean; /** sizes you dragged (pixels) */ stageW?: number; rowsH?: number }
+export interface ReelView { tools: 'open' | 'min'; stage: 'open' | 'min'; big: null | 'tools' | 'stage' | 'rows'; full: boolean; /** sizes you dragged (pixels) */ stageW?: number; rowsH?: number; /** the big preview beside the timeline */ sideW?: number }
 const KEY = 'reelView.v1';
 const START: ReelView = { tools: 'open', stage: 'open', big: null, full: false };
 

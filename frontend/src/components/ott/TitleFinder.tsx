@@ -2,7 +2,7 @@
 /* eslint-disable @next/next/no-img-element */
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Filter, Loader2, Plus, Search, X } from 'lucide-react';
-import { OttRelease, addDays, languageLabel, posterUrl, todayIst } from '@/lib/ott';
+import { OttRelease, addDays, fmtRange, languageLabel, posterUrl, todayIst } from '@/lib/ott';
 import { CinemaRelease } from '@/lib/cinema';
 import { RatingBy, WorldFacets, WorldTitle, awardLabel, langName as worldLangName, ratingLabel, worldApi } from '@/lib/world';
 import { PostItem, cinemaPostItem, worldPostItem } from '@/lib/postDomain';
@@ -15,7 +15,7 @@ const PAGE = 24;
  * Find titles for a post: starts inside what the post is about (its genre / language / list), best-rated first,
  * with search + filters (language, genre, years, rating, sort…). Untick "Only …" to search everything on the desk.
  */
-export function TitleFinder({ desk, templateId, windowFrom, windowTo, inPost, onAdd, ott = [], cinema = [], onlyApproved = false }: {
+export function TitleFinder({ desk, templateId, windowFrom, windowTo, inPost, onAdd, ott = [], cinema = [], onlyApproved = false, onRemove, wide = false, ready, sure }: {
   desk: Desk;
   templateId: string;
   windowFrom?: string | null;
@@ -26,13 +26,21 @@ export function TitleFinder({ desk, templateId, windowFrom, windowTo, inPost, on
   cinema?: CinemaRelease[];
   /** the classic builders post approved titles only */
   onlyApproved?: boolean;
+  /** a title that's on the post can be unticked here */
+  onRemove?: (id: string) => void;
+  /** starts with every title, not only the ones the post is about */
+  wide?: boolean;
+  /** the titles in your ready-made posts: the list starts with those */
+  ready?: Set<string>;
+  /** is it confirmed? (others are marked) */
+  sure?: (id: string) => boolean;
 }) {
   return desk === 'world'
-    ? <WorldFinder templateId={templateId} inPost={inPost} onAdd={onAdd} />
-    : <DeskFinder desk={desk} templateId={templateId} windowFrom={windowFrom} windowTo={windowTo} inPost={inPost} onAdd={onAdd} rows={desk === 'ott' ? ott : (cinema as unknown as OttRelease[])} onlyApproved={onlyApproved} />;
+    ? <WorldFinder templateId={templateId} inPost={inPost} onAdd={onAdd} onRemove={onRemove} wide={wide} />
+    : <DeskFinder desk={desk} templateId={templateId} windowFrom={windowFrom} windowTo={windowTo} inPost={inPost} onAdd={onAdd} rows={desk === 'ott' ? ott : (cinema as unknown as OttRelease[])} onlyApproved={onlyApproved} onRemove={onRemove} wide={wide} ready={ready} sure={sure} />;
 }
 
-function Row({ poster, title, sub, score, warn, added, onAdd }: { poster: string | null; title: string; sub: string; score?: string; warn?: string; added: boolean; onAdd: () => void }) {
+function Row({ poster, title, sub, score, warn, added, onAdd, onRemove }: { onRemove?: () => void; poster: string | null; title: string; sub: string; score?: string; warn?: string; added: boolean; onAdd: () => void }) {
   return (
     <li className={`flex items-center gap-2 rounded-md px-1.5 py-1 ${added ? 'bg-indigo-600/15' : 'hover:bg-slate-800/70'}`}>
       {poster ? <img src={posterUrl(poster, 'w342') || ''} alt="" className="h-12 w-8 shrink-0 rounded object-cover" /> : <span className="h-12 w-8 shrink-0 rounded bg-slate-800" />}
@@ -42,7 +50,7 @@ function Row({ poster, title, sub, score, warn, added, onAdd }: { poster: string
       </span>
       {score && <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">{score.startsWith('🍅') ? score : `⭐ ${score}`}</span>}
       {warn && <span className="shrink-0 rounded bg-amber-500/20 px-1 text-[9px] text-amber-300">{warn}</span>}
-      <button onClick={onAdd} disabled={added} title={added ? 'Already on the post' : 'Add to the post'}
+      <button onClick={added && onRemove ? onRemove : onAdd} disabled={added && !onRemove} aria-pressed={added} aria-label={`${added ? (onRemove ? 'Remove' : 'On the post') : 'Add'}: ${title}`} title={added ? (onRemove ? 'On the post: click to remove it' : 'Already on the post') : 'Add to the post'}
         className={`shrink-0 rounded-md px-2 py-1 text-[11px] font-semibold ${added ? 'text-emerald-300' : 'bg-indigo-600 text-white hover:bg-indigo-500'}`}>
         {added ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
       </button>
@@ -52,10 +60,10 @@ function Row({ poster, title, sub, score, warn, added, onAdd }: { poster: string
 
 // ───────────────────────── World: the whole database, server-side ─────────────────────────
 
-function WorldFinder({ templateId, inPost, onAdd }: { templateId: string; inPost: string[]; onAdd: (it: PostItem) => void }) {
+function WorldFinder({ templateId, inPost, onAdd, onRemove, wide }: { onRemove?: (id: string) => void; wide?: boolean; templateId: string; inPost: string[]; onAdd: (it: PostItem) => void }) {
   const scope = useMemo(() => worldScope(templateId), [templateId]);
   const baseKind = scope?.filter.kind || 'movie';
-  const [onlyScope, setOnlyScope] = useState(!!scope);
+  const [onlyScope, setOnlyScope] = useState(!!scope && !wide);
   const [kind, setKind] = useState<'movie' | 'tv'>(baseKind === 'tv' ? 'tv' : 'movie');
   const [q, setQ] = useState('');
   const [lang, setLang] = useState('');
@@ -160,7 +168,7 @@ function WorldFinder({ templateId, inPost, onAdd }: { templateId: string; inPost
           <Row key={t.id} poster={t.posterPath} title={`${t.title}${t.year ? ` (${t.year})` : ''}`}
             sub={[worldLangName(t.language || ''), (t.genres || '').split(',').slice(0, 3).join(', ')].filter(Boolean).join(' · ')}
             score={ratingLabel(t, (ratedBy || filter.ratedBy || 'auto') as RatingBy) || undefined} warn={t.status !== 'APPROVED' ? 'not approved' : (t.awards ? awardLabel(t) : undefined)}
-            added={inPost.includes(t.id)} onAdd={() => onAdd(worldPostItem(t))} />
+            added={inPost.includes(t.id)} onAdd={() => onAdd(worldPostItem(t))} onRemove={onRemove && (() => onRemove(t.id))} />
         ))}
         {res && res.items.length === 0 && <li className="px-2 py-3 text-xs text-slate-500">Nothing matches — loosen a filter{onlyScope && scope ? ` or untick “Only ${scope.label}”` : ''}.</li>}
       </ul>
@@ -174,12 +182,15 @@ function WorldFinder({ templateId, inPost, onAdd }: { templateId: string; inPost
 // ───────────────────────── OTT / Cinema: the desk's titles, in the browser ─────────────────────────
 
 type When = 'post' | 'any' | 'now' | 'soon';
-function DeskFinder({ desk, templateId, windowFrom, windowTo, inPost, onAdd, rows }: {
+function DeskFinder({ desk, templateId, windowFrom, windowTo, inPost, onAdd, rows, onRemove, wide, ready, sure }: {
+  onRemove?: (id: string) => void; wide?: boolean; ready?: Set<string>; sure?: (id: string) => boolean;
   desk: 'ott' | 'cinema'; templateId: string; windowFrom?: string | null; windowTo?: string | null; inPost: string[]; onAdd: (it: PostItem) => void; rows: OttRelease[]; onlyApproved?: boolean;
 }) {
   const today = todayIst();
   const scope = useMemo(() => deskScope<OttRelease>(desk, templateId, today), [desk, templateId, today]);
-  const [onlyScope, setOnlyScope] = useState(!!scope);
+  const [onlyScope, setOnlyScope] = useState(!!scope && (!wide || !!(windowFrom && windowTo)));
+  /** the picker's list: confirmed titles of the post's own days · of all ready-mades · everything on the desk */
+  const [from, setFrom] = useState<'days' | 'ready' | 'all'>(!wide ? 'all' : windowFrom && windowTo ? 'days' : ready?.size ? 'ready' : 'all');
   const [q, setQ] = useState('');
   const [lang, setLang] = useState('');
   const [genre, setGenre] = useState('');
@@ -192,7 +203,7 @@ function DeskFinder({ desk, templateId, windowFrom, windowTo, inPost, onAdd, row
   const [scores, setScores] = useState<ScoreMap>({});
 
   // ✅ Confirmed / 🟢 Corroborated / checked by you — never hidden ones (there is no review step any more)
-  const pool = useMemo(() => rows.filter(usable), [rows]);
+  const pool = useMemo(() => rows.filter(r => (wide ? r.status !== 'REJECTED' : usable(r))), [rows, wide]);
   useEffect(() => { fetchScores(pool).then(setScores, () => null); }, [pool]);
 
   const langs = useMemo(() => [...new Set(pool.map(r => r.language).filter(Boolean))] as string[], [pool]);
@@ -204,6 +215,7 @@ function DeskFinder({ desk, templateId, windowFrom, windowTo, inPost, onAdd, row
     const f = q.trim().toLowerCase();
     const out = pool.filter(r =>
       (!onlyScope || !scope || scope.test(r)) &&
+      (from === 'all' || inPost.includes(r.id) || ((from === 'days' || !ready || ready.has(r.id)) && (!sure || sure(r.id)))) &&
       (!f || r.title.toLowerCase().includes(f)) &&
       (!lang || r.language === lang) &&
       (!genre || (r.genres || '').includes(genre)) &&
@@ -221,12 +233,19 @@ function DeskFinder({ desk, templateId, windowFrom, windowTo, inPost, onAdd, row
           : sort === 'soonest' ? (a.releaseDate || '9999').localeCompare(b.releaseDate || '9999')
             : a.title.localeCompare(b.title));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pool, onlyScope, scope, q, lang, genre, platform, type, approvedOnly, when, sort, scores, windowFrom, windowTo, today]);
+  }, [pool, onlyScope, scope, from, ready, sure, inPost, q, lang, genre, platform, type, approvedOnly, when, sort, scores, windowFrom, windowTo, today]);
 
-  const reset = () => { setQ(''); setLang(''); setGenre(''); setPlatform(''); setType(''); setApprovedOnly(false); setWhen(windowFrom && windowTo ? 'post' : 'any'); setSort('rated'); setTake(PAGE); };
-  const date = (d: string | null) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short', year: '2-digit' }) : 'Date TBA');
+  const reset = () => { setQ(''); setLang(''); setGenre(''); setPlatform(''); setType(''); setApprovedOnly(false); setWhen(windowFrom && windowTo && (!wide || from === 'days') ? 'post' : 'any'); setSort('rated'); setTake(PAGE); };
+  const date = (d: string | null, live?: string) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short', year: '2-digit' }) : live === 'LIVE' ? 'Streaming now' : 'Date TBA');
   return (
     <div className="space-y-2">
+      {wide && (
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Where to choose from">
+          {([['days', windowFrom && windowTo ? `${fmtRange(windowFrom, windowTo)} · confirmed` : ''], ['ready', ready?.size ? 'All my ready-mades' : ''], ['all', desk === 'ott' ? 'All OTT titles' : 'All films']] as const).filter(x => x[1]).map(([v, l]) => (
+            <button key={v} onClick={() => { setFrom(v); setWhen(v === 'days' ? 'post' : 'any'); setOnlyScope(v === 'days' && !!scope); setTake(PAGE); }} aria-pressed={from === v} className={`rounded-md px-3 py-1.5 text-xs font-semibold ${from === v ? 'bg-pink-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}>{l}</button>
+          ))}
+        </div>
+      )}
       <Header scopeLabel={scope?.label} onlyScope={onlyScope} setOnlyScope={v => { setOnlyScope(v); setTake(PAGE); }} total={list.length} busy={false} />
       <SearchBox q={q} setQ={v => { setQ(v); setTake(PAGE); }} placeholder={desk === 'ott' ? 'Search OTT titles…' : 'Search films…'} />
       <div className="flex flex-wrap items-center gap-1.5">
@@ -252,13 +271,13 @@ function DeskFinder({ desk, templateId, windowFrom, windowTo, inPost, onAdd, row
           const sc = rate(r);
           return (
             <Row key={r.id} poster={r.posterPath} title={r.title}
-              sub={[languageLabel(r.language), desk === 'ott' ? r.platform || 'Platform TBA' : '', date(r.releaseDate), (r.genres || '').split(',').slice(0, 2).join(', ')].filter(Boolean).join(' · ')}
+              sub={[languageLabel(r.language), desk === 'ott' ? r.platform || 'Platform TBA' : '', date(r.releaseDate, 'liveStatus' in r ? (r.liveStatus as string) : undefined), (r.genres || '').split(',').slice(0, 2).join(', ')].filter(Boolean).join(' · ')}
               score={r.myRating != null ? `Mine ${r.myRating}/5` : sc?.score != null && sc.source ? `${sc.source} ${sc.score.toFixed(1)}` : undefined}
-              warn={r.trust === 'CONFLICT' ? 'conflict' : undefined}
-              added={inPost.includes(r.id)} onAdd={() => onAdd(desk === 'ott' ? (r as PostItem) : cinemaPostItem(r as unknown as CinemaRelease))} />
+              warn={r.trust === 'CONFLICT' ? 'conflict' : sure && !sure(r.id) ? 'not confirmed' : undefined}
+              added={inPost.includes(r.id)} onAdd={() => onAdd(desk === 'ott' ? (r as PostItem) : cinemaPostItem(r as unknown as CinemaRelease))} onRemove={onRemove && (() => onRemove(r.id))} />
           );
         })}
-        {list.length === 0 && <li className="px-2 py-3 text-xs text-slate-500">Nothing matches — loosen a filter{onlyScope && scope ? ` or untick “Only ${scope.label}”` : ''}.</li>}
+        {list.length === 0 && <li className="px-2 py-3 text-xs text-slate-500">Nothing matches — loosen a filter{wide && from !== 'all' ? `, or press “${desk === 'ott' ? 'All OTT titles' : 'All films'}”` : ''}{onlyScope && scope ? ` or untick “Only ${scope.label}”` : ''}.</li>}
       </ul>
       {list.length > take && <button onClick={() => setTake(t => t + PAGE)} className="w-full rounded-md bg-slate-800 py-1.5 text-xs hover:bg-slate-700">Show more ({list.length - take} left)</button>}
     </div>

@@ -13,6 +13,7 @@ import { lutFile } from './lut.util';
 import { editPrompt, readAsk, readSteps } from './pro-ai.util';
 import { soundChain } from './pro-ffmpeg';
 import { FaceService } from '../library/face.service';
+import { smoothFollow } from '../library/face.util';
 import { FilmTrailersService } from './film-trailers.service';
 import { SPEAK_VOICES, geminiSpeak, windowsSpeak } from './speak.util';
 
@@ -61,7 +62,10 @@ export class ProController {
     if (!m || !FFMPEG) throw new BadRequestException('That video is gone.');
     const start = Math.max(0, Number(b?.start) || 0);
     const len = Math.min(120, Math.max(0.5, (Number(b?.end) || start + 10) - start));
-    return { points: await this.faces.follow(FFMPEG, m.path, start, len), wide: !!m.size && m.size.w > m.size.h, size: m.size || null };
+    const raw = await this.faces.seen(FFMPEG, m.path, start, len);
+    const xs = raw.flatMap(r => (r[1] === null ? [] : [r[1]])).sort((a, b) => a - b);
+    // `face`: where it mostly is, only when there is one for at least half of the time
+    return { points: smoothFollow(raw), face: xs.length >= raw.length / 2 && xs.length ? xs[Math.floor(xs.length / 2)] : null, wide: !!m.size && m.size.w > m.size.h, size: m.size || null };
   }
 
   /**

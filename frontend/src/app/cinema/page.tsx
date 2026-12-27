@@ -3,6 +3,8 @@ import { MoodStrip } from '@/components/moods/MoodStrip';
 import React, { useEffect, useState } from 'react';
 import { CalendarClock, Clapperboard, Film, ImagePlus, Library, Loader2, Plus, RefreshCw } from 'lucide-react';
 import { LANGUAGES, OttRelease, TRUST_STYLE, Trust, addDays, ottApi, confirmUnverified, fmtDate, fmtRange, isVerified, isVisible, languageLabel, todayIst, weekStart } from '@/lib/ott';
+import { CheckAll, CheckSummary } from '@/components/ott/CheckButton';
+import { okToPost, useChecks } from '@/lib/titleCheck';
 import { PosterGrid, ViewToggle, useDeskView, type GridItem } from '@/components/ott/PosterGrid';
 import { CinemaRelease, NOW_IN_CINEMAS_DAYS, cinemaApi, cinemaBucket } from '@/lib/cinema';
 import { CinemaRow } from '@/components/cinema/CinemaRow';
@@ -99,7 +101,7 @@ export default function CinemaDeskPage() {
   /** Post: verified films go straight to the editor; others ask "have you checked it?" once, then count as checked. */
   const makePost = async (id: string) => {
     const r = rows.find(x => x.id === id);
-    if (!r) return;
+    if (!r || !okToPost('cinema', id, r.status === 'APPROVED')) return;
     if (!isVerified(r)) {
       if (!confirmUnverified(r)) return;
       replace(await cinemaApi.update(id, { status: 'APPROVED' }));
@@ -122,7 +124,9 @@ export default function CinemaDeskPage() {
   const tabBase = visibleAll.filter(inTab).filter(langOk);
   const trustOk = (r: CinemaRelease, t: TrustPick = trustPick) =>
     t === 'ALL' ? true : t === 'VERIFIED' ? isVerified(r) : t === 'CHECKED' ? r.status === 'APPROVED' : r.trust === t;
-  const shown = tabBase.filter(r => scope.match(r.id, r.title) && trustOk(r));
+  const checks = useChecks('cinema');
+  const filtered = tabBase.filter(r => scope.match(r.id, r.title) && trustOk(r));
+  const shown = filtered.filter(r => checks.match(r.id));
   const list = tab === 'upcoming' ? [...shown].sort(byDate) : [...shown].sort((a, b) => -byDate(a, b));
   const postPool = visibleAll.filter(isVerified);
   const stage = tab === 'upcoming' ? 'upcoming' : 'released';
@@ -193,16 +197,20 @@ export default function CinemaDeskPage() {
   return (
     <div className="flex flex-col h-full">
       <header className="p-6 pb-0 border-b border-slate-800 bg-[#0a0a0c] sticky top-0 z-10">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 mb-4">
           <div>
             <h1 className="text-3xl font-bold text-white">Cinema Desk</h1>
             <p className="text-sm text-slate-400">India theatrical releases from TMDB, Wikipedia film lists, official production-house channels and news — each with how sure we are: ✅ Confirmed · 🟢 Corroborated · 🟡 Reported · 🔴 Conflict. Hide anything wrong.</p>
           </div>
-          <button onClick={collect} disabled={collecting} className="flex items-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-60 px-4 py-2 text-sm font-semibold whitespace-nowrap">
-            {collecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-            {collecting ? 'Collecting & verifying… (~1–2 min)' : 'Collect & re-verify'}
-          </button>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <CheckAll desk="cinema" checks={checks} items={shown.map(r => ({ id: r.id, date: r.releaseDate }))} />
+            <button onClick={collect} disabled={collecting} className="flex items-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-60 px-4 py-2 text-sm font-semibold whitespace-nowrap">
+              {collecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+              {collecting ? 'Collecting & verifying… (~1–2 min)' : 'Collect & re-verify'}
+            </button>
+          </div>
         </div>
+        <CheckSummary checks={checks} ids={filtered.map(r => r.id)} />
         {msg && <div className="mb-3 text-xs text-slate-300 bg-slate-900 border border-slate-800 rounded-md px-3 py-2">{msg}</div>}
         <nav className="flex gap-1 overflow-x-auto">
           {tabs.map(t => (

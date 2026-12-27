@@ -141,3 +141,22 @@ export function translatePhrases(caption: string, lang: string): { caption: stri
   });
   return { caption: out.join('\n'), changed };
 }
+
+/** The caption without these films: their lines (and the notes under them) go, numbered lists count on. */
+export function captionWithout(caption: string, titles: string[]): string {
+  if (!titles.length) return caption;
+  const head = /^(🎬|•|\d+\.) (.+)$/u;
+  const theirs = (row: string) => titles.some(t => row.startsWith(t) && /^($| \(| —| ·)/.test(row.slice(t.length)));
+  const out: string[] = [];
+  let dropping = false, n = 0;
+  for (const l of caption.split('\n')) {
+    const m = head.exec(l);
+    if (m) {
+      if (m[1] === '1.') n = 0;
+      dropping = theirs(m[2]);
+      if (!dropping) out.push(/^\d/.test(m[1]) ? `${++n}. ${m[2]}` : l);
+    } else if (dropping && /^(\s+\S|📖|💬)/u.test(l)) continue;
+    else { dropping = false; if (l !== '' || out[out.length - 1] !== '') out.push(l); }
+  }
+  return out.join('\n');
+}

@@ -20,7 +20,7 @@ import { probeFromStderr } from './trailer-reel.util';
 import { HOOK_PROMPT, STORY_PROMPT, readHookCtx, readHookFilms, readHooks, readStory } from './hooks.util';
 import { CAPTION_LANGUAGES, CAPTION_PROMPT, mergeCaption, readLines, splitCaption } from './caption.util';
 import { Upload, placeUpload } from './upload.util';
-import { layerArgs, pictureExt, placeLayers, readLayers, seqFrames, type ReadyLayer } from './layers.util';
+import { layerArgs, passes, pictureExt, placeLayers, readLayers, seqFrames, type ReadyLayer } from './layers.util';
 import { filmFromFile } from './media.util';
 import { Make, Stop, firstThatWorks, fpsOf, inParallel, sideBySide, versions } from './encode.util';
 
@@ -32,7 +32,8 @@ const readFollow = (v: unknown, start: number): Array<[number, number]> | undefi
   const p = (Array.isArray(v) ? v : []).slice(0, 400).filter((x): x is [number, number] => Array.isArray(x) && Number.isFinite(x[0]) && Number.isFinite(x[1])).map(([t, x]): [number, number] => [Math.max(0, t - start), Math.min(1, Math.max(0, x))]);
   return p.length ? p : undefined;
 };
-const MAX_SECONDS = 90;
+/** a Reel up to 90 s; a wide video (YouTube) up to 5 minutes */
+const mostSeconds = (s: { w: number; h: number }) => (s.w > s.h ? 300 : 90);
 /** trailers you add and your own videos stay here until you remove them (never in git) */
 const SAVED = path.join(process.cwd(), 'data', 'library', 'trailers');
 /** pieces copied for one Reel (from a cut, from the phone) are cleared after this long */
@@ -147,7 +148,7 @@ export class FilmTrailersService {
 
   private sweep() {
     const now = Date.now();
-    for (const [k, s] of this.store) if (now - s.created > (s.keep === 'trailer' ? Infinity : s.keep ? (s.origin ? COPY_MS : Infinity) : KEEP_MS)) { fs.rm(s.dir, { recursive: true, force: true }, () => null); this.store.delete(k); }
+    for (const [k, s] of this.store) if (now - s.created > (s.keep === 'trailer' ? Infinity : s.keep ? (s.origin && !s.origin.startsWith('clean:') ? COPY_MS : Infinity) : KEEP_MS)) { fs.rm(s.dir, { recursive: true, force: true }, () => null); this.store.delete(k); }
   }
 
   /** `cwd` = the work folder: colour tables are found there, and a very long filter goes into a file (Windows allows 32 000 letters) */
@@ -789,7 +790,7 @@ export class FilmTrailersService {
     const joins = finaleJoins(segs, planJoins(segs, style, o.cleanCuts !== false)).map((j, i): Join => segs[i].after || j);
     const master = readFx(o.master);
     const seconds = multiSeconds(segs.map(s => s.len), joins);
-    if (seconds > MAX_SECONDS) throw new BadRequestException(`That’s ${Math.round(seconds)} s — Reels posted from here can be up to ${MAX_SECONDS} s. Use fewer or shorter shots.`);
+    if (seconds > mostSeconds(size)) throw new BadRequestException(size.w > size.h ? `That’s ${Math.round(seconds)} s: a wide video can be up to 5 minutes here. Use fewer or shorter pieces.` : `That’s ${Math.round(seconds)} s: a Reel can be up to 90 s. Use fewer or shorter shots, or pick Wide 16:9, which can be 5 minutes.`);
 
     // what lies on top (your video, GIFs, texts, sounds): files looked up now, so a missing one is said before the work starts
     const layers: ReadyLayer[] = [];
@@ -896,7 +897,17 @@ export class FilmTrailersService {
         final = path.join(dir, 'with-layers.mp4');
         // texts last (over the Reel's look), everything else in your order
         const order = [...placed.filter(l => l.pic === undefined || l.under), ...placed.filter(l => l.pic !== undefined && !l.under)];
-        await this.ffmpeg(layerArgs(out, order, size, reelSeconds, final, { files: fxFiles, master }), Math.max(300000, reelSeconds * 30000), 'Adding what lies on top', dir, make);
+        const list = passes(order);
+        let from = out;
+        for (const [i, p] of list.entries()) {
+          const to = i === list.length - 1 ? final : path.join(dir, `pass${i}.mp4`);
+          if (list.length > 1) step(`Adding what lies on top (${i + 1} of ${list.length})`);
+          // the bar along the edge runs over everything: with the last pass
+          const look = p.master && master ? (list.length > 1 && i < list.length - 1 ? { ...master, progress: undefined } : master) : i === list.length - 1 && master?.progress ? { progress: master.progress } : null;
+          await this.ffmpeg(layerArgs(from, p.layers, size, reelSeconds, to, { files: fxFiles, master: look, draft: i < list.length - 1 }), Math.max(300000, reelSeconds * 30000), 'Adding what lies on top', dir, make);
+          if (from !== out) fs.rmSync(from, { force: true });
+          from = to;
+        }
       }
       const mp4 = fs.readFileSync(final);
       if (credits.size) credit = [...new Set([credit, ...credits])].filter(Boolean).join('\n');

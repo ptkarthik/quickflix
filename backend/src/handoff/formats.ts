@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const FFMPEG: string | null = (() => { try { return require('ffmpeg-static'); } catch { return null; } })();
+export const FFMPEG: string | null = (() => { try { return require('ffmpeg-static'); } catch { return null; } })();
 const DIR = path.join(process.cwd(), 'data', 'handoff-formats');
 const KEEP_MS = 24 * 3600 * 1000;
 

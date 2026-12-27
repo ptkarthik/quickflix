@@ -103,6 +103,7 @@ export interface TmdbSearchResult {
 export const PLATFORMS = [
   'Netflix', 'Prime Video', 'JioHotstar', 'SonyLIV', 'ZEE5', 'Aha', 'Sun NXT', 'ManoramaMAX',
   'ETV Win', 'Apple TV+', 'Lionsgate Play', 'Hoichoi', 'Amazon MX Player', 'Chaupal', 'Simply South',
+  'Saina Play', 'MUBI', 'KableOne', 'AAO NXT', 'Ultra Jhakaas', 'Ultra Play', 'Klikk', 'Addatimes', 'Tentkotta', 'Discovery+', 'Crunchyroll', 'Eros Now', 'EPIC ON', 'Hungama Play', 'ShemarooMe', 'Planet Marathi',
 ];
 
 export const LANGUAGES: Array<{ code: string; label: string; tag: string }> = [
@@ -231,7 +232,7 @@ const listEnding = (cta: string | undefined, ai: AiCaptionCopy | null | undefine
 
 export function weeklyCaption(items: OttRelease[], from: string, to: string, handle: string, extraTags: string, ai?: AiCaptionCopy | null, cta?: string) {
   const lines = items.map(r => {
-    const bits = [r.platform || 'Platform TBA', fmtDate(r.releaseDate, { day: 'numeric', month: 'short' })];
+    const bits = [r.platform || 'Platform TBA', !r.releaseDate && r.liveStatus === 'LIVE' ? 'streaming now' : fmtDate(r.releaseDate, { day: 'numeric', month: 'short' })];
     const lang = languageLabel(r.language);
     const teaser = ai?.teasers[r.id];
     return `🎬 ${displayTitle(r)}${lang ? ` (${lang})` : ''} — ${bits.join(' • ')}${teaser ? `\n   ${teaser}` : ''}`;

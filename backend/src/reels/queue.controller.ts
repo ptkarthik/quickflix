@@ -13,7 +13,7 @@ export class QueueController {
 
   /** POST /reel-queue (multipart): what /reels/film-trailers/render takes, plus cover, end, bookend (JSON), title, caption. */
   @Post()
-  @UseInterceptors(FileFieldsInterceptor([{ name: 'cards', maxCount: 40 }, { name: 'audio', maxCount: 1 }, { name: 'overlay', maxCount: 1 }, { name: 'pics', maxCount: 160 }, { name: 'cover', maxCount: 1 }, { name: 'end', maxCount: 1 }], { limits: { fileSize: 30 * 1024 * 1024 } }))
+  @UseInterceptors(FileFieldsInterceptor([{ name: 'cards', maxCount: 40 }, { name: 'audio', maxCount: 1 }, { name: 'overlay', maxCount: 1 }, { name: 'pics', maxCount: 1500 }, { name: 'cover', maxCount: 1 }, { name: 'end', maxCount: 1 }], { limits: { fileSize: 30 * 1024 * 1024 } }))
   add(@UploadedFiles() f: Record<string, Express.Multer.File[] | undefined>, @Body() b: Record<string, string>) {
     const a = f?.audio?.[0];
     return this.queue.add({

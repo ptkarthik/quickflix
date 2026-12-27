@@ -5,6 +5,8 @@ import { CalendarClock, Clapperboard, Film, ImagePlus, Layers, Library, Loader2,
 import { CinemaRelease, cinemaApi } from '@/lib/cinema';
 import { STAGE_COPY } from '@/lib/ottStage';
 import { OttRelease, RECENT_DAYS, TRUST_STYLE, Trust, addDays, confirmUnverified, displayTitle, fmtDate, fmtRange, isRecentlyOnOtt, isVerified, isVisible, languageLabel, ottApi, todayIst, weekStart } from '@/lib/ott';
+import { CheckAll, CheckSummary } from '@/components/ott/CheckButton';
+import { okToPost, useChecks } from '@/lib/titleCheck';
 import { PosterGrid, ViewToggle, useDeskView, type GridItem } from '@/components/ott/PosterGrid';
 import { ManualAddForm, ReleaseCard } from '@/components/ott/ReleaseCard';
 import { PostBuilder } from '@/components/ott/PostBuilder';
@@ -78,8 +80,18 @@ export default function OttDeskPage() {
     return fetchRows();
   };
 
+  /** the date moves on while the page is open, and titles collected meanwhile come in when you're back on it */
+  const [today, setToday] = useState(todayIst);
   useEffect(() => {
     fetchRows();
+    let at = Date.now();
+    const look = () => {
+      setToday(todayIst());
+      if (document.visibilityState === 'visible' && Date.now() - at > 10 * 60000) { at = Date.now(); fetchRows(); }
+    };
+    const t = setInterval(look, 60000);
+    document.addEventListener('visibilitychange', look);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', look); };
   }, []);
 
   const replace = (r: OttRelease) => setRows(rs => rs.map(x => (x.id === r.id ? r : x)));
@@ -88,7 +100,7 @@ export default function OttDeskPage() {
   /** Post: verified titles go straight to the editor; others ask "have you checked it?" once, then count as checked. */
   const makePost = async (id: string) => {
     const r = rows.find(x => x.id === id);
-    if (!r) return;
+    if (!r || !okToPost('ott', id, r.status === 'APPROVED')) return;
     if (!isVerified(r)) {
       if (!confirmUnverified(r)) return;
       replace(await ottApi.update(id, { status: 'APPROVED' }));
@@ -101,19 +113,22 @@ export default function OttDeskPage() {
     setSection('posts');
   };
 
-  const today = todayIst();
   // one India-OTT label load + filter for the whole desk
   const scope = useOttScope('ott', rows.filter(r => isVisible(r) || showHidden).map(r => r.id));
   const visibleAny = rows.filter(isVisible);
   const visibleAll = visibleAny.filter(kindOk);
   const hidden = rows.filter(r => !isVisible(r) && kindOk(r));
-  const isUpcoming = (r: OttRelease) => !isRecentlyOnOtt(r, today) && (!r.releaseDate || r.releaseDate > today || (r.releaseDate === today && r.liveStatus !== 'LIVE'));
-  const inTab = (r: OttRelease) => (tab === 'upcoming' ? isUpcoming(r) : tab === 'recent' ? isRecentlyOnOtt(r, today) : true);
+  const isUpcoming = (r: OttRelease) => !isRecentlyOnOtt(r, today) && ((!r.releaseDate && r.liveStatus !== 'LIVE') || (r.releaseDate || '') > today || (r.releaseDate === today && r.liveStatus !== 'LIVE'));
+  /** out today: on both tabs — first on Upcoming, and on Recently on OTT */
+  const outToday = (r: OttRelease) => r.releaseDate?.slice(0, 10) === today;
+  const inTab = (r: OttRelease) => (tab === 'upcoming' ? isUpcoming(r) || outToday(r) : tab === 'recent' ? isRecentlyOnOtt(r, today) : true);
   const tabBase = visibleAll.filter(inTab);
   const trustOk = (r: OttRelease, t: TrustPick = trustPick) =>
     t === 'ALL' ? true : t === 'VERIFIED' ? isVerified(r) : t === 'CHECKED' ? r.status === 'APPROVED' : r.trust === t;
-  const shown = tabBase.filter(r => scope.match(r.id, displayTitle(r)) && trustOk(r));
-  const upcoming = shown.filter(isUpcoming).sort(byDateAsc);
+  const checks = useChecks('ott');
+  const filtered = tabBase.filter(r => scope.match(r.id, displayTitle(r)) && trustOk(r));
+  const shown = filtered.filter(r => checks.match(r.id));
+  const upcoming = shown.filter(r => isUpcoming(r) || outToday(r)).sort(byDateAsc);
   const recent = shown.filter(r => isRecentlyOnOtt(r, today)).sort((a, b) => (b.releaseDate || '').localeCompare(a.releaseDate || ''));
   const everything = [...shown].sort((a, b) => (b.releaseDate || '0000').localeCompare(a.releaseDate || '0000'));
   const list = tab === 'upcoming' ? upcoming : tab === 'recent' ? recent : everything;
@@ -124,23 +139,24 @@ export default function OttDeskPage() {
   const showPosts = tab !== 'all' && section === 'posts';
 
   const toGrid = (r: OttRelease): GridItem => ({
-    id: r.id, title: displayTitle(r), poster: r.posterPath, status: r.status as GridItem['status'], trust: r.trust, rating: r.myRating,
-    line: [r.releaseDate ? fmtDate(r.releaseDate, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Date TBA', r.platform ? null : 'Platform TBA', languageLabel(r.language), r.dubs?.length ? `also in ${r.dubs.map(l => languageLabel(l)).join(', ')}` : null].filter(Boolean).join(' · '),
+    id: r.id, title: displayTitle(r), poster: r.posterPath, status: r.status as GridItem['status'], trust: r.trust, rating: r.myRating, date: r.releaseDate,
+    line: [r.releaseDate ? fmtDate(r.releaseDate, { day: 'numeric', month: 'short', year: 'numeric' }) : r.liveStatus === 'LIVE' ? 'Streaming now' : 'Date TBA', r.platform ? null : 'Platform TBA', languageLabel(r.language), r.dubs?.length ? `also in ${r.dubs.map(l => languageLabel(l)).join(', ')}` : null].filter(Boolean).join(' · '),
     // the news platform: "Coming … · Netflix" for an upcoming date, "Reported: …" once the date has passed (until JustWatch India lists it)
-    reported: r.platform ? (r.releaseDate && r.releaseDate.slice(0, 10) > todayIst() ? `⏳ ${r.platform} · ${fmtDate(r.releaseDate, { day: 'numeric', month: 'short' })}` : `Reported: ${r.platform}`) : null,
+    reported: r.platform ? (r.releaseDate && r.releaseDate.slice(0, 10) > todayIst() ? `⏳ ${r.platform} · ${fmtDate(r.releaseDate, { day: 'numeric', month: 'short' })}` : outToday(r) ? `🔔 ${r.platform} · today` : `Reported: ${r.platform}`) : null,
   });
   const gridStatus = async (id: string, status: 'APPROVED' | 'REJECTED' | 'PENDING') => { replace(await ottApi.update(id, { status })); };
+  const setDate = async (id: string, releaseDate: string) => { replace(await ottApi.update(id, { releaseDate })); };
   const card = (r: OttRelease) => <ReleaseCard key={r.id + r.updatedAt} release={r} onChanged={replace} onRemoved={removeRow} onMakePost={() => makePost(r.id)} />;
   const grid = (items: OttRelease[]) => (
-    <PosterGrid ottDomain="ott" items={items.map(toGrid)} onStatus={gridStatus} onPost={makePost}
+    <PosterGrid ottDomain="ott" items={items.map(toGrid)} onStatus={gridStatus} onPost={makePost} onSetDate={setDate}
       detail={id => { const r = rows.find(x => x.id === id); return r ? card(r) : null; }} />
   );
   const renderItems = (items: OttRelease[]) => (view === 'grid' ? grid(items) : <div className="space-y-3">{items.map(card)}</div>);
   /** the titles of this tab: by week (Upcoming) or one list */
   const renderTab = (items: OttRelease[]) => (tab === 'upcoming'
-    ? groupByWeek(items).map(([week, xs]) => (
+    ? [...(items.some(outToday) ? [['today', items.filter(outToday)] as [string, OttRelease[]]] : []), ...groupByWeek(items.filter(r => !outToday(r)))].map(([week, xs]) => (
         <section key={week} className="space-y-3">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-slate-400">{weekLabel(week, today)} <span className="text-slate-600">({xs.length})</span></h2>
+          <h2 className={`text-sm font-bold uppercase tracking-wider ${week === 'today' ? 'text-pink-300' : 'text-slate-400'}`}>{week === 'today' ? `🔔 Out today • ${fmtDate(today, { weekday: 'short', day: 'numeric', month: 'short' })}` : weekLabel(week, today)} <span className="text-slate-600">({xs.length})</span></h2>
           {renderItems(xs)}
         </section>
       ))
@@ -177,7 +193,7 @@ export default function OttDeskPage() {
   };
 
   const tabs: Array<{ key: Tab; label: string; icon: React.ComponentType<{ className?: string }>; count?: number }> = [
-    { key: 'upcoming', label: 'Upcoming on OTT', icon: CalendarClock, count: visibleAll.filter(isUpcoming).length },
+    { key: 'upcoming', label: 'Upcoming on OTT', icon: CalendarClock, count: visibleAll.filter(r => isUpcoming(r) || outToday(r)).length },
     { key: 'recent', label: 'Recently on OTT', icon: MonitorPlay, count: visibleAll.filter(r => isRecentlyOnOtt(r, today)).length },
     { key: 'all', label: 'All titles', icon: Library, count: visibleAll.length },
   ];
@@ -194,18 +210,22 @@ export default function OttDeskPage() {
   return (
     <div className="flex flex-col h-full">
       <header className="p-6 pb-0 border-b border-slate-800 bg-[#0a0a0c] sticky top-0 z-10">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 mb-4">
           <div>
             <h1 className="text-3xl font-bold text-white">OTT Desk</h1>
             <p className="text-sm text-slate-400">
               Everything collected shows up here with how sure we are: ✅ Confirmed · 🟢 Corroborated · 🟡 Reported (one source) · 🔴 Conflict. Hide anything wrong with the eye button.
             </p>
           </div>
-          <button onClick={collect} disabled={collecting} className="flex items-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-60 px-4 py-2 text-sm font-semibold">
-            {collecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-            {collecting ? 'Collecting & verifying… (~1 min)' : 'Collect & re-verify'}
-          </button>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <CheckAll desk="ott" checks={checks} items={shown.map(r => ({ id: r.id, date: r.releaseDate }))} />
+            <button onClick={collect} disabled={collecting} className="flex items-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-60 px-4 py-2 text-sm font-semibold">
+              {collecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+              {collecting ? 'Collecting & verifying… (~1 min)' : 'Collect & re-verify'}
+            </button>
+          </div>
         </div>
+        <CheckSummary checks={checks} ids={filtered.map(r => r.id)} />
         {collectMsg && <div className="mb-3 text-xs text-slate-300 bg-slate-900 border border-slate-800 rounded-md px-3 py-2">{collectMsg}</div>}
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <div className="flex rounded-lg border border-slate-700 bg-slate-900 p-1 text-sm">

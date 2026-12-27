@@ -61,7 +61,7 @@ function PostCanvas({
     width: '100%', height: '100%', objectFit: 'cover', objectPosition: `${adjust.x}% ${adjust.y}%`,
     transform: `scale(${adjust.zoom})`, transformOrigin: `${adjust.x}% ${adjust.y}%`, filter,
   };
-  const when = release.releaseDate ? fmtDate(release.releaseDate, { weekday: 'short', day: 'numeric', month: 'short' }) : 'Date TBA';
+  const when = release.releaseDate ? fmtDate(release.releaseDate, { weekday: 'short', day: 'numeric', month: 'short' }) : release.liveStatus === 'LIVE' ? 'Now streaming' : 'Date TBA';
   const cinema = !!release.cinema;
   const world = release.world;
   // World: the year is part of the details line and the score is a rating chip — each can be removed on its own

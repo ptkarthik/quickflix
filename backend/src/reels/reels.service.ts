@@ -342,7 +342,7 @@ export class ReelsService {
         duration: info.duration, hasAudio: info.hasAudio,
       };
       const t = bookendTiming(plan);
-      if (t.total > MAX_SECONDS + 15) throw new BadRequestException(`That would be ${Math.round(t.total)} s — too long for a Reel.`);
+      if (t.total > (sizeOf(o.shape).w > sizeOf(o.shape).h ? 300 : MAX_SECONDS) + 15) throw new BadRequestException(`That would be ${Math.round(t.total)} s — too long for a Reel.`);
       const out = path.join(dir, 'out.mp4');
       const size = sizeOf(o.shape);
       await this.run(bookendArgs(reel, plan, out, size), Math.max(180000, t.total * 10000), { size, fps: fpsOf(o.fps) });

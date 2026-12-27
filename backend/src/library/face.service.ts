@@ -90,12 +90,54 @@ export class FaceService {
     return { tracks, people };
   }
 
+  /** All faces at twelve moments of a video, as fractions of the picture. */
+  async spots(ffmpeg: string, file: string, secs: number, size: { w: number; h: number }): Promise<Array<Array<{ x: number; y: number; w: number; h: number }>>> {
+    const e = await this.load();
+    const k = FRAME / Math.max(size.w, size.h), fw = size.w * k, fh = size.h * k;
+    const shot = async (t: number) => {
+      const p = spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-ss', t.toFixed(2), '-i', file, '-frames:v', '1', '-vf', `scale=${FRAME}:${FRAME}:force_original_aspect_ratio=decrease,pad=${FRAME}:${FRAME}:0:0`, '-pix_fmt', 'bgr24', '-f', 'rawvideo', 'pipe:1'], { windowsHide: true });
+      const out: Buffer[] = [];
+      p.stdout.on('data', (d: Buffer) => out.push(d));
+      await new Promise(r => { p.on('close', r); p.on('error', r); });
+      return Buffer.concat(out);
+    };
+    const times = Array.from({ length: 12 }, (_, i) => ((i + 0.5) * secs) / 12);
+    const list: Array<Array<{ x: number; y: number; w: number; h: number }>> = [];
+    for (let i = 0; i < times.length; i += 4) for (const b of await Promise.all(times.slice(i, i + 4).map(shot))) if (b.length >= FRAME * FRAME * 3) list.push((await this.look(e, b)).map(({ face: f }) => ({ x: f.x / fw, y: f.y / fh, w: f.w / fw, h: f.h / fh })));
+    return list;
+  }
+
+  /** The skin of the biggest face at one moment (0–1 colours), or nothing. Only when the face finder is already on this computer. */
+  async skin(ffmpeg: string, file: string, t: number): Promise<Array<[number, number, number]>> {
+    if (![FINDER, MATCHER].every(m => fs.existsSync(path.join(MODELS, m.file)))) return [];
+    const e = await this.load();
+    const p = spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-ss', t.toFixed(2), '-i', file, '-frames:v', '1', '-vf', `scale=${FRAME}:${FRAME}:force_original_aspect_ratio=decrease,pad=${FRAME}:${FRAME}:0:0`, '-pix_fmt', 'bgr24', '-f', 'rawvideo', 'pipe:1'], { windowsHide: true });
+    const out: Buffer[] = [];
+    p.stdout.on('data', (d: Buffer) => out.push(d));
+    await new Promise(r => { p.on('close', r); p.on('error', r); });
+    const frame = Buffer.concat(out);
+    if (frame.length < FRAME * FRAME * 3) return [];
+    const face = (await this.look(e, frame)).map(x => x.face).sort((a, b) => b.w * b.h - a.w * a.h)[0];
+    if (!face) return [];
+    const px: Array<[number, number, number]> = [];
+    // forehead to mouth, without hair and background
+    for (let a = 0.25; a <= 0.75; a += 0.05) for (let b = 0.25; b <= 0.65; b += 0.05) {
+      const x = Math.round(face.x + face.w * a), y = Math.round(face.y + face.h * b);
+      if (x < 0 || y < 0 || x >= FRAME || y >= FRAME) continue;
+      const i = (y * FRAME + x) * 3;
+      px.push([frame[i + 2] / 255, frame[i + 1] / 255, frame[i] / 255]);
+    }
+    return px;
+  }
+
   /**
    * Where the main face is in a part of a video, a few times a second: [seconds into the part, middle of the face as a
    * fraction of the picture's width]. Used to make a wide video portrait while keeping the person in the frame.
    * No face for a while: the last place is kept. Smoothed, so the frame glides instead of jumping.
    */
-  async follow(ffmpeg: string, file: string, start: number, len: number): Promise<Array<[number, number]>> {
+  async follow(ffmpeg: string, file: string, start: number, len: number): Promise<Array<[number, number]>> { return smoothFollow(await this.seen(ffmpeg, file, start, len)); }
+  /** the same, as it was seen: null where there is no face */
+  async seen(ffmpeg: string, file: string, start: number, len: number): Promise<Array<[number, number | null]>> {
     const e = await this.load();
     const fps = 4;
     const size = FRAME * FRAME * 3;
@@ -133,7 +175,7 @@ export class FaceService {
         }
       }
     } finally { p.kill(); }
-    return smoothFollow(raw);
+    return raw;
   }
 
   private async look(e: Engine, frame: Uint8Array): Promise<Array<{ face: Face; vec: number[] }>> {
