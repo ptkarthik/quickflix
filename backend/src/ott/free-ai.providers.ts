@@ -20,6 +20,8 @@ export interface FreeProvider {
   discover?: boolean;
   /** read the provider's model list and keep the chat models matching these, best first (NVIDIA's line-up changes monthly) */
   prefer?: RegExp[];
+  /** extra request settings for one model */
+  extra?: (model: string) => Record<string, unknown>;
   /** the longest prompt it takes (characters) — longer prompts skip it */
   maxChars: number;
   /** the most it writes back */
@@ -38,8 +40,10 @@ export const FREE_PROVIDERS: FreeProvider[] = [
     id: 'nvidia', name: 'NVIDIA NIM', signup: 'https://build.nvidia.com', env: ['NVIDIA_API_KEY'],
     base: () => 'https://integrate.api.nvidia.com/v1', maxChars: 300_000, maxOut: 8192,
     // seen on build.nvidia.com in Nov 2026: Kimi K3.1 Pro (1M context), Mistral Large 4, MiniMax M3.1 Flash — all free endpoints
-    prefer: [/kimi-k3/, /mistral-large-4|mistral-large/, /deepseek-v3|deepseek-r/, /nemotron.*(ultra|super)/, /minimax-m3/, /qwen3/, /gpt-oss-120b/, /llama-3\.3-70b|llama-4/],
-    models: ['moonshotai/kimi-k3.1-pro', 'mistralai/mistral-large-4', 'minimaxai/minimax-m3.1-flash', 'deepseek-ai/deepseek-v3.1', 'openai/gpt-oss-120b', 'meta/llama-3.3-70b-instruct'],
+    // Nemotron Super first: 2 s on 27 Dec 2026 without its thinking (over 25 s with it), while Kimi and MiniMax didn't answer in 40 s
+    extra: m => (/nemotron.*super/.test(m) ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+    prefer: [/nemotron.*super/, /kimi-k3/, /mistral-large-4|mistral-large/, /deepseek-v3|deepseek-r/, /minimax-m3/, /qwen3/, /gpt-oss-120b/, /llama-3\.3-70b|llama-4/, /nemotron.*ultra/],
+    models: ['nvidia/nemotron-3.5-super-vl-120b-a12b', 'moonshotai/kimi-k3.1-pro', 'mistralai/mistral-large-4', 'minimaxai/minimax-m3.1-flash', 'deepseek-ai/deepseek-v3.1', 'openai/gpt-oss-120b', 'meta/llama-3.3-70b-instruct'],
     note: 'free prototype endpoints (limits shown in their console)',
   },
   {

@@ -1,10 +1,17 @@
-import { cleanAnswer, pickFreeModels, providerOrder } from './free-ai.providers';
+import { FREE_PROVIDERS, cleanAnswer, pickFreeModels, pickPreferred, providerOrder } from './free-ai.providers';
 
 describe('Free AI fallbacks', () => {
   it('uses only the providers whose keys are set, in the chosen order', () => {
     expect(providerOrder({}).map(p => p.id)).toEqual([]);
     expect(providerOrder({ OPENROUTER_API_KEY: 'x', NVIDIA_API_KEY: 'y', CLOUDFLARE_API_TOKEN: 't' }).map(p => p.id)).toEqual(['openrouter', 'nvidia']); // Cloudflare needs its account id too
     expect(providerOrder({ OPENROUTER_API_KEY: 'x', NVIDIA_API_KEY: 'y', AI_FALLBACK_ORDER: 'nvidia, openrouter' }).map(p => p.id)).toEqual(['nvidia', 'openrouter']);
+  });
+  it('NVIDIA: Nemotron Super first, the slower ones after it', () => {
+    const p = FREE_PROVIDERS.find(x => x.id === 'nvidia')!;
+    const ids = ['minimaxai/minimax-m3.1-flash', 'moonshotai/kimi-k3.1-pro', 'nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-super-vl-120b-a12b'];
+    expect(pickPreferred(ids, p.prefer!, p.models)).toEqual([ids[3], ids[1], ids[0], ids[2]]);
+    expect(p.extra!(ids[3])).toEqual({ chat_template_kwargs: { enable_thinking: false } }); // its thinking takes too long
+    expect(p.extra!(ids[1])).toEqual({});
   });
   it('cleans answers: no thinking blocks, just the JSON', () => {
     expect(cleanAnswer('<think>hmm</think>\nHere you go:\n```json\n{"a":1}\n```\nDone', true)).toBe('{"a":1}');

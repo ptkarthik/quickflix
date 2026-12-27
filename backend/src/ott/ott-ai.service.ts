@@ -231,7 +231,7 @@ export class OttAiService {
           const res = await this.fetchImpl(`${p.base(process.env)}/chat/completions`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, ...(p.id === 'openrouter' ? { 'X-Title': 'CineAI Studio' } : {}) },
-            body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature: opts.temperature ?? 0.8, max_tokens: Math.min(opts.maxTokens ?? 1200, p.maxOut) }),
+            body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature: opts.temperature ?? 0.8, max_tokens: Math.min(opts.maxTokens ?? 1200, p.maxOut), ...p.extra?.(model) }),
             signal: AbortSignal.timeout(opts.timeoutMs ?? 90000),
           });
           const body: any = await res.json().catch(() => ({}));
