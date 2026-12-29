@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE } from '@/lib/api';
 import { useState, useEffect } from 'react';
 import { Film, Layers, CalendarPlus, ChevronLeft, ChevronRight, X, CheckCircle, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
@@ -6,7 +7,7 @@ import { PersonalCover } from '@/components/covers/PersonalCover';
 import { SendToPhone } from '@/components/ott/SendToPhone';
 
 /** your own separate cover picture, with the post's picture on it */
-const ownCover = (i: { id: string; title?: string; asset: { path: string } }) => ({ key: `calendar:${i.id}`, section: 'studio' as const, title: i.title || 'New post', titles: [], images: [`http://localhost:3000/${i.asset.path}`] });
+const ownCover = (i: { id: string; title?: string; asset: { path: string } }) => ({ key: `calendar:${i.id}`, section: 'studio' as const, title: i.title || 'New post', titles: [], images: [`${API_BASE}/${i.asset.path}`] });
 
 export default function ContentCalendar() {
   const [schedules, setSchedules] = useState<any[]>([]);
@@ -20,7 +21,7 @@ export default function ContentCalendar() {
 
   const fetchSchedules = async () => {
     try {
-      const res = await fetch('http://localhost:3000/calendar');
+      const res = await fetch(`${API_BASE}/calendar`);
       const data = await res.json();
       setSchedules(data);
     } catch(err) {
@@ -55,7 +56,7 @@ export default function ContentCalendar() {
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl flex overflow-hidden shadow-2xl">
              <div className="w-1/2 bg-black flex flex-col justify-center border-r border-slate-800 p-6">
                 {viewItem.asset ? (
-                  <img src={`http://localhost:3000/${viewItem.asset.path}`} alt="Preview" className="w-full object-contain rounded-lg max-h-[400px]" />
+                  <img src={`${API_BASE}/${viewItem.asset.path}`} alt="Preview" className="w-full object-contain rounded-lg max-h-[400px]" />
                 ) : (
                   <div className="text-slate-500 text-center">No Image</div>
                 )}
@@ -111,7 +112,7 @@ export default function ContentCalendar() {
                   ) : (
                     // the app doesn't post anywhere — send the picture to your phone and post it yourself
                     viewItem.asset ? (
-                      <div className="space-y-2"><PersonalCover compact ctx={ownCover(viewItem)} /><SendToPhone cover={ownCover(viewItem)} render={async () => [await (await fetch(`http://localhost:3000/${viewItem.asset.path}`)).blob()]} caption={viewItem.notes || viewItem.title || ''} title={viewItem.title || 'Scheduled post'} /></div>
+                      <div className="space-y-2"><PersonalCover compact ctx={ownCover(viewItem)} /><SendToPhone cover={ownCover(viewItem)} render={async () => [await (await fetch(`${API_BASE}/${viewItem.asset.path}`)).blob()]} caption={viewItem.notes || viewItem.title || ''} title={viewItem.title || 'Scheduled post'} /></div>
                     ) : <p className="text-sm text-slate-400">No picture on this item — make it in a post maker and use Send to phone there.</p>
                   )}
                 </div>

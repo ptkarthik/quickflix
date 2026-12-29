@@ -7,6 +7,7 @@ import { SpecialsModule } from './specials/specials.module';
 import { InsightsModule } from './insights/insights.module';
 import { TopListsModule } from './toplists/toplists.module';
 import { ReadyModule } from './ready/ready.module';
+import { BackupModule } from './backup/backup.module';
 import { CheckModule } from './check/check.module';
 import { Module } from '@nestjs/common';
 import { WorldModule } from './world/world.module';
@@ -70,6 +71,7 @@ import { MediaModule } from './media/media.module';
     LibraryModule,
     CharactersModule,
     InspirationModule,
+    BackupModule,
     ServeStaticModule.forRoot({
       rootPath: join(process.cwd(), 'uploads'),
       serveRoot: '/uploads',

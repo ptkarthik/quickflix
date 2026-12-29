@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import * as https from 'node:https';
 import * as path from 'node:path';
 import { HandoffService } from './handoff.service';
+import { isHosted } from '../auth/hosted';
 import { ownCert } from './own-cert';
 
 /** The phone's camera page over https (phones only open the camera there). Serves nothing but the phone pages. */
@@ -16,6 +17,8 @@ export class CameraServer implements OnApplicationBootstrap, OnApplicationShutdo
   constructor(private readonly host: HttpAdapterHost, private readonly handoff: HandoffService) {}
 
   onApplicationBootstrap() {
+    // a server has a real https address: the camera opens there
+    if (isHosted()) return;
     const app = this.host?.httpAdapter?.getInstance?.() as ((q: IncomingMessage, s: ServerResponse) => void) | undefined;
     if (typeof app !== 'function') return;
     try {

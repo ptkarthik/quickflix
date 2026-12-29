@@ -5,6 +5,10 @@ import { AppService } from './app.service';
 export class AppController {
   constructor(private readonly appService: AppService) {}
 
+  /** for the server's own check that the app is alive */
+  @Get('health')
+  health() { return { ok: true }; }
+
   @Get()
   getHello(): string {
     return this.appService.getHello();

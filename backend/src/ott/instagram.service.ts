@@ -11,7 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
  * IG_GRAPH_HOST (default graph.instagram.com; graph.facebook.com for the Facebook-Page flow), IG_GRAPH_VERSION (default v23.0).
  */
 
-const TOKEN_FILE = path.join(process.cwd(), '.instagram-token.json');
+const TOKEN_FILE = process.env.IG_TOKEN_FILE || path.join(process.cwd(), '.instagram-token.json');
 const REFRESH_AFTER_DAYS = 20; // long-lived tokens last 60 days; refreshing resets that
 
 type Fetch = typeof fetch;

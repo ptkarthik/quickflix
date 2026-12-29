@@ -1,3 +1,4 @@
+import { API_BASE } from '@/lib/api';
 import React from 'react';
 import { Film, Video, Mic, Type, Image as ImageIcon } from 'lucide-react';
 
@@ -21,7 +22,7 @@ export function ReelStoryboard({ script, assets }: { script: any[], assets: any[
           if (scene.visual?.assetId) {
             const asset = assets.find(a => a.id === scene.visual.assetId || a.originalName === scene.visual.assetId);
             if (asset) {
-              assetUrl = `http://localhost:3000/${asset.path}`;
+              assetUrl = `${API_BASE}/${asset.path}`;
             }
           }
 

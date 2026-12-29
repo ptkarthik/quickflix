@@ -1,7 +1,9 @@
 'use client';
+import { API_BASE } from '@/lib/api';
 import { useState, useEffect } from 'react';
 import { Settings, Save, CheckCircle, Database, Plus, Film, Layers, CalendarPlus } from 'lucide-react';
 import Link from 'next/link';
+import { Backups } from '@/components/settings/Backups';
 import { FreeAiChain } from '@/components/settings/FreeAiChain';
 
 export default function SettingsPage() {
@@ -29,7 +31,7 @@ export default function SettingsPage() {
 
   const fetchAccounts = async () => {
     try {
-      const res = await fetch('http://localhost:3000/social/accounts');
+      const res = await fetch(`${API_BASE}/social/accounts`);
       const data = await res.json();
       setSocialAccounts(data);
     } catch(err) {
@@ -39,7 +41,7 @@ export default function SettingsPage() {
 
   const handleConnect = async (platform: string, accountName: string) => {
     try {
-      await fetch('http://localhost:3000/social/mock-connect', {
+      await fetch(`${API_BASE}/social/mock-connect`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ platform, accountName })
@@ -52,7 +54,7 @@ export default function SettingsPage() {
 
   const fetchProfiles = async () => {
     try {
-      const res = await fetch('http://localhost:3000/settings/voice');
+      const res = await fetch(`${API_BASE}/settings/voice`);
       const data = await res.json();
       setProfiles(data);
       const active = data.find((p: any) => p.isActive);
@@ -66,7 +68,7 @@ export default function SettingsPage() {
 
   const handleSetActive = async (id: string) => {
     try {
-      await fetch(`http://localhost:3000/settings/voice/${id}/active`, { method: 'PATCH' });
+      await fetch(`${API_BASE}/settings/voice/${id}/active`, { method: 'PATCH' });
       setActiveProfileId(id);
       fetchProfiles();
     } catch(err) {
@@ -77,7 +79,7 @@ export default function SettingsPage() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await fetch('http://localhost:3000/settings/voice', {
+      await fetch(`${API_BASE}/settings/voice`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newProfile)
@@ -118,12 +120,12 @@ export default function SettingsPage() {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col overflow-y-auto">
-        <div className="border-b border-slate-800 bg-slate-900/50 p-6 z-10 shrink-0 flex justify-between items-end">
+        <div className="border-b border-slate-800 bg-slate-900/50 p-6 z-10 shrink-0 flex flex-wrap gap-4 justify-between items-end">
           <div>
             <h1 className="text-2xl font-bold text-white mb-1">Settings</h1>
             <p className="text-sm text-slate-400">Configure your workspace and AI preferences.</p>
           </div>
-          <div className="flex space-x-2 bg-slate-950 p-1 rounded-lg border border-slate-800">
+          <div className="flex flex-wrap gap-2 bg-slate-950 p-1 rounded-lg border border-slate-800">
             <button 
               onClick={() => setActiveTab('VOICE_PROFILES')} 
               className={`px-4 py-2 rounded-md text-sm font-bold transition-colors ${activeTab === 'VOICE_PROFILES' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}
@@ -142,12 +144,19 @@ export default function SettingsPage() {
             >
               AI chain
             </button>
+            <button 
+              onClick={() => setActiveTab('BACKUPS')} 
+              className={`px-4 py-2 rounded-md text-sm font-bold transition-colors ${activeTab === 'BACKUPS' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}
+            >
+              Backups
+            </button>
           </div>
         </div>
 
         <div className="p-8 max-w-5xl mx-auto w-full space-y-12">
           
           {activeTab === 'AI' && <FreeAiChain />}
+          {activeTab === 'BACKUPS' && <Backups />}
 
           {activeTab === 'VOICE_PROFILES' && (
             <section>

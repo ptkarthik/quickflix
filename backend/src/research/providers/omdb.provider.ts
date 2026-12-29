@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
 import axios from 'axios';
-import * as https from 'https';
 
 export interface OmdbMovieMetadata {
   imdbId?: string;
@@ -22,7 +21,6 @@ export class OmdbProvider {
   private readonly baseUrl = 'https://www.omdbapi.com';
 
   private readonly http = axios.create({
-    httpsAgent: new https.Agent({ rejectUnauthorized: false }),
     timeout: 5000
   });
 

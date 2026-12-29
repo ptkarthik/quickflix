@@ -1,0 +1,41 @@
+# Everything on one server:  docker compose up -d --build   (in this folder; first fill in .env, see HOSTING.md)
+name: cineai
+services:
+  backend:
+    build:
+      context: ../backend
+      dockerfile: ../hosting/backend.Dockerfile
+    env_file: .env
+    environment:
+      PUBLIC_URL: https://${DOMAIN:?Put DOMAIN in hosting/.env}
+    volumes:
+      - ./storage/prisma:/app/db
+      - ./storage/data:/app/data
+      - ./storage/uploads:/app/uploads
+    init: true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: ../hosting/frontend.Dockerfile
+    environment:
+      BACKEND_URL: http://backend:3000
+    depends_on: [backend]
+    init: true
+    restart: unless-stopped
+  web:
+    image: caddy:2
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./storage/certificates:/data
+    depends_on: [backend, frontend]
+    restart: unless-stopped

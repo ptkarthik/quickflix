@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
 import axios from 'axios';
-import * as https from 'https';
 
 export interface ImdbMatchResult {
   imdbId?: string;
@@ -15,7 +14,6 @@ export class ImdbCrosscheckProvider {
   private readonly logger = new Logger(ImdbCrosscheckProvider.name);
 
   private readonly http = axios.create({
-    httpsAgent: new https.Agent({ rejectUnauthorized: false }),
     timeout: 5000,
     headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
   });

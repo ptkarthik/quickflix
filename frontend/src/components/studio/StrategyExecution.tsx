@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE } from '@/lib/api';
 import { useState, useRef } from 'react';
 import { Check, X, Play, RefreshCw, CalendarPlus, Image as ImageIcon } from 'lucide-react';
 import { exportToBlob } from '@/lib/export';
@@ -92,7 +93,7 @@ export function StrategyExecution({
         formData.append('width', renderConfig.width.toString());
         formData.append('height', renderConfig.height.toString());
 
-        const assetRes = await fetch(`http://localhost:3000/assets/${project.id}/generated`, {
+        const assetRes = await fetch(`${API_BASE}/assets/${project.id}/generated`, {
           method: 'POST',
           body: formData
         });
@@ -106,7 +107,7 @@ export function StrategyExecution({
       const scheduledFor = new Date();
       scheduledFor.setDate(scheduledFor.getDate() + item.dayOffset);
 
-      await fetch('http://localhost:3000/calendar', {
+      await fetch(`${API_BASE}/calendar`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

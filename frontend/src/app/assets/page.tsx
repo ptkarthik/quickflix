@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE } from '@/lib/api';
 import { PersonalCover } from '@/components/covers/PersonalCover';
 import { SendToPhone } from '@/components/ott/SendToPhone';
 import { useState, useEffect } from 'react';
@@ -6,7 +7,7 @@ import { Database, Image as ImageIcon, LayoutTemplate, Layers, Search, Filter, C
 import Link from 'next/link';
 
 /** your own separate cover picture, with this picture on it */
-const ownCover = (a: { id: string; path: string; project?: { title?: string } }) => ({ key: `asset:${a.id}`, section: 'studio' as const, title: a.project?.title || 'New post', titles: [], images: [`http://localhost:3000/${a.path}`] });
+const ownCover = (a: { id: string; path: string; project?: { title?: string } }) => ({ key: `asset:${a.id}`, section: 'studio' as const, title: a.project?.title || 'New post', titles: [], images: [`${API_BASE}/${a.path}`] });
 
 export default function GlobalAssetLibrary() {
   const [assets, setAssets] = useState<any[]>([]);
@@ -30,7 +31,7 @@ export default function GlobalAssetLibrary() {
 
   const fetchAssets = async () => {
     try {
-      const res = await fetch('http://localhost:3000/assets');
+      const res = await fetch(`${API_BASE}/assets`);
       const data = await res.json();
       setAssets(data);
     } catch(err) {
@@ -47,7 +48,7 @@ export default function GlobalAssetLibrary() {
       const scheduledFor = new Date(`${scheduleData.date}T${scheduleData.time}`).toISOString();
       const title = `${scheduleAsset.project.title} ${scheduleAsset.template || 'Creative'}`;
       
-      await fetch('http://localhost:3000/calendar', {
+      await fetch(`${API_BASE}/calendar`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -85,7 +86,7 @@ export default function GlobalAssetLibrary() {
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl flex overflow-hidden shadow-2xl">
              {/* Preview Side */}
              <div className="w-1/2 bg-black flex flex-col justify-center border-r border-slate-800 p-6">
-                <img src={`http://localhost:3000/${scheduleAsset.path}`} alt="Preview" className="w-full object-contain rounded-lg max-h-[400px]" />
+                <img src={`${API_BASE}/${scheduleAsset.path}`} alt="Preview" className="w-full object-contain rounded-lg max-h-[400px]" />
                 <div className="mt-4 text-center">
                   <h4 className="font-bold">{scheduleAsset.project.title}</h4>
                   <p className="text-xs text-slate-400">{scheduleAsset.format?.replace('_', ' ')} • {scheduleAsset.width}x{scheduleAsset.height}</p>
@@ -236,7 +237,7 @@ export default function GlobalAssetLibrary() {
                {filteredAssets.map(asset => (
                  <div key={asset.id} className="break-inside-avoid bg-slate-900 rounded-xl overflow-hidden border border-slate-800 hover:border-slate-600 transition-colors group shadow-lg shadow-black/50">
                     <div className="relative group/img">
-                      <img src={`http://localhost:3000/${asset.path}`} alt={asset.filename} className="w-full object-contain bg-black/50" />
+                      <img src={`${API_BASE}/${asset.path}`} alt={asset.filename} className="w-full object-contain bg-black/50" />
                       {asset.isGenerated && (
                         <div className="absolute top-2 right-2 bg-indigo-600 text-white text-[10px] font-bold px-2 py-0.5 rounded shadow">
                           GENERATED
@@ -245,7 +246,7 @@ export default function GlobalAssetLibrary() {
                       {asset.isGenerated && (
                         <div className="absolute inset-0 bg-black/60 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center space-x-3">
                            <a 
-                             href={`http://localhost:3000/${asset.path}`} download
+                             href={`${API_BASE}/${asset.path}`} download
                              className="bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold px-3 py-1.5 rounded"
                            >
                              Download
@@ -265,7 +266,7 @@ export default function GlobalAssetLibrary() {
                          <span className="truncate max-w-[120px]" title={asset.type}>{asset.type.replace('GENERATED_', '').replace('_', ' ')}</span>
                          <span>{new Date(asset.createdAt).toLocaleDateString()}</span>
                        </p>
-                       {asset.isGenerated && <div className="mt-2 space-y-2"><PersonalCover compact ctx={ownCover(asset)} /><SendToPhone cover={ownCover(asset)} render={async () => [await (await fetch(`http://localhost:3000/${asset.path}`)).blob()]} caption="" title={asset.project?.title || 'Poster'} compact /></div>}
+                       {asset.isGenerated && <div className="mt-2 space-y-2"><PersonalCover compact ctx={ownCover(asset)} /><SendToPhone cover={ownCover(asset)} render={async () => [await (await fetch(`${API_BASE}/${asset.path}`)).blob()]} caption="" title={asset.project?.title || 'Poster'} compact /></div>}
                     </div>
                  </div>
                ))}

@@ -12,6 +12,7 @@ import { inboxPage } from './inbox.page';
 import { cameraPage } from './camera.page';
 import { CameraServer } from './camera.server';
 import { videoFacts, type VideoFacts } from './video-facts';
+import { isHosted, publicUrl } from '../auth/hosted';
 import { LiveMeet, isOwnScreen, type FromPhone, type FromScreen } from './live.store';
 import { INBOX_DIR as DIR, OTHER_EXT, VIDEO_EXT, inboxDelete, inboxList } from './inbox.store';
 
@@ -102,7 +103,9 @@ export class InboxController {
   @Post('live')
   @HttpCode(200)
   watch(@Req() req: Request, @Body() b: FromScreen) {
-    if (!isOwnScreen(req.socket.remoteAddress, req.headers.origin)) throw new ForbiddenException('Only the app on this computer can watch.');
+    // on a server the login has been checked already; there only the app's own pages count
+    const own = isHosted() ? !req.headers.origin || req.headers.origin === publicUrl() : isOwnScreen(req.socket.remoteAddress, req.headers.origin);
+    if (!own) throw new ForbiddenException('Only the app on this computer can watch.');
     if (typeof b?.viewer !== 'string') throw new BadRequestException('viewer missing');
     return this.live.fromScreen(b);
   }
@@ -129,7 +132,7 @@ export class InboxController {
   page(@Param('token') token: string, @Res() res: Response) {
     if (token !== inboxToken()) return res.status(404).send('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font:16px system-ui;background:#0b0b10;color:#eee;padding:24px">Link not found — scan the QR code in the app again.</body>');
     if (!res.req.originalUrl.split('?')[0].endsWith('/')) return res.redirect(301, `${token}/`);
-    return res.send(inboxPage(this.camera.port));
+    return res.send(inboxPage(isHosted() ? 443 : this.camera.port));
   }
 
   /** POST /phone-inbox/:token/upload (multipart, field "video") — from the phone page; streamed to disk, up to 4 GB. */

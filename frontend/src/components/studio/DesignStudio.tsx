@@ -1,3 +1,4 @@
+import { API_BASE } from '@/lib/api';
 import React, { useState } from 'react';
 import { toPng } from '@/lib/snapshot';
 import { SendToPhone } from '@/components/ott/SendToPhone';
@@ -23,7 +24,7 @@ export function DesignStudio({ project, approvedContent }: { project: any, appro
   };
 
   const posterUrl = project.assets?.find((a: any) => a.type === 'poster') 
-    ? `http://localhost:3000/${project.assets.find((a: any) => a.type === 'poster').path}` 
+    ? `${API_BASE}/${project.assets.find((a: any) => a.type === 'poster').path}` 
     : '';
 
   const handleExport = async () => {
@@ -42,7 +43,7 @@ export function DesignStudio({ project, approvedContent }: { project: any, appro
       formData.append('width', config.width.toString());
       formData.append('height', config.height.toString());
 
-      const res = await fetch(`http://localhost:3000/assets/${project.id}/generated`, {
+      const res = await fetch(`${API_BASE}/assets/${project.id}/generated`, {
         method: 'POST',
         body: formData,
       });

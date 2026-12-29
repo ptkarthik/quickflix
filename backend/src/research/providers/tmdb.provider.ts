@@ -82,9 +82,9 @@ export class TmdbProvider implements MovieResearchProvider {
   private readonly apiKey = process.env.TMDB_API_KEY;
   private readonly baseUrl = 'https://api.themoviedb.org/3';
   
-  // Custom axios instance that ignores SSL errors caused by local Antivirus proxies (Kaspersky, etc.)
+  // IPv4 only: some networks have a broken IPv6
   private readonly http = axios.create({
-    httpsAgent: new https.Agent({ rejectUnauthorized: false, family: 4 })
+    httpsAgent: new https.Agent({ family: 4 })
   });
 
   // All Indian languages: hi=Hindi, te=Telugu, ta=Tamil, ml=Malayalam, kn=Kannada, bn=Bengali, mr=Marathi, pa=Punjabi

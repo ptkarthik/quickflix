@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE } from '@/lib/api';
 import { SendToPhone } from '@/components/ott/SendToPhone';
 import React, { useRef, useState } from 'react';
 import { toJpeg } from '@/lib/snapshot';
@@ -85,7 +86,7 @@ export function PosterGenerator({ movie, details: initialDetails, onClose }: Pos
   const handleRegenerate = async () => {
     try {
       setIsRegenerating(true);
-      const res = await fetch('http://localhost:3000/discover/generate-poster', {
+      const res = await fetch(`${API_BASE}/discover/generate-poster`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ movieData: movie })

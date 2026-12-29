@@ -1,4 +1,5 @@
 'use client';
+import { API_BASE } from '@/lib/api';
 import { useState, useEffect } from 'react';
 import { Film, LayoutTemplate, Layers, CalendarPlus, BarChart3, TrendingUp, PlaySquare, Heart, MessageCircle, Share2, Bookmark } from 'lucide-react';
 import Link from 'next/link';
@@ -9,7 +10,7 @@ export default function AnalyticsDashboard() {
   const [selectedPost, setSelectedPost] = useState<any>(null);
 
   useEffect(() => {
-    fetch('http://localhost:3000/analytics/dashboard')
+    fetch(`${API_BASE}/analytics/dashboard`)
       .then(res => res.json())
       .then(d => {
         setData(d);

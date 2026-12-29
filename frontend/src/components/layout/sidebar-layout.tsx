@@ -1,16 +1,17 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Settings, Palette, Inbox, Clapperboard, Globe, MonitorPlay, CalendarHeart, TrendingUp, Flame, Library, Drama, Sparkles, PartyPopper, Trophy } from 'lucide-react';
+import { Settings, Palette, Inbox, Clapperboard, Globe, MonitorPlay, CalendarHeart, TrendingUp, Flame, Library, Drama, Sparkles, PartyPopper, Trophy, LogOut } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useEffect } from 'react';
-import { apiFetch } from '@/lib/api';
+import { API_BASE, HOSTED, apiFetch } from '@/lib/api';
 import { BackBar } from '@/components/layout/BackBar';
 import { ReelQueue } from '@/components/share/ReelQueue';
 
 /** First visit in a browser: put your connected Instagram username on the slides instead of the "@yourhandle" placeholder. */
-function useSeedBrandHandle() {
+function useSeedBrandHandle(on: boolean) {
   useEffect(() => {
+    if (!on) return;
     let raw: string | null = null;
     try { raw = localStorage.getItem('ott.brand'); } catch { return; }
     let brand: { handle?: string; accent?: string } = {};
@@ -20,12 +21,15 @@ function useSeedBrandHandle() {
       if (!j?.username) return;
       try { localStorage.setItem('ott.brand', JSON.stringify({ accent: '#FACC15', ...brand, handle: `@${j.username}` })); } catch {}
     }).catch(() => null);
-  }, []);
+  }, [on]);
 }
 
 export function SidebarLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  useSeedBrandHandle();
+  const login = pathname === '/login';
+  useSeedBrandHandle(!login);
+  const signOut = async () => { await fetch(`${API_BASE}/auth/logout`, { method: 'POST' }).catch(() => null); window.location.assign('/login'); };
+  if (login) return <>{children}</>;
 
   return (
     <div className="flex h-screen bg-black text-slate-100 overflow-hidden font-sans">
@@ -137,10 +141,17 @@ export function SidebarLayout({ children }: { children: React.ReactNode }) {
           </Link>
         </nav>
         <div className="p-4 border-t border-slate-800">
-          <button className="flex items-center space-x-3 px-3 py-2 w-full rounded-md hover:bg-slate-900 transition-colors text-slate-400 hover:text-white text-left">
+          <Link href="/settings" className={cn(
+            "flex items-center space-x-3 px-3 py-2 w-full rounded-md hover:bg-slate-900 transition-colors hover:text-white",
+            pathname === '/settings' ? "bg-slate-900 text-white font-medium" : "text-slate-400"
+          )}>
             <Settings className="w-5 h-5" />
             <span>Settings</span>
-          </button>
+          </Link>
+          {HOSTED && <button onClick={signOut} className="flex items-center space-x-3 px-3 py-2 w-full rounded-md hover:bg-slate-900 transition-colors text-slate-400 hover:text-white text-left">
+            <LogOut className="w-5 h-5" />
+            <span>Sign out</span>
+          </button>}
         </div>
       </aside>
 

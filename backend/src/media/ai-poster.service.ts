@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger, NotFoundException, ServiceUnav
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { publicUrl } from '../auth/hosted';
 import { PrismaService } from '../prisma/prisma.service';
 import { LANGUAGE_LABELS } from '../ott/ott-text.util';
 
@@ -127,7 +128,7 @@ export class AiPosterService {
       }
       const file = `${input.kind}-${input.id.slice(0, 8)}-${randomUUID().slice(0, 8)}.${out.ext}`;
       fs.writeFileSync(path.join(OUT_DIR, file), out.buf);
-      images.push({ url: `${process.env.PUBLIC_BACKEND_URL || `http://localhost:${process.env.PORT || 3000}`}/uploads/ai-posters/${file}`, model: out.model });
+      images.push({ url: `${publicUrl() ? '/backend' : process.env.PUBLIC_BACKEND_URL || `http://localhost:${process.env.PORT || 3000}`}/uploads/ai-posters/${file}`, model: out.model });
     }
     this.logger.log(`[AI poster] ${r.title}: ${images.length}/${count} image(s)${lastError ? ` — last error: ${lastError}` : ''}`);
     if (!images.length) throw new ServiceUnavailableException(lastError || 'AI image generation failed — try again.');

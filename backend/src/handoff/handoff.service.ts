@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as QRCode from 'qrcode';
 import { writeZip } from '../reels/zip.util';
+import { publicApi } from '../auth/hosted';
 import { FORMAT_NAME, inFormats, wantedFormats } from './formats';
 
 const DIR = path.join(process.cwd(), 'data', 'handoff');
@@ -69,8 +70,9 @@ export class HandoffService {
     }
   }
 
-  /** Addresses your phone can use on the same Wi-Fi (home / office networks first). */
+  /** Addresses your phone can use: on a server its own address, at home the ones on the same Wi-Fi (home / office networks first). */
   lanHosts(): string[] {
+    if (publicApi()) return [publicApi()];
     const port = Number(process.env.PORT ?? 3000);
     const ips = Object.values(os.networkInterfaces()).flat()
       .filter((a): a is os.NetworkInterfaceInfo => !!a && a.family === 'IPv4' && !a.internal)

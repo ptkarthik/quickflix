@@ -1,0 +1,17 @@
+# The only part that faces the internet. It gets and renews the https certificate by itself.
+{$DOMAIN} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Robots-Tag "noindex, nofollow"
+	}
+	handle_path /backend/* {
+		reverse_proxy backend:3000
+	}
+	handle {
+		reverse_proxy frontend:3001
+	}
+}
