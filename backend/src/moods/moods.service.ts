@@ -6,7 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CriticsService } from '../extras/critics.service';
 import { TrendsService } from '../trends/trends.service';
 import { abroadVoices } from './lines.util';
-import { Agreement, DAY_NAMES, INDIAN, MOODS, Mood, Voice, agreementOf, criticVoices, fitsKind, ratingsAgree, shortStory, weekMix, whyLine } from './moods.util';
+import { ALL_MOODS, Agreement, DAY_NAMES, INDIAN, Mood, Voice, agreementOf, criticVoices, fitsKind, moodsFor, peopleLove, ratingsAgree, shortStory, weekMix, whyLine } from './moods.util';
 
 const DIR = path.join(process.cwd(), 'data', 'moods');
 const FILE = path.join(DIR, 'voices.json');
@@ -25,7 +25,7 @@ export const SECTIONS = ['world', 'ott', 'cinema', 'characters', 'trends', 'onth
 export type Section = (typeof SECTIONS)[number];
 
 /** what reviewers wrote about one title */
-interface Entry { at: number; url: string | null; voices: Voice[]; /** something didn't answer — read again soon */ partial?: boolean }
+interface Entry { at: number; url: string | null; voices: Voice[]; /** something didn't answer — read again soon */ partial?: boolean; /** the news was searched for reviews too (new releases with few critics) */ news?: boolean }
 
 const WORLD_FIELDS = {
   id: true, kind: true, tmdbId: true, imdbId: true, title: true, year: true, releaseDate: true, language: true, genres: true, overview: true, posterPath: true, seasons: true, status: true,
@@ -74,6 +74,9 @@ export class MoodsService implements OnApplicationBootstrap, OnModuleDestroy {
     this.timers.forEach(t => clearTimeout(t));
   }
 
+  /** what was read about a title so far ("movie:123") */
+  heard(key: string): Voice[] { return this.voices.get(key)?.voices || []; }
+
   status() {
     return { running: !!this.running, ...this.progress, titlesRead: this.voices.size };
   }
@@ -87,12 +90,12 @@ export class MoodsService implements OnApplicationBootstrap, OnModuleDestroy {
       where: { status: { not: 'REJECTED' }, posterPath: { not: null }, overview: { not: null }, imdbRating: { gte: 7 }, imdbVotes: { gte: 2000 }, OR: [{ imdbVotes: { gte: 15000 } }, { language: { in: [...INDIAN] } }] },
       select: WORLD_FIELDS, orderBy: { rank: 'desc' },
     });
-    const good = rows.filter(w => ratingsAgree(w, INDIAN.has(w.language || '')));
+    const good = rows.filter(w => peopleLove({ ...w, imdb: w.imdbRating }, true) && ratingsAgree(w, INDIAN.has(w.language || '')));
     this.pool = { at: Date.now(), rows: good };
     return good;
   }
 
-  private async deskItems(desk: 'ott' | 'cinema'): Promise<Item[]> {
+  async deskItems(desk: 'ott' | 'cinema'): Promise<Item[]> {
     const today = istToday();
     const since = new Date(Date.parse(today) - (desk === 'ott' ? 120 : 60) * DAY).toISOString().slice(0, 10);
     const ok = { NOT: { status: 'REJECTED' }, tmdbId: { not: null }, releaseDate: { gte: since, lte: today }, OR: [{ status: 'APPROVED' }, { trust: { in: ['CONFIRMED', 'CORROBORATED'] } }] };
@@ -135,7 +138,7 @@ export class MoodsService implements OnApplicationBootstrap, OnModuleDestroy {
     for (const desk of ['ott', 'cinema'] as const) for (const w of await this.deskItems(desk)) want.set(keyOf(w), { w, desk });
     // today's moods first, so the list you need now fills up first
     const day = new Date(`${istToday()}T00:00:00Z`).getUTCDay();
-    for (const m of [...MOODS].sort((a, b) => ((a.day - day + 7) % 7) - ((b.day - day + 7) % 7))) {
+    for (const m of (['world', 'characters'] as const).flatMap(s => moodsFor(s)).sort((a, b) => ((a.day - day + 7) % 7) - ((b.day - day + 7) % 7))) {
       const fit = good.filter(w => fitsKind(m, w));
       for (const w of [...fit.filter(x => !INDIAN.has(x.language || '')).slice(0, PER_MOOD), ...fit.filter(x => INDIAN.has(x.language || '')).slice(0, PER_MOOD_INDIAN)]) if (!want.has(keyOf(w))) want.set(keyOf(w), { w });
     }
@@ -144,10 +147,10 @@ export class MoodsService implements OnApplicationBootstrap, OnModuleDestroy {
     const stale = [...want.values()].filter(({ w, desk }) => {
       const e = this.voices.get(keyOf(w));
       // new releases gather reviews for weeks; old films' reviews hardly change
-      return !e || Date.now() - e.at > (e.partial ? 0.2 : desk ? 4 : 90) * DAY;
+      return !e || Date.now() - e.at > (e.partial || (desk && !e.news && e.voices.filter(v => v.critic).length < 4) ? 0.2 : desk ? 4 : 90) * DAY;
     });
     this.progress = { done: 0, total: stale.length, finishedAt: null, error: null };
-    let newsLeft = 40; // news searches for new releases, per run
+    let newsLeft = 80; // news searches for new releases, per run
     for (let i = 0; i < stale.length && !this.stopped; i += BATCH) {
       const chunk = stale.slice(i, i + BATCH);
       const ids = new Map<string, string>(); // title key → IMDb id
@@ -165,8 +168,10 @@ export class MoodsService implements OnApplicationBootstrap, OnModuleDestroy {
         const k = keyOf(w);
         const a = articles?.get(ids.get(k) || '');
         const voices: Voice[] = [...(a ? criticVoices(a.text, w.title) : []), ...(viewers.get(k) || [])];
+        let news = false;
         if (desk && newsLeft > 0 && voices.filter(v => v.critic).length < 4) {
           newsLeft--;
+          news = true;
           const c = await this.critics.get(desk, w.id, { title: w.title, year: w.year, kind: w.kind === 'tv' ? 'tv' : 'movie', language: w.language, wikiTitle: a?.title || null }, false).catch(() => null);
           for (const r of c?.reviews || []) {
             if (voices.some(v => v.who.toLowerCase() === r.outlet.toLowerCase()) || (r.of5 != null && r.of5 < 3)) continue;
@@ -176,7 +181,7 @@ export class MoodsService implements OnApplicationBootstrap, OnModuleDestroy {
         const partial = !articles || viewers.get(k) === null;
         const old = this.voices.get(k);
         if (partial && old && old.voices.length >= voices.length) continue; // an outage never wipes what we have
-        this.voices.set(k, { at: Date.now(), url: a?.title ? `https://en.wikipedia.org/wiki/${encodeURIComponent(a.title.replace(/ /g, '_'))}` : null, voices, ...(partial ? { partial: true } : {}) });
+        this.voices.set(k, { at: Date.now(), url: a?.title ? `https://en.wikipedia.org/wiki/${encodeURIComponent(a.title.replace(/ /g, '_'))}` : null, voices, ...(partial ? { partial: true } : {}), ...(news ? { news } : {}) });
       }
       this.progress.done = Math.min(i + BATCH, stale.length);
       this.save();
@@ -321,7 +326,7 @@ export class MoodsService implements OnApplicationBootstrap, OnModuleDestroy {
     items = items.filter(w => inLang(w, o.language));
 
     const used = new Map<string, number>();
-    const moods = MOODS.map(m => {
+    const moods = moodsFor(section).map(m => {
       const found = items.filter(w => fitsKind(m, w)).map(w => {
         const e = this.voices.get(keyOf(w));
         if (!e) return null;
@@ -329,7 +334,8 @@ export class MoodsService implements OnApplicationBootstrap, OnModuleDestroy {
         // a new release must not be badly rated; World titles already passed "ratings agree"
         if (desk && (((w.imdbVotes || 0) >= 300 && (w.imdbRating ?? 10) < 6.2) || (w.rtCritics ?? 100) < 60)) return null;
         const a = agreementOf(e.voices, m, w.title, w.genres || '');
-        const need = desk || indian ? 2 : 3;
+        // critics write about one character far less often than about the whole film — two who agree are enough there
+        const need = desk || indian || section === 'characters' ? 2 : 3;
         if (a.reviewers < need || !a.words.length || (!a.critics.length && a.reviewers < need + 1)) return null;
         const t = this.title(w, m, a, e);
         return t.why && t.story ? { t, indian, strength: a.reviewers + a.words.length * 0.5, pop: w.popularity || 0 } : null;
@@ -373,7 +379,7 @@ export class MoodsService implements OnApplicationBootstrap, OnModuleDestroy {
 
   /** story, reason and critics for the titles on a mood post (also for ones you add yourself, when reviews back them) */
   async about(desk: string, moodId: string, ids: string[]) {
-    const m = MOODS.find(x => x.id === moodId);
+    const m = ALL_MOODS.find(x => x.id === moodId);
     const list = ids.slice(0, 30);
     const rows: Array<{ id: string; kind: string; tmdbId: number | null; title: string; overview: string | null; genres: string | null }> =
       desk === 'ott' ? (await this.prisma.ottRelease.findMany({ where: { id: { in: list } } })).map(r => ({ ...r, kind: r.contentType }))

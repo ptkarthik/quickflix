@@ -1,5 +1,6 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- previews of local pictures */
+import { room } from '@/lib/reelTimeline';
 import React, { useEffect, useRef, useState } from 'react';
 
 /** One piece of the Reel as it will play: a picture (any 1080×1920 node) or a trailer shot (a part of a video). */
@@ -13,6 +14,8 @@ export interface PreviewFrame {
   ak?: string;
   /** a 1080×1920 node (pictures, story slides, cover, ending) */
   node?: React.ReactNode;
+  /** a picture of yours: drawn in the video's own shape, never cut to a tall one first */
+  pic?: { src: string; focus?: number; whole?: boolean };
   /** its small picture on the timeline (videos) */
   thumb?: string;
   /** its id among the joined pieces (also the ones you can't move) */
@@ -39,6 +42,16 @@ export function FitPicture({ src, fill = false, middle = false }: { src: string;
       <img src={src} alt="" style={{ position: 'absolute', inset: -40, width: W + 80, height: H + 80, objectFit: 'cover', filter: 'blur(30px) brightness(0.8)' }} />
       {fill ? <img src={src} alt="" style={{ position: 'absolute', inset: 0, width: W, height: H, objectFit: 'cover' }} />
         : <img src={src} alt="" style={{ position: 'absolute', left: 0, top: '50%', width: W, maxWidth: 'none', transform: 'translateY(-50%)', clipPath: middle ? `inset(${(H - 1350) / 2}px 0)` : undefined }} />}
+    </div>
+  );
+}
+/** A picture in the video's shape: covering it, or whole on a blurred copy of itself. */
+export function StillPicture({ pic }: { pic: NonNullable<PreviewFrame['pic']> }) {
+  const at = `${(pic.focus ?? 0.5) * 100}% 35%`;
+  return (
+    <div style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden', background: '#000' }}>
+      {pic.whole && <img src={pic.src} alt="" draggable={false} style={{ position: 'absolute', inset: '-4%', width: '108%', height: '108%', maxWidth: 'none', objectFit: 'cover', filter: 'blur(12px) brightness(0.8)' }} />}
+      <img src={pic.src} alt="" draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: pic.whole ? 'contain' : 'cover', objectPosition: pic.whole ? undefined : at }} />
     </div>
   );
 }
@@ -85,7 +98,7 @@ export function Shot({ v, width, playing, sync, size = REEL, blurred }: { v: Non
       const go = () => {
         el.currentTime = Math.max(0, sync ? sync.pos() : v.start);
         el.playbackRate = v.rate || 1;
-        if (el === ref.current) el.volume = Math.min(1, v.volume ?? 1);
+        if (el === ref.current) el.volume = room.quiet ? 0 : Math.min(1, v.volume ?? 1);
         if (playing && !v.still && !sync?.back) el.play().catch(() => null); else el.pause();
       };
       if (el.readyState >= 1) go(); else { el.addEventListener('loadedmetadata', go, { once: true }); off.push(() => el.removeEventListener('loadedmetadata', go)); }

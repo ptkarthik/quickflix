@@ -1,8 +1,11 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- TMDB thumbnails */
 import { MoodStrip } from '@/components/moods/MoodStrip';
+import { SpecialsStrip } from '@/components/specials/SpecialsStrip';
+import { TopStrip } from '@/components/toplists/TopStrip';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, Drama, Film, Loader2, Search, User } from 'lucide-react';
+import { useBack } from '@/components/layout/BackBar';
 import { CastMember, CharKind, CharSearchHit, FilmInfo, charactersApi, imgUrl } from '@/lib/characters';
 import { langName } from '@/lib/world';
 import { CharacterStudio } from '@/components/characters/CharacterStudio';
@@ -49,6 +52,8 @@ export default function CharactersPage() {
     if (film) rememberRecent({ kind: film.film.kind, id: film.film.id, title: film.film.title, year: film.film.year, poster: c.photo || film.film.poster, personId: c.personId, character: c.character, actor: c.actor });
   };
 
+  useBack(!!film || !!hits, () => { setPicked(null); setFilm(null); setHits(null); });
+
   // opened from a desk ("Characters" button): ?kind=movie&id=238  or  ?q=title
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
@@ -84,7 +89,7 @@ export default function CharactersPage() {
       {busy && <p className="flex items-center gap-2 text-sm text-slate-400"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>}
       {err && <p className="text-sm text-amber-300">{err}</p>}
 
-      {!film && <MoodStrip section="characters" />}
+      {!film && <><TopStrip section="characters" /><SpecialsStrip section="characters" /><MoodStrip section="characters" /></>}
       {!film && <RecentCharacters onOpen={openRecent} />}
       {!film && <DailySpotlights onOpen={openDaily} />}
 

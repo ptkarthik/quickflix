@@ -77,7 +77,7 @@ export default function GlobalAssetLibrary() {
   });
 
   return (
-    <div className="flex h-screen bg-[#0a0a0c] text-white overflow-hidden relative">
+    <div className="flex h-full bg-[#0a0a0c] text-white overflow-hidden relative">
       
       {/* Schedule Modal */}
       {scheduleAsset && (

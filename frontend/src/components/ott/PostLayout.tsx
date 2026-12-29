@@ -26,6 +26,8 @@ export interface LookContent {
   review?: string;
   note?: string;
   oneLiner?: string | null;
+  /** a special sticker in the corner */
+  sticker?: React.ReactNode;
 }
 
 export function Stars({ rating, size, accent }: { rating: number; size: number; accent: string }) {
@@ -223,7 +225,7 @@ export function LookFrame({
         <div ref={setTextEl} style={{ position: 'absolute', left: 64, right: 64, bottom: footerH + pad, ...textMove('bottom') }}>
           <Stack blocks={bottom} content={content} theme={t} onPic={false} center={center} />
         </div>
-        {rankBadge}
+        {rankBadge}{content.sticker}
         {footer}
       </div>
     );
@@ -266,7 +268,7 @@ export function LookFrame({
           </div>
         )}
       </div>
-      {rankBadge}
+      {rankBadge}{content.sticker}
       {footer}
     </div>
   );

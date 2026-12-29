@@ -81,6 +81,19 @@ describe('WorldService.refreshOmdb', () => {
 });
 
 import { normalizeProvider as np } from './world.util';
+describe('World — new releases from the desks', () => {
+  it('takes over films and series that are out, each once, and never what is here already', async () => {
+    const made: any[] = []; const asked: any[] = [];
+    const prisma: any = {
+      cinemaRelease: { findMany: async (q: any) => { asked.push(q); return [{ tmdbId: 1, title: 'New Film', language: 'ta', releaseDate: '2026-12-25' }, { tmdbId: 2, title: 'Here Already', language: 'ta', releaseDate: '2026-12-20' }]; } },
+      ottRelease: { findMany: async (q: any) => { asked.push(q); return [{ tmdbId: 1, title: 'New Film', language: 'ta', releaseDate: '2026-12-27', contentType: 'movie' }, { tmdbId: 2, title: 'New Series', language: 'hi', releaseDate: '2026-12-01', contentType: 'tv' }]; } },
+      worldTitle: { findMany: async () => [{ kind: 'movie', tmdbId: 2 }], create: async (q: any) => { made.push(q.data); } },
+    };
+    expect(await new WorldService(prisma, {} as any).fromDesks()).toBe(2);
+    expect(made.map(m => `${m.kind} ${m.title} ${m.status}`)).toEqual(['movie New Film PENDING', 'tv New Series PENDING']);
+    for (const q of asked) { expect(q.where.status).toEqual({ not: 'REJECTED' }); expect(q.where.releaseDate.lte).toMatch(/^\d{4}-\d\d-\d\d$/); }
+  });
+});
 describe('World — platform names', () => {
   it('keeps the Apple TV store apart from the Apple TV+ subscription', () => {
     expect(np('Apple TV')).toBe('Apple TV');

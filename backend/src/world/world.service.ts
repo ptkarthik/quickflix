@@ -61,6 +61,10 @@ export interface ScanInput {
   pages?: number;
 }
 
+/** a day in India, `n` days ago ("2026-12-29") */
+const dayBefore = (n: number) => new Date(Date.now() + 5.5 * 3600000 - n * 86400000).toISOString().slice(0, 10);
+/** a title counts as new this long after its release: its ratings still change quickly */
+const NEW_DAYS = 120;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const num = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : Number(v));
 const TMDB = 'https://api.themoviedb.org/3';
@@ -134,10 +138,12 @@ export class WorldService implements OnApplicationBootstrap, OnModuleDestroy {
     let tmdb = 0;
     let omdb = 0;
     try {
+      await this.fromDesks().catch(e => this.logger.warn(`[World] new releases from the desks: ${e.message}`));
       const staleBefore = new Date(Date.now() - 45 * 86400000);
+      const recent = dayBefore(NEW_DAYS); const today = dayBefore(0); const newBefore = new Date(Date.now() - 3 * 86400000);
       while (tmdb < tmdbLimit) {
         const stale = await this.prisma.worldTitle.findMany({
-          where: { status: { not: 'REJECTED' }, OR: [{ tmdbCheckedAt: null }, { tmdbCheckedAt: { lt: staleBefore } }] },
+          where: { status: { not: 'REJECTED' }, OR: [{ tmdbCheckedAt: null }, { tmdbCheckedAt: { lt: staleBefore } }, { releaseDate: { gte: recent, lte: today }, tmdbCheckedAt: { lt: newBefore } }] },
           orderBy: [{ tmdbCheckedAt: { sort: 'asc', nulls: 'first' } }, { status: 'asc' }, { tmdbVotes: { sort: 'desc', nulls: 'last' } }],
           take: Math.min(400, tmdbLimit - tmdb),
           select: { id: true },
@@ -185,6 +191,29 @@ export class WorldService implements OnApplicationBootstrap, OnModuleDestroy {
     } finally {
       this.enriching = false;
     }
+  }
+
+  /**
+   * Films and series that are out on the OTT and Cinema desks but not in this list yet (a new Tamil film has too few TMDB votes
+   * for the scans). They wait as PENDING like scanned titles; the facts and the IMDb id come from TMDB right after.
+   */
+  async fromDesks(): Promise<number> {
+    const today = dayBefore(0); const out = { tmdbId: { not: null }, releaseDate: { not: null, lte: today }, status: { not: 'REJECTED' } };
+    const [cinema, ott, have] = await Promise.all([
+      this.prisma.cinemaRelease.findMany({ where: out, select: { tmdbId: true, title: true, language: true, releaseDate: true } }),
+      this.prisma.ottRelease.findMany({ where: out, select: { tmdbId: true, title: true, language: true, releaseDate: true, contentType: true } }),
+      this.prisma.worldTitle.findMany({ select: { kind: true, tmdbId: true } }),
+    ]);
+    const known = new Set(have.map(t => `${t.kind}:${t.tmdbId}`)); let added = 0;
+    for (const r of [...cinema.map(c => ({ ...c, contentType: 'movie' })), ...ott]) {
+      const kind: WorldKind = r.contentType === 'tv' ? 'tv' : 'movie'; const key = `${kind}:${r.tmdbId}`;
+      if (known.has(key)) continue;
+      known.add(key);
+      await this.prisma.worldTitle.create({ data: { kind, tmdbId: r.tmdbId!, title: r.title, language: r.language, ...(kind === 'movie' ? { releaseDate: r.releaseDate } : {}), status: 'PENDING', origin: 'TMDB' } });
+      added++;
+    }
+    if (added) this.logger.log(`[World] ${added} new releases taken over from the OTT and Cinema desks`);
+    return added;
   }
 
   private startOfIstDay(): Date {

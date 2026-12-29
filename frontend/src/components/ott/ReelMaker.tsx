@@ -2,8 +2,9 @@
 import { ViralReelsButton } from '@/components/inspiration/ViralReels';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { useBrowserBack } from '@/lib/useBrowserBack';
 import { Overlay } from './Overlay';
-import { BookOpen, Clapperboard, ListPlus, Download, Film, Heart, Images, Loader2, Mic, Maximize2, Minimize2, Music, Pause, PenLine, Play, Quote, RefreshCw, Scissors, Smartphone, Sparkles, WandSparkles, Star, Type, Upload, Users, X } from 'lucide-react';
+import { ArrowLeft, BookOpen, Clapperboard, ListPlus, Download, Film, Heart, Images, Loader2, Mic, Maximize2, Minimize2, Music, Pause, PenLine, Play, Quote, RefreshCw, Scissors, Smartphone, Sparkles, WandSparkles, Star, Type, Upload, Users, X } from 'lucide-react';
 import { JPEG_QUALITY, toCanvas, toJpeg, toPng, withDesigns, type Design } from '@/lib/snapshot';
 import { drawArt, isEdited, wordBoxes, placeOf, placed as placedAt, type Art, type Part, type PartEdit } from '@/lib/slideArt';
 import { ArtCard, PartsPanel, ReadDesign } from './SlideParts';
@@ -12,7 +13,8 @@ import { SignatureCard, SignatureSettings, useSignature } from './ReelSignature'
 import { TITLE_ID, TitleSettings, titleClip, useReelTitle, type TitlePrefs } from './ReelTitle';
 import type { TrailerTitle } from './YouTubeMarker';
 import { API_BASE, apiFetch } from '@/lib/api';
-import { proxied } from '@/lib/ott';
+import { fmtDate, proxied } from '@/lib/ott';
+import { PLANNED } from '@/lib/director';
 import type { PersonalCtx } from '@/lib/personalCover';
 import { VideoShareKit } from '@/components/share/VideoShareKit';
 import { PlacePicker } from '@/components/share/PlacePicker';
@@ -29,12 +31,16 @@ import type { ReelTemplate } from '@/lib/reelTemplates';
 import { StorySlide, StorySlides, kindNo, type StoryControl, type StoryInfo } from './StorySlides';
 import { STORY_KINDS, hasText, type StoryKind } from '@/lib/reelStory';
 import { PeekGrid, type Peek } from './Peek';
-import { FitNode, FitPicture, type PreviewFrame } from './ReelPreview';
+import { FitNode, FitPicture, Scaled, StillPicture, type PreviewFrame } from './ReelPreview';
 import { MediaTray } from './MediaTray';
 import { ReelAi } from './ReelAi';
 import { EditForMe } from './EditForMe';
 import { extrasApi } from '@/lib/extras';
-import { ReelStart, type StartChoice } from './ReelStart';
+import { ReelStart, type StartChoice, type StartMode } from './ReelStart';
+import { StoryPanel } from './StoryPanel';
+import { MyVoice } from './MyVoice';
+import { aiLines, followPieces, growth, isAiVoice, linesFrom, partsOfReel, putVoice, voiceLayer, type VoicePart } from '@/lib/myVoice';
+import { useStory } from './useStory';
 import { useReview } from './useReview';
 import { ReviewPanel } from './ReviewPanel';
 import { EditChat } from './EditChat';
@@ -62,7 +68,7 @@ import { CUT, RAMPS, TRANSITION_LIST, joinsOf, sourceAt, splitFx, type Fx, type 
 import { beatFor, bestStart, listen, onBeat, strongBeats, type Beat, type Heard, type Hit } from '@/lib/beats';
 import { MusicEdit, type MusicEditWish, type TrackFit } from './MusicEdit';
 import { isJob, sameLanguage, withoutFillers, type AiPiece, type EditStep } from '@/lib/reelAi';
-import { Clock, useClock, NO_TRACKS, adjustLayer, clipFrom, dragLayer, dragPart, layerSource, playAt, textStates, unitOf, type TextPics, keepDraft, layerFrom, layersForRender, mediaUrl, newKey, readDraft, sameFilm, textLayer, thumbUrl, withMedia, type Layer, type MediaClip, type MediaFrom, type MediaItem, type MediaList, type RowName, type Tracks } from '@/lib/reelTimeline';
+import { Clock, useClock, NO_TRACKS, adjustLayer, clipFrom, stillFrom, dragLayer, dragPart, layerSource, playAt, textStates, unitOf, type TextPics, keepDraft, layerFrom, layersForRender, mediaUrl, newKey, readDraft, sameFilm, textLayer, thumbUrl, withMedia, type Layer, type MediaClip, type MediaFrom, type MediaItem, type MediaList, type RowName, type Tracks } from '@/lib/reelTimeline';
 import { call } from '@/lib/library';
 import { MOOD_LOOK, genreMood, whereLine, type ReelFilm } from '@/lib/reelHooks';
 import { ReelCtxExtra, reelCtxOf } from '@/lib/reelContext';
@@ -76,10 +82,11 @@ type MusicMode = 'none' | 'library' | 'file';
 /** what goes in the Reel — any mix */
 interface Parts { post: boolean; shots: boolean; story: boolean }
 /** the window's sections, left of the preview; the timeline is always below */
-const TAB_LABEL: Record<Tab, string> = { review: 'My review', chat: 'Ask the editor', check: 'Check before export', add: 'Add to the Reel', auto: 'Auto-fill the extras', clips: 'Clips & videos', talk: 'Smart edit of my video', slides: 'Post slides & pictures', story: 'Stories', sig: 'My signature', shots: 'Trailer shots', cover: 'Cover & ending', edit: 'Edit', ai: 'AI & styles', from: 'From a Reel', look: 'Sound', finish: 'Finish', script: 'Script' };
+const TAB_LABEL: Record<Tab, string> = { voice: 'My voice', plan: 'Plan the video', review: 'My review', chat: 'Ask the editor', check: 'Check before export', add: 'Add to the Reel', auto: 'Auto-fill the extras', clips: 'Clips & videos', talk: 'Smart edit of my video', slides: 'Post slides & pictures', story: 'Stories', sig: 'My signature', shots: 'Trailer shots', cover: 'Cover & ending', edit: 'Edit', ai: 'AI & styles', from: 'From a Reel', look: 'Sound', finish: 'Finish', script: 'Script' };
 /** opened from the Add menu */
+const EXTRA_IDS = ['texts', 'voice', 'music'];
 const ADD_TABS: Tab[] = ['auto', 'clips', 'talk', 'slides', 'story', 'sig', 'shots', 'cover'];
-type Tab = 'add' | 'auto' | 'clips' | 'talk' | 'story' | 'sig' | 'slides' | 'shots' | 'cover' | 'edit' | 'ai' | 'from' | 'look' | 'finish' | 'script' | 'review' | 'chat' | 'check';
+type Tab = 'plan' | 'voice' | 'add' | 'auto' | 'clips' | 'talk' | 'story' | 'sig' | 'slides' | 'shots' | 'cover' | 'edit' | 'ai' | 'from' | 'look' | 'finish' | 'script' | 'review' | 'chat' | 'check';
 /** how everything on the timeline was (for Undo) */
 interface Snap { tl: Tracks; edits: PlanEdits; skip: Set<number>; shotSizes: Record<string, string>; filmTrailers: FilmTrailers; /** only when a cover or ending was changed */ cards?: CardEdit; /** only when auto-fill changed the music or the signature */ sound?: { mode: MusicMode; trackId: string; sound: 'trailer' | 'music' | 'mix' | 'none'; sig: boolean; start: number; volume?: number } }
 /** your last edit of this post, kept in this browser */
@@ -190,6 +197,14 @@ async function reshaped(b: Blob, how: 'cover' | 'middle'): Promise<Blob> {
   c.getContext('2d')!.drawImage(img, (W - img.width * k) / 2, (H - img.height * k) / 2, img.width * k, img.height * k);
   return new Promise(ok => c.toBlob(x => ok(x || b), 'image/jpeg', JPEG_QUALITY));
 }
+/** A picture cut to the video's shape, around what matters in it. */
+async function covering(b: Blob, size: { w: number; h: number }, focus = 0.5): Promise<Blob> {
+  const img = await createImageBitmap(b), k = Math.max(size.w / img.width, size.h / img.height);
+  const c = document.createElement('canvas');
+  c.width = size.w; c.height = size.h;
+  c.getContext('2d')!.drawImage(img, (size.w - img.width * k) * focus, (size.h - img.height * k) * 0.35, img.width * k, img.height * k);
+  return new Promise(ok => c.toBlob(x => ok(x || b), 'image/jpeg', JPEG_QUALITY));
+}
 const isTallPicture = async (b: Blob) => { const i = await createImageBitmap(b).catch(() => null); return !!i && i.height / i.width > 1.7; };
 const MOTIONS = [
   { id: 'in', label: 'Zoom in' },
@@ -255,7 +270,7 @@ function ownBlocks(t: Tracks, cover: boolean, end: boolean): Tracks {
  * hook cover & "Don't miss it" ending, transitions, movement, effect, sound & music, your signature card.
  * "Smart edit my video" cleans up a video of you talking and puts it on this same timeline. Then add your voice-over, post or send to phone.
  */
-export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, script, ownCover, renderImages, caption, slug, slideCount, onClose, title, kind, releaseId, handle, accent, trailerTitles, mood, slideLabels, pictureSources, films, youtube, reelCtx, initial, storySlides }: {
+export function ReelMaker({ onAddFilms, coverAt = -1, endAt = -1, coverTools, coverSig, script, ownCover, renderImages, caption, slug, slideCount, onClose, title, kind, releaseId, handle, accent, trailerTitles, mood, slideLabels, pictureSources, films, youtube, reelCtx, initial, storySlides }: {
   /** which slide is the post's cover, its editor, and what changes when the cover does (the slides are then drawn again) */
   coverAt?: number; /** the post's last "follow" slide */ endAt?: number; coverTools?: React.ReactNode; coverSig?: string;
   /** per slide: it tells a film's story. In a Reel those come from Stories (made for a phone screen, with the same words), so none shows twice */
@@ -277,6 +292,8 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
   slug: string;
   slideCount: number;
   onClose: () => void;
+  /** Back: closes this window and opens the post's list of films, to add more (the edit is kept and opens again after it) */
+  onAddFilms?: () => void;
   /** default YouTube title */
   title: string;
   kind: string;
@@ -752,7 +769,8 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
         if (r.kind === 'post') frames.push({ id, ak: `post${r.i}`, key: `p${r.i}-${n}`, secs: x.secs, label: labels[r.i] ? `Slide ${r.i + 1} · ${labels[r.i]}` : `Slide ${r.i + 1}`, node: postUrls[r.i] ? slideNode(id, `post${r.i}`, <FitPicture src={postUrls[r.i]} middle={postTall[r.i] && fitOf(id) === 'whole'} />, postUrls[r.i]) : <FitNode><div style={{ width: 1080, textAlign: 'center', color: '#64748b', fontSize: 60 }}>{drawing ? 'Drawing the slide…' : `Slide ${r.i + 1}`}</div></FitNode> });
         else if (r.kind === 'media') {
           const m = tl.media.find(c => c.key === r.key);
-          if (m) frames.push({ id, key: id, secs: x.secs, label: m.name, mediaKey: m.key, thumb: thumbUrl(m.ref, m.start + 0.3), video: { src: mediaUrl(m.ref), start: m.start, end: m.end, fill: m.size === 'fill', follow: m.size === 'fill' ? m.follow : undefined, zoom: Number(m.size) || 1, volume: m.volume } });
+          if (m?.still) { const pic = { src: mediaUrl(m.ref), focus: m.focus, whole: m.size !== 'fill' }; frames.push({ id, key: id, secs: x.secs, label: m.name, mediaKey: m.key, thumb: thumbUrl(m.ref, 0), pic, node: <div style={{ width: 1080, height: 1920 }}><StillPicture pic={pic} /></div> }); }
+          else if (m) frames.push({ id, key: id, secs: x.secs, label: m.name, mediaKey: m.key, thumb: thumbUrl(m.ref, m.start + 0.3), video: { src: mediaUrl(m.ref), start: m.start, end: m.end, fill: m.size === 'fill', follow: m.size === 'fill' ? m.follow : undefined, zoom: Number(m.size) || 1, volume: m.volume } });
         } else if (r.kind === 'extra' && extras[r.k]) frames.push({ id, key: `x${r.k}-${n}`, secs: x.secs, label: `My picture ${r.k + 1}`, node: <FitPicture src={extras[r.k].url} fill={fitOf(id) === 'fill'} /> });
         else if (r.kind === 'story') {
           const s = storyInfo.slides?.[r.film];
@@ -770,7 +788,7 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
           const ak = `card|${r.part}|${r.part === 'end' ? cardAk.end : r.part === 'cover' ? cardAk.cover : JSON.stringify(r.part === 'pre' ? look?.intro?.pre : look?.intro?.post)}`;
           if (node) frames.push({ ak, key: `i-${r.part}`, secs: x.secs, label: r.part === 'end' ? 'Ending' : r.part === 'cover' ? 'Hook cover' : r.part === 'pre' ? 'Pre-cover · the question' : 'Post-cover · the promise', node: slideNode(id, ak, node) });
         } else if (r.kind === 'title' && titleFilm) frames.push({ key: `title-${n}`, secs: x.secs, label: 'Finale · the title', node: <FinaleTitle film={titleFilm} /> });
-        if (frames.length > was) { const f = frames[was]; f.pid = id; core.push({ id, len: f.secs, card: !f.video, own: !!f.mediaKey, finale: r.kind === 'title', cutIn: isTitleId(id) }); }
+        if (frames.length > was) { const f = frames[was]; f.pid = id; core.push({ id, len: f.secs, card: !f.video, own: !!f.mediaKey && !f.pic, finale: r.kind === 'title', cutIn: isTitleId(id) }); }
       } else {
         const fl = loaded[x.film];
         const t = fl && filmTrailers[fl.label];
@@ -901,6 +919,8 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
     now.remember();
     if (x.kind === 'video' && x.hasAudio && x.from !== 'trailer' && !x.film && !parts && x.secs >= 8 && row !== 'sound') setOffer(true);
     if (row === 'main' && x.kind === 'video') { now.insertMain((parts || [undefined]).map(p => clipFrom(x, p)), to); return; }
+    // a picture on the main track is a piece of its own, not something on top
+    if (row === 'main' && x.kind === 'image') { now.insertMain([stillFrom(x)], to); return; }
     let at = row === 'main' ? now.timeOf(to) : to;
     const list = (parts || [undefined]).map(p => { const l = layerFrom(x, at, p); const left = Math.round((now.end - at) * 100) / 100; if (left >= 1 && l.len > left) l.len = left; at += l.len; return row === 'sound' && x.kind === 'video' && x.hasAudio ? { ...l, row: 'sound' as const, kind: 'sound' as const, duck: false } : l; });
     setTl(t => ({ ...t, layers: [...t.layers, ...list] }));
@@ -930,6 +950,7 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
     if (f.mediaKey) {
       const m = tl.media.find(c => c.key === f.mediaKey);
       if (!m) return;
+      if (m.still) { pieceSecs(f.id!, how === 'r' ? f.secs + dx : f.secs - dx); return; }
       if (f.fx?.still) { if (how === 'r') setTl(t => ({ ...t, fx: putIn(t.fx, f.id!, mixFx(f.fx, { still: Math.round(Math.max(0.04, Math.min(15, f.secs + dx)) * 100) / 100 })) })); return; }
       // a faster clip uses up more of its file per second; backwards, its ends are swapped
       const d = dx / unitOf(f.fx);
@@ -1065,7 +1086,8 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
       setPicked(list[pick].id);
       return;
     }
-    const base = b.video && ownClip(b);
+    const base = (b.video || b.pic) && ownClip(b);
+    if (base?.still) { replacePiece(b, lens.map((n, i) => ({ clip: { ...base, key: newKey(), end: n }, fx: fxs[i] })), pick); return; }
     if (base) {
       const pos = at.map(s => r3(sourceAt(base.start, base.end, b.fx, s).pos));
       const [a, z] = b.fx?.reverse ? ['end', 'start'] as const : ['start', 'end'] as const;
@@ -1291,10 +1313,10 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
   };
   const duplicate = () => {
     if (layer) { remember(); const l = { ...layer, id: newKey(), at: Math.round((layer.at + layer.len) * 100) / 100 }; setTl(t => ({ ...t, layers: [...t.layers, l] })); setPicked(l.id); return; }
-    const c = pickedFrame?.video && ownClip(pickedFrame);
+    const c = (pickedFrame?.video || pickedFrame?.pic) && ownClip(pickedFrame);
     if (!c) return;
     remember();
-    const n = { ...c, key: newKey() };
+    const n = { ...c, key: newKey(), ...(c.still ? { end: pickedFrame.secs } : {}) };
     const fx = pickedFrame.fx;
     insertMain([n], editIds.indexOf(pickedFrame.id!) + 1);
     if (fx) setTl(t => ({ ...t, fx: { ...t.fx, [`m-${n.key}`]: fx } }));
@@ -1804,7 +1826,7 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
     titlePush.current = null;
     const by = now.at - p.at;
     if (Math.abs(by) < 0.02) return;
-    setTl(t => ({ ...t, layers: t.layers.map(l => (l.at >= p.at - 0.05 && !(l.auto && l.auto.at === l.at) ? { ...l, at: Math.max(0, Math.round((l.at + by) * 100) / 100) } : l)) }));
+    setTl(t => ({ ...t, layers: t.layers.map(l => (l.at >= p.at - 0.05 && !l.mine && !(l.auto && l.auto.at === l.at) ? { ...l, at: Math.max(0, Math.round((l.at + by) * 100) / 100) } : l)) }));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- right after the title went in or out
   }, [tl.media]);
   const changeTitle = (p: Partial<TitlePrefs>) => {
@@ -2015,9 +2037,9 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
     const f = pickedFrame;
     if (!f?.id || layer) return null;
     const post = /^p(\d+)(~|$)/.exec(f.id), own = /^x\d/.test(f.id);
-    if (!f.video && !own && !(post && postTall[Number(post[1])])) return null;
+    if (!f.video && !f.pic && !own && !(post && postTall[Number(post[1])])) return null;
     return {
-      now: f.video ? (f.video.fill ? 'fill' : (f.video.zoom || 1) <= 1 ? 'whole' : '') : fitOf(f.id),
+      now: f.pic ? (f.pic.whole ? 'whole' : 'fill') : f.video ? (f.video.fill ? 'fill' : (f.video.zoom || 1) <= 1 ? 'whole' : '') : fitOf(f.id),
       set: (v, all) => {
         remember();
         const mine = all ? placed : [f];
@@ -2079,6 +2101,7 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
   /** what a block of the main track is and says, for the one-click editor */
   const aboutPiece = (f: Placed): { kind: 'slide' | 'story' | 'picture' | 'shot' | 'other'; what?: string } => {
     if (f.shot) return { kind: 'shot' };
+    if (f.pic) return { kind: 'picture', what: f.label };
     const tale = /^s(\d+)-(\d+)/.exec(f.id || '');
     if (tale) {
       const t = storyInfo.slides?.[Number(tale[1])]?.text, k = STORY_KINDS[Number(tale[2])]?.id, x = t && k ? t[k] : '';
@@ -2087,15 +2110,17 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
     return { kind: /^p\d/.test(f.id || '') ? 'slide' : /^x\d/.test(f.id || '') ? 'picture' : 'other' };
   };
   /** “Edit it for me”: hears and sees the whole timeline, then edits it like a person would */
+  const pool = useRef<Array<{ ref: string; label: string; what: string }>>([]);
   const host: EditorHost = {
     post: draftKey, limit: most, music: usesMusic ? { name: (mode === 'file' ? file?.name : tracks.find(t => t.id === trackId)?.title) || 'Music', volume } : null, setMusicVolume: v => setVolume(Math.max(0.1, Math.min(1.5, v))),
     tl, title, total: tlTotal, moods: [...new Set(tracks.map(t => t.mood))], hasMusic: usesMusic,
-    pieces: placed.filter(f => f.id).map(f => ({ id: f.id!, at: f.at, secs: f.secs, label: f.label, fx: f.fx, clip: f.mediaKey ? tl.media.find(m => m.key === f.mediaKey) : undefined, ...aboutPiece(f) })),
+    pieces: placed.filter(f => f.id).map(f => ({ id: f.id!, at: f.at, secs: f.secs, label: f.label, fx: f.fx, clip: f.mediaKey && !f.pic ? tl.media.find(m => m.key === f.mediaKey) : undefined, ...aboutPiece(f) })),
     films: listIn.map(f => f.label), size: { w: sizeOf.w, h: sizeOf.h },
     shots: listIn.flatMap(f => { const t = filmTrailers[f.label]; return t && !t.src.stills && t.clips.length ? [{ title: f.label, mine: t.own, ref: `trl:${t.id}`, secs: t.duration, zoom: t.bars && clean.trimBars ? Math.min(1.6, Math.max(1, Math.round((t.bars.srcH / t.bars.h) * 100) / 100)) : 1, clips: t.clips.map(c => ({ start: c.start, end: c.end })) }] : []; }),
-    put: (t, order, secs, gone) => { clock.pause(); clock.seek(0); setPicked(null); setTl(t); setEdits(e => ({ ...e, order, removed: gone?.length ? [...new Set([...e.removed, ...gone])] : e.removed, secs: { ...e.secs, ...secs } })); },
+    put: (t, order, secs, gone) => { clock.pause(); clock.seek(0); setPicked(null); setTl(t); setEdits(e => ({ ...e, order, removed: [...new Set([...e.removed, ...(gone || [])])].filter(id => !order.includes(id)), secs: { ...e.secs, ...secs } })); },
     extra: placed.filter(f => !f.id).reduce((a, f) => a + f.secs - (f.join?.d || 0), 0),
     setTl, captions: captionsOf, undo, needTrailers: attachSaved,
+    pictures: () => pool.current,
     critics: async () => {
       if (!autoFilms.length) return [];
       // a post about one film: its reviews on the web (new films have them there first)
@@ -2112,7 +2137,34 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
   };
   const autoEdit = useAutoEdit(host);
   const review = useReview(host, autoEdit);
+  const story2 = useStory(host, autoEdit, {
+    pictureSources: pictureSources || [], noSpoilers: review.sheet.noSpoilers, slides: renderImages,
+    films: reelFilms.map(f => ({ title: f.title, facts: [f.year, f.genres, f.platform && `on ${f.platform}`, f.date && `out ${/^\d{4}-\d\d-\d\d/.test(f.date) ? fmtDate(f.date, { day: 'numeric', month: 'long', year: 'numeric' }) : f.date}`, f.tagline, f.overview].filter(Boolean).join('. ') })),
+    points: [...review.sheet.thoughts.map(t => t.text), ...reelFilms.flatMap(f => (f.rating ? [`My rating of ${f.title}: ${f.rating} out of 5`] : []))],
+    insertStills: clips => { remember(); insertMain(clips, editIds.length); },
+  });
+  useEffect(() => { pool.current = story2.assets.filter(a => a.kind === 'picture' && a.ref && !story2.off.includes(a.v)).map(a => ({ ref: a.ref!, label: a.label, what: a.what })); });
   const issues = useIssues(host, review);
+  // ── your own voice, part by part ──
+  const voiceParts = partsOfReel(placed.map(f => ({ pid: f.pid, key: f.key, label: f.label, at: f.at, secs: f.secs, most: /^i-cover$/.test(f.key) ? 5 : /^i-(pre|post)$/.test(f.key) ? 8 : f.key === 'i-end' ? 12 : f.id && !f.video && !f.shot ? 15 : 0, title: tl.media.some(m => m.title && m.key === f.mediaKey) })), listIn.map(f => f.label));
+  const takeVoice = (part: VoicePart | null, x: MediaItem): string | null => {
+    remember();
+    const now = voiceParts.find(p => p.id === part?.id) || part;
+    const take = voiceLayer(x, now, placed[0]);
+    const { by, short } = now ? growth(now, x.secs) : { by: {}, short: Math.max(0, x.secs - tlTotal) };
+    const more = now ? now.pieces.reduce((a, p) => a + (by[p.pid!] ? by[p.pid!] - p.secs : 0), 0) : 0, end = now ? now.at + now.secs - 0.05 : 0;
+    for (const p of now?.pieces || []) if (by[p.pid!]) { if (/^i-/.test(p.key)) cardSecs(`i-${p.key.slice(2)}`, by[p.pid!]); else pieceSecs(p.pid!, by[p.pid!]); }
+    // what comes after it moves along; auto-fill and your other recordings follow their own pictures
+    setTl(t => ({ ...t, layers: putVoice(t.layers.map(l => (more > 0 && l.at >= end && !l.mine && !(l.auto && l.auto.at === l.at) ? { ...l, at: Math.round((l.at + more) * 100) / 100 } : l)), take, now) }));
+    if (short > 0.1) return `Your voice is ${short.toFixed(1)} s longer than ${now ? 'this part can be' : 'the Reel'}. Say it a little shorter, or make the part longer.`;
+    return more > 0.05 ? `It’s on the timeline. The picture stays ${more.toFixed(1)} s longer, so your sentence fits.` : 'It’s on the timeline.';
+  };
+  const pieceSpots = placed.map(f => `${f.pid}:${f.at}`).join('|');
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- only when a piece moved: the same list otherwise
+    if (tl.layers.some(l => l.mine)) setTl(t => { const layers = followPieces(t.layers, placed); return layers === t.layers ? t : { ...t, layers }; });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `pieceSpots` is where every piece is
+  }, [pieceSpots, tl.layers]);
   const seekTo = (t: number) => { clock.pause(); clock.seek(t); setShowPlan(true); };
   const editNow = (wish = '') => { setOffer(false); if (talk) closeTalk(); setTab('ai'); void autoEdit.start(wish, review.brief); };
   const aiPieces: AiPiece[] = placed.filter(f => f.id).map(f => ({ id: f.id!, label: f.label, secs: f.secs, kind: f.shot ? 'shot' : f.video ? 'video' : 'picture', hasSound: !!f.video && (f.video.volume ?? 1) > 0, now: [f.fx?.look && `look ${f.fx.look}`, f.fx?.effects?.map(e => e.id).join('+'), f.fx?.ramp && `ramp ${f.fx.ramp}`, f.fx?.speed && `${f.fx.speed}x`, f.fx?.move, f.join?.d ? `then ${f.join.type}` : ''].filter(Boolean).join(', ') || undefined }));
@@ -2284,10 +2336,27 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
           if (!made.has(b)) made.set(b, await reshaped(b, how));
           return made.get(b)!;
         };
+        /** a picture of yours in the video's shape (once per picture, also when it was split) */
+        const stills = new Map<string, Blob>();
+        const stillBlob = async (m: MediaClip) => {
+          const key = `${m.ref}|${m.size}|${m.focus ?? ''}`;
+          if (!stills.has(key)) {
+            const r = await fetch(mediaUrl(m.ref)).catch(() => null);
+            if (!r?.ok) throw new Error(`The picture “${m.name}” isn’t there any more. Take it out, or put another one in its place.`);
+            stills.set(key, m.size === 'fill' ? await covering(await r.blob(), sizeOf, m.focus) : await cardPicture(await r.blob(), sizeOf));
+          }
+          return stills.get(key)!;
+        };
         for (const x of items) {
           if (isPic(x)) {
             const id = pieceId(x);
             const own = x.pic.kind === 'media' ? tl.media.find(m => `m-${m.key}` === id) : undefined;
+            if (own?.still) {
+              const b = await stillBlob(own);
+              if (!sent.has(b)) { fd.append('cards', b, `c${n}.jpg`); sent.set(b, n++); }
+              list.push({ item: { card: sent.get(b), secs: x.secs, fx: tl.fx?.[id] }, parts: [{ id, len: x.secs, card: true }] });
+              continue;
+            }
             if (own) { list.push({ item: { media: own.ref, start: own.start, end: own.end, volume: own.volume, duck: own.duck, hush: own.title ? true : undefined, size: own.size, follow: own.size === 'fill' ? own.follow : undefined, fx: tl.fx?.[id] }, parts: [{ id, len: x.secs, own: true, cutIn: isTitleId(id) }] }); continue; }
             const b = await fitted(redrawn.get(id) || blobOf(x.pic), id, x.pic.kind);
             if (!b) continue;
@@ -2380,10 +2449,17 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
   // the single film's trailer file, for the smart edit's cutaways (it uses each film's trailer too)
   const oneTrailer = filmList.length === 1 ? filmTrailers[filmList[0].label] : undefined;
   // Closing throws the Reel away — so only the ✕ closes it (with a check), never a stray click outside.
-  const close = () => {
-    if ((busy || result) && !window.confirm(busy ? 'The Reel is still being made. Close and stop?' : 'Close the Reel maker? Download it first if you want to keep this Reel.')) return;
-    onClose();
+  const mayClose = () => !(busy || result) || window.confirm(busy ? 'The Reel is still being made. Close and stop?' : 'Close the Reel maker? Download it first if you want to keep this Reel.');
+  const close = () => { if (mayClose()) onClose(); };
+  /** the arrow at the top, and the browser's Back. False = stays open */
+  const goBack = () => {
+    if (mini) { onClose(); return true; }
+    if (!mayClose()) return false;
+    if (!initial && changed) keepDraft(draftKey, draftNow()); // the last second of changes too
+    (onAddFilms || onClose)();
+    return true;
   };
+  useBrowserBack(goBack);
   const lutMap = Object.fromEntries(luts.map(l => [l.id, l.matrix]));
   /** how high the timeline is: its rows, what you dragged it to, or all the room */
   /** the preview has the room to itself: an upright video stands at full height beside the timeline, a wide one gets most of the height above it */
@@ -2475,7 +2551,8 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
     ] },
     { name: 'More about each film', items: showBookends ? kindCards.slice(1) : [] },
     { name: 'Your own videos', items: [
-      { id: 'mine', Icon: Smartphone, name: 'My videos', hint: 'From your phone or computer, or record yourself', now: n(tl.media.filter(m => !m.talk && !m.title).length, 'clip'), peek: peekAll(placed.filter(f => f.mediaKey && !isTitleId(f.id))), onOpen: () => openShelf('mine') },
+      { id: 'mine', Icon: Smartphone, name: 'My videos', hint: 'From your phone or computer, or record yourself', now: n(tl.media.filter(m => !m.talk && !m.title && !m.key.startsWith(PLANNED)).length, 'clip'), peek: peekAll(placed.filter(f => f.mediaKey && !f.mediaKey.startsWith(PLANNED) && !isTitleId(f.id))), onOpen: () => openShelf('mine') },
+      { id: 'voice', Icon: Mic, name: 'My voice', hint: 'Talk over each film yourself, instead of an AI voice', now: n(tl.layers.filter(l => l.mine).length, 'recording'), onOpen: () => setTab('voice') },
       { id: 'talk', Icon: Mic, name: 'Smart edit my video', hint: 'You talking: pauses cut, the film shown while you talk about it', now: n(talks.length, 'edited video'), onOpen: () => { clock.pause(); setTalkUsed(true); setTalk(true); setTab('talk'); } },
       { id: 'cut', Icon: Scissors, name: 'My cuts', hint: 'Pieces you cut from a longer file, also by person', onOpen: () => openShelf('cut') },
     ] },
@@ -2490,14 +2567,38 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
       { id: 'sig', Icon: PenLine, name: 'My signature', hint: 'Your name card', now: sig.on ? 'On' : '', peek: [{ id: 'sig', label: 'My signature', on: sig.on, node: <FitNode><SignatureCard sig={sig} handle={handle || ''} accent={accent} /></FitNode> }], onOpen: () => setTab('sig') },
     ] },
   ];
+  const extraStarts: StartChoice[] = [
+    { id: 'texts', Icon: Type, name: 'Texts', hint: 'Your points, facts and rating, drawn like film titles' },
+    { id: 'voice', Icon: Mic, name: 'AI voice', hint: 'A voice tells it, when you aren’t in the video' },
+    { id: 'music', Icon: Music, name: 'Free music', hint: 'A track that suits the film. Unticked = none' },
+  ];
   const starts: StartChoice[] = [
     { id: 'mine', Icon: Smartphone, name: 'My video', hint: 'You talking: it is edited first, and everything else goes around it' },
     ...(slideCount > 0 ? [{ id: 'post', Icon: Images, name: single ? 'The post’s picture' : 'The carousel', hint: single ? 'The picture of this post' : `The ${slideCount} slides of this post` }] : []),
     ...(showBookends ? [{ id: 'story', Icon: BookOpen, name: 'Stories', hint: 'The story of each film, as slides' }] : []),
     ...(filmList.length ? [{ id: 'shots', Icon: Film, name: 'Trailer shots', hint: 'With my video: only where they fit what I say' }] : []),
+    { id: 'pictures', Icon: Images, name: 'Film pictures', hint: pictureSources?.length ? 'Posters and stills, found for you, and pictures of your own' : 'Pictures of your own' },
+    ...extraStarts,
   ];
-  const startWith = (ids: string[]) => {
+  const modes: StartMode[] = [
+    { id: 'video', Icon: Clapperboard, name: 'A video', hint: 'From pictures, the trailer, your recording, or a mix', sources: starts, on: ['texts'] },
+    { id: 'talk', Icon: Mic, name: 'A video from my recording', hint: 'You talk; the edit goes around what you say', sources: [] },
+    ...(slideCount > 1 ? [{ id: 'carousel', Icon: Images, name: 'My carousel as a video', hint: `The ${slideCount} slides move, with a plan you approve. The carousel itself stays as it is`, sources: starts.filter(x => ['post', 'shots', 'pictures', ...EXTRA_IDS].includes(x.id)), on: ['post'] }] : []),
+    ...(slideCount > 0 ? [{ id: 'slides', Icon: Images, name: single ? 'A picture post' : 'A carousel', hint: 'Goes back to the post, where you design the slides', sources: [] }] : []),
+  ];
+  const startWith = (mode: string, picks: string[]) => {
+    if (mode === 'slides') { close(); return; }
+    const ids = mode === 'talk' ? ['mine', 'shots'] : picks;
     const mine = ids.includes('mine');
+    // pictures, slides or shots without you on camera: planned first, and only from what is ticked
+    if (!mine && (ids.includes('pictures') || ids.some(x => EXTRA_IDS.includes(x)) || mode === 'carousel')) {
+      const src = { pictures: ids.includes('pictures'), trailer: ids.includes('shots'), slides: ids.includes('post') };
+      setParts({ post: src.slides, story: ids.includes('story'), shots: false });
+      story2.begin(src, { texts: ids.includes('texts'), voice: ids.includes('voice'), music: ids.includes('music') });
+      setTab('plan');
+      return;
+    }
+    if (mine && ids.includes('pictures')) story2.begin({ pictures: true, trailer: false, slides: false }, {});
     // with your video the shots aren't pieces of their own: “Edit it for me” takes them from the trailer where you talk about them
     if (mine && ids.includes('shots')) void attachSaved();
     setParts({ post: ids.includes('post'), story: ids.includes('story'), shots: ids.includes('shots') && !mine });
@@ -2546,6 +2647,7 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
       </div>
       <div id="reel-studio" role="dialog" aria-label="Reel maker" className={`flex w-full flex-col overflow-hidden bg-slate-900 shadow-2xl ${view.full ? 'h-full' : 'h-[97vh] max-w-[1600px] rounded-xl border border-slate-700'} ${mini ? 'hidden' : ''}`}>
         <div className="flex shrink-0 items-center gap-3 border-b border-slate-800 px-4 py-2">
+          <button onClick={goBack} title={onAddFilms ? 'Add, insert or take out films. Your video is kept and opens again after it' : 'Back to the post'} className="flex shrink-0 items-center gap-1.5 rounded-md bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"><ArrowLeft className="h-4 w-4" /> {onAddFilms ? 'Back · add more films' : 'Back'}</button>
           <h3 className="flex min-w-0 items-center gap-2 font-bold"><Clapperboard className="h-5 w-5 shrink-0 text-pink-400" /> <span className="shrink-0">Make a video</span> <span className="truncate text-xs font-normal text-slate-400">{title}{!talk && summary ? ` · ${summary}` : ''}</span></h3>
           <div className="ml-auto flex shrink-0 items-center gap-1">
             <VersionsMenu v={versions} now={draftNow} onRestore={restore} />
@@ -2558,7 +2660,7 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-800 bg-slate-950/40 px-4 py-2 text-xs">
           <div role="tablist" aria-label="Sections" className="flex overflow-hidden rounded-md border border-slate-700">
-            {([['add', 'Add to the Reel'], ['script', 'Script'], ['review', 'My review'], ['edit', 'Edit'], ['ai', 'AI & styles'], ['chat', 'Ask the editor'], ['from', 'From a Reel'], ['look', 'Sound'], ['check', 'Check'], ['finish', 'Finish']] as Array<[Tab, string]>).map(([id, l]) => (
+            {([['add', 'Add to the Reel'], ['plan', 'Plan'], ['script', 'Script'], ['voice', 'My voice'], ['review', 'My review'], ['edit', 'Edit'], ['ai', 'AI & styles'], ['chat', 'Ask the editor'], ['from', 'From a Reel'], ['look', 'Sound'], ['check', 'Check'], ['finish', 'Finish']] as Array<[Tab, string]>).map(([id, l]) => (
               <button key={id} role="tab" aria-selected={toolsOn && (shownTab === id || (id === 'add' && ADD_TABS.includes(shownTab)))} onClick={() => { if (talk) closeTalk(); setTab(id); }} className={`px-3 py-1.5 font-semibold ${toolsOn && (shownTab === id || (id === 'add' && ADD_TABS.includes(shownTab))) ? 'bg-slate-200 text-slate-900' : 'bg-slate-900 text-slate-300 hover:bg-slate-800'}`}>{l}</button>
             ))}
           </div>
@@ -2600,14 +2702,20 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
               onFreeze={pickedFrame?.video ? freezeHere : null} onTrimTo={layer || pickedFrame?.video ? trimTo : null} onDetach={pickedFrame?.video && !pickedFrame.fx?.speed && !pickedFrame.fx?.ramp && !pickedFrame.fx?.reverse && !pickedFrame.fx?.still ? detach : null}
               onWhole={() => setPicked(null)} onCaptions={proTarget.src && !proTarget.fx?.reverse && !proTarget.fx?.still ? writeCaptions : null} onFollow={layer?.kind === 'text' ? followFace : null} onPasteCaptions={pasteCaptions} onBeats={usesMusic && previewSrc ? readBeats : null} onCutToBeats={shownBeats.length ? () => void fitEdit({ pace: 'near', extras: false, pulse: false }) : null} onAddText={d => addStyled(d, clock.t)} />}
             {shownTab === 'script' && <ScriptPanel subject={scriptSubject} handle={handle} onHook={putScriptTexts} />}
+            {shownTab === 'voice' && <MyVoice parts={voiceParts} layers={tl.layers} lines={{ ...aiLines(tl.layers, voiceParts, story2.draft?.segs.map(s => s.say).filter(Boolean) || []), ...tl.say }} clock={clock} total={tlTotal} ai={tl.layers.filter(isAiVoice).length} subject={scriptSubject}
+              onLine={(id, text) => setTl(t => ({ ...t, say: { ...t.say, [id]: text } }))}
+              onLines={s => { const got = linesFrom(s, voiceParts); remember(); setTl(t => ({ ...t, say: { ...got, ...Object.fromEntries(Object.entries(t.say || {}).filter(([, v]) => v.trim())) } })); return Object.keys(got).length; }}
+              onTake={takeVoice} onRemove={id => { remember(); setTl(t => ({ ...t, layers: t.layers.filter(l => l.id !== id) })); }} />}
             {shownTab === 'ai' && <div className="mb-5"><EditForMe e={autoEdit} onStart={editNow} /></div>}
             {shownTab === 'review' && <ReviewPanel r={review} films={listIn.map(f => f.label)} onSeek={seekTo} onEdit={() => editNow()} />}
-            {shownTab === 'chat' && <EditChat r={review} undo={undo} />}
+            {shownTab === 'chat' && <EditChat r={review} undo={undo} talk={tl.media.some(m => !m.title && !m.still && !m.key.startsWith('plan-'))} />}
             {shownTab === 'check' && <CheckPanel issues={issues} r={review} onSeek={seekTo} />}
             {shownTab === 'ai' && <ReelAi title={title} films={listIn.map(f => f.label)} pieces={aiPieces} texts={tl.layers.filter(l => l.kind === 'text').map(l => ({ at: l.at, len: l.len, text: l.text || '' }))} total={tlTotal} moods={moods} onApply={applyAll} hasMusic={usesMusic} onVoice={item => { remember(); addFromTray(item, 'over'); }} />}
             </ToolCtx.Provider>
-            {shownTab === 'add' && bare && <ReelStart choices={starts} onStart={startWith} />}
+            {shownTab === 'add' && bare && <ReelStart modes={modes} onStart={startWith} />}
+            {shownTab === 'plan' && <StoryPanel s={story2} talk={tl.media.some(m => !m.title && !m.still && !m.key.startsWith('plan-') && !m.ref.startsWith('pic:') && m.hasAudio)} moods={moods} slide={id => <Scaled width={54} size={{ w: 1080, h: 1920 }}>{placed.find(f => f.id === id)?.node}</Scaled>} onSeek={g => { const a = story2.draft?.assets.find(q => q.v === g.v), f = a && placed.find(q => q.id === (a.piece || `m-plan-${g.id}`)); if (f) seekTo(f.at + Math.min(0.7, f.secs / 2)); }} onEditTalk={() => setTab('ai')} />}
             {shownTab === 'add' && <ReelAdd groups={addGroups} />}
+            {shownTab === 'add' && !bare && <details className="mt-5"><summary className="mb-2 cursor-pointer font-semibold text-slate-200 hover:text-white">Make something else from this post</summary><ReelStart modes={modes} onStart={startWith} /></details>}
             {shownTab === 'auto' && (
               <AutoFill page={autoPage} onPage={setAutoPage} films={autoFilms} data={autoData.got.data} options={autoOptions} busy={autoData.busy} note={autoData.note} on={autoOn}
                 onFill={s => void fillAuto(s)} onMix={mixAuto} onClear={clearAuto} onStart={() => remember()} onEdit={editAuto} onOwn={ownAuto}
@@ -2901,7 +3009,7 @@ export function ReelMaker({ coverAt = -1, endAt = -1, coverTools, coverSig, scri
               </div>
             )}
 
-            {result && <VideoShareKit auto={auto} onAuto={() => setAuto(null)} cover={ownCover} key={result.url} uses={{ trailer: hasShots || talks.some(m => m.talk!.trailer), ownVoice: !!talks.length || !!voiced, musicCredit: credit && !/Animated emoji/.test(credit) ? credit : undefined }} video={result.blob} shape={shape} caption={finalCaption} title={title} handle={handle || '@yourhandle'} youtube={youtube} slug={slug} onShape={s => setShape(s)} />}
+            {result && <VideoShareKit auto={auto} onAuto={() => setAuto(null)} cover={ownCover} key={result.url} uses={{ trailer: hasShots || talks.some(m => m.talk!.trailer), ownVoice: !!talks.length || !!voiced || tl.layers.some(l => l.mine && !l.off), musicCredit: credit && !/Animated emoji/.test(credit) ? credit : undefined }} video={result.blob} shape={shape} caption={finalCaption} title={title} handle={handle || '@yourhandle'} youtube={youtube} slug={slug} onShape={s => setShape(s)} />}
             {result && (
               <a href={result.url} download={fileName(result)} className="flex items-center justify-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 px-4 py-2 text-xs font-semibold text-slate-200">
                 <Download className="w-4 h-4" /> Only this video, as made ({result.mb.toFixed(1)} MB · {result.seconds} s)

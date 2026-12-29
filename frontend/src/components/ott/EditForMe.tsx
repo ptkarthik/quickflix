@@ -5,7 +5,7 @@ import { WANTS } from '@/lib/autoEdit';
 import type { Decision } from '@/lib/edl';
 import { clock as mmss } from '@/lib/library';
 import { thumbUrl } from '@/lib/reelTimeline';
-import { tickedModels, type AutoEdit, type EditorModel, type Letters } from './useAutoEdit';
+import { LAYOUTS, tickedModels, type ShotLayout, type AutoEdit, type EditorModel, type Letters } from './useAutoEdit';
 
 /** about 5,000 words of question and pictures in, 4,000 out */
 const about = (m: EditorModel) => (m.price ? `about $${((5000 * m.price[0] + 4000 * m.price[1]) / 1e6).toFixed(2)} an edit` : '');
@@ -53,6 +53,10 @@ export function EditForMe({ e, onStart }: { e: AutoEdit; onStart: (wish: string)
         <input value={wish} onChange={x => setWish(x.target.value)} maxLength={400} placeholder="Keep it under 40 seconds, more energy" className="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100 placeholder:text-slate-500" /></label>
       <button onClick={() => onStart(wish)} disabled={!!e.step} className="flex w-full items-center justify-center gap-2 rounded-md bg-pink-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-pink-500 disabled:opacity-60">
         {e.step ? <Loader2 className="h-4 w-4 animate-spin" /> : <WandSparkles className="h-4 w-4" />} {e.step || (r ? 'Edit it again' : 'Edit it for me')}</button>
+      <div className="flex flex-wrap gap-x-4 gap-y-2 text-slate-300">
+        <label className="flex items-center gap-2">Trailer shots while I talk <select value={e.prefs.away} onChange={x => e.setPrefs({ away: Number(x.target.value) })} className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1"><option value={0.2}>A few, mostly me</option><option value={0.5}>Balanced</option><option value={0.8}>Many</option></select></label>
+        <label className="flex items-center gap-2">Show them <select value={e.prefs.layout} onChange={x => e.setPrefs({ layout: x.target.value as ShotLayout })} className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1">{LAYOUTS.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}</select></label>
+      </div>
       <label className="flex items-center gap-2 text-slate-300"><input type="checkbox" checked={e.prefs.listFirst} onChange={x => e.setPrefs({ listFirst: x.target.checked })} /> Show me the list of changes first, change nothing before I agree</label>
       {e.err && <p role="alert" className="rounded-md border border-amber-800/60 bg-amber-950/30 px-3 py-2 text-amber-200">{e.err}</p>}
       {r && !e.step && (

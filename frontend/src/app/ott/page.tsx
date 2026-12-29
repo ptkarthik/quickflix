@@ -1,7 +1,10 @@
 'use client';
 import { MoodStrip } from '@/components/moods/MoodStrip';
+import { SpecialsStrip } from '@/components/specials/SpecialsStrip';
+import { TopStrip } from '@/components/toplists/TopStrip';
 import React, { useEffect, useState } from 'react';
 import { CalendarClock, Clapperboard, Film, ImagePlus, Layers, Library, Loader2, MonitorPlay, Plus, RefreshCw, Tv } from 'lucide-react';
+import { useBack } from '@/components/layout/BackBar';
 import { CinemaRelease, cinemaApi } from '@/lib/cinema';
 import { STAGE_COPY } from '@/lib/ottStage';
 import { OttRelease, RECENT_DAYS, TRUST_STYLE, Trust, addDays, confirmUnverified, displayTitle, fmtDate, fmtRange, isRecentlyOnOtt, isVerified, isVisible, languageLabel, ottApi, todayIst, weekStart } from '@/lib/ott';
@@ -137,6 +140,7 @@ export default function OttDeskPage() {
   /** what this tab's posts can use: titles still to come / titles already out (any date, not only the last few weeks) */
   const stagePool = postPool.filter(r => (stage === 'upcoming' ? isUpcoming(r) : !isUpcoming(r)));
   const showPosts = tab !== 'all' && section === 'posts';
+  useBack(showPosts, () => { setSection('titles'); setPostTarget(null); });
 
   const toGrid = (r: OttRelease): GridItem => ({
     id: r.id, title: displayTitle(r), poster: r.posterPath, status: r.status as GridItem['status'], trust: r.trust, rating: r.myRating, date: r.releaseDate,
@@ -255,7 +259,7 @@ export default function OttDeskPage() {
 
       <OttScopeProvider scope={scope}>
       <div className="flex-1 overflow-y-auto p-6">
-        {!loading && !error && !showPosts && <MoodStrip section="ott" className="mb-4" />}
+        {!loading && !error && !showPosts && <><TopStrip section="ott" className="mb-4" /><SpecialsStrip section="ott" className="mb-4" /><MoodStrip section="ott" className="mb-4" /></>}
         {!loading && !error && tab !== 'all' && (
           <div className="mb-4 flex flex-wrap items-center gap-3">
             <div className="flex rounded-lg border border-slate-800 bg-slate-900 p-1 text-sm">

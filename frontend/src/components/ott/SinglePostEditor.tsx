@@ -32,6 +32,8 @@ import { HashtagChips } from './HashtagChips';
 import { ReelMaker, musicMoodFor } from './ReelMaker';
 import { reelFilmOf } from '@/lib/reelHooks';
 import { trailerTitleOf } from './YouTubeMarker';
+import { DESIGNED, instagramTakes, isDesigned, reshape, soundSize, SlideSize } from '@/lib/slideSize';
+import { SlideSizeSelect } from './SlideSizeSelect';
 import { MAIN, TitleSlideNode, TitleSlides, TitleSlidesApi, newInfoSlide, newPhotoSlide, useTitleSlides, isEmptyInfo } from './TitleSlides';
 import { WhereToWatch } from './WhereToWatch';
 import { TalkingPoints } from './TalkingPoints';
@@ -458,6 +460,8 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
   };
 
   /** The finished 1080×1350 JPEG — shared by Download and Send to phone. */
+  const [savedSize, setSize] = useStored<SlideSize>(`carousel.size.${domain.kind}`, DESIGNED);
+  const size = soundSize(savedSize);
   const renderBlob = async (): Promise<Blob> => {
     if (!postRef.current) throw new Error('Preview not ready');
     const opts = { width: SLIDE_W, height: heightOf(postRef.current), pixelRatio: 1, includeQueryParams: true, quality: 0.95 };
@@ -515,6 +519,8 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
     }
   };
 
+  const sized = (list: Blob[], post = false) => (isDesigned(size) || (post && !instagramTakes(size)) ? Promise.resolve(list) : Promise.all(list.map(b => reshape(b, size))));
+
   const exportJpeg = async () => {
     if (!postRef.current) return;
     if (imageStatus === 'error') {
@@ -526,7 +532,7 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
     try {
       // A blob link is more reliable than a long data: URL, and stays on screen as a manual "Save" fallback.
       if (extraSlides > 0) {
-        const blobs = await renderAll();
+        const blobs = await sized(await renderAll());
         blobs.forEach((b, i) => {
           const a = document.createElement('a');
           a.href = URL.createObjectURL(b);
@@ -538,7 +544,7 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
         });
         return;
       }
-      const blob = await renderBlob();
+      const [blob] = await sized([await renderBlob()]);
       if (exported) URL.revokeObjectURL(exported.url);
       const file = { url: URL.createObjectURL(blob), name: `${release.title.replace(/[^\w]+/g, '-').toLowerCase()}-post.jpg`, kb: Math.round(blob.size / 1024) };
       setExported(file);
@@ -697,6 +703,7 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
             </button>
           )}
           <PlatformBar onVideo={() => setReelOpen(true)} carouselAnchor="ig-share-single" carouselLabel="Post / carousel" disabledReason={imageStatus === 'error' ? 'Pick a picture that loads first' : null} />
+          <SlideSizeSelect size={size} onSize={setSize} />
           <button onClick={exportJpeg} disabled={exporting}
             className="flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold">
             {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} {exporting ? 'Making JPEG…' : extraSlides > 0 ? `Download ${extraSlides + 1} JPEGs` : 'Download JPEG'}
@@ -707,7 +714,7 @@ function Editor({ release, brand, extraTags, onChanged, onAddToCarousel, domain 
         <div id="ig-share-single">
         <InstagramPublish
           cover={ownCover}
-          renderImages={() => renderAll()}
+          renderImages={async () => sized(await renderAll(), true)}
           caption={caption}
           kind={world ? 'world-single' : cinema ? 'cinema-single' : 'single'}
           releaseId={release.id}

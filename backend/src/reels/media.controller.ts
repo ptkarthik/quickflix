@@ -1,5 +1,5 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UploadedFiles, UseInterceptors } from '@nestjs/common';
-import { FileFieldsInterceptor } from '@nestjs/platform-express';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UploadedFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { FileFieldsInterceptor, FileInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import { sendFile } from '../handoff/send-file';
 import { FilmTrailersService } from './film-trailers.service';
@@ -36,6 +36,14 @@ export class MediaController {
     const f = files?.video?.[0];
     if (!f) throw new BadRequestException('Choose a video.');
     try { return await this.media.addMine(f, name, film); } catch (e) { dropUploads(files); throw e; }
+  }
+
+  /** POST /reel-media/picture (multipart: picture; name, credit) → {ref: "pic:…"}: a picture the timeline can keep */
+  @Post('picture')
+  @UseInterceptors(FileInterceptor('picture', { limits: { fileSize: 25 * 1024 * 1024 } }))
+  picture(@UploadedFile() f?: Express.Multer.File, @Body('name') name?: string, @Body('credit') credit?: string) {
+    if (!f?.buffer) throw new BadRequestException('Choose a picture.');
+    return this.media.addPicture(f.buffer, name, credit);
   }
 
   /** GET /reel-media/free?title=&year= : trailers of that film with an open licence. */

@@ -1,11 +1,13 @@
 'use client';
 import type { PersonalCtx } from '@/lib/personalCover';
 import { SceneCover, SceneEditor, SceneGallery, namesFilm, type SceneEdit } from '@/covers/SceneCover';
-import { sceneById, sceneFor, themeFor } from '@/covers/scenes';
+import { isMemory, quietScene, sceneById, sceneFor, themeFor } from '@/covers/scenes';
 import { PlatformBar } from '@/components/share/PlatformBar';
 import { pictureStatus, postFacts } from '@/lib/youtube';
 import { Overlay } from './Overlay';
 import { titleKeysOnly, useStored } from '@/lib/useStored';
+import { DESIGNED, instagramTakes, isDesigned, reshape, soundSize, SlideSize } from '@/lib/slideSize';
+import { SlideSizeSelect } from './SlideSizeSelect';
 import React, { useEffect, useRef, useState } from 'react';
 import { toJpeg } from '@/lib/snapshot';
 import { Check, ChevronDown, ChevronUp, Copy, Download, Eye, LayoutTemplate, Loader2, MessageSquareQuote, RotateCcw, X, SlidersHorizontal } from 'lucide-react';
@@ -23,8 +25,9 @@ import { ReelMaker, musicMoodFor } from './ReelMaker';
 import { trailerTitleOf } from './YouTubeMarker';
 import { hookIdeas, reelFilmOf } from '@/lib/reelHooks';
 import { InstagramPreview, PicturePicker, SlideStrip, SlideView } from './CarouselTools';
-import { carouselKindsFor, isEmptyInfo, kindLabel, slideStage, InfoKind, InfoSlide, InfoSlideEditor, KIND_LABEL, SlideStyle, TitleSlideNode, newInfoSlide, newPhotoSlide } from './TitleSlides';
+import { INSIGHT_KINDS, insightSlide, scenesOf, carouselKindsFor, isEmptyInfo, kindLabel, slideStage, InfoKind, InfoSlide, InfoSlideEditor, KIND_LABEL, SlideStyle, TitleSlideNode, newInfoSlide, newPhotoSlide } from './TitleSlides';
 import { PhotoPicker } from './PhotoPicker';
+import { insightOf } from '@/lib/insights';
 import { recountText } from '@/lib/readyPosts';
 import { DEFAULT_DESIGN, OUTRO_SHOWS_SUB, OUTRO_SUBS, SlideDesignChoice, outroSubFor, resolveBackdrop, resolveOutro, COVER_DESIGNS } from './SlideDesigns';
 
@@ -79,10 +82,17 @@ const PREVIEW_SCALE = 0.26;
 /** the story slide the app puts right after each title (the poster slide itself never carries the story) */
 const storyId = (titleId: string) => `story-${titleId}`;
 const isAutoStory = (c: CustomSlide) => c.id.startsWith('story-');
+/** what people loved, didn't accept and take away: the app's slide after each title */
+const glanceId = (titleId: string) => `glance-${titleId}`;
+const isAutoGlance = (c: CustomSlide) => c.id.startsWith('glance-');
 /** covers of words only (no drawing) */
 const WORD_COVERS = COVER_DESIGNS.filter(d => d.reveal === 'hidden').map(d => ({ id: d.id, name: d.name }));
 /** cover + title & story for each + end slide must fit Instagram's limit */
 const MAX_WITH_STORY = Math.floor((MAX_SLIDES - 2) / 2);
+/** with the story AND what people think on slides of their own */
+const MAX_WITH_BOTH = Math.floor((MAX_SLIDES - 2) / 3);
+/** the first sentence or so of a story, for a slide that also says what people think */
+const shortStory = (t: string) => { const s = t.trim(); if (s.length <= 170) return s; const cut = s.slice(0, 170); const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? ')); return end > 60 ? cut.slice(0, end + 1) : `${cut.slice(0, cut.lastIndexOf(' '))}…`; };
 
 export interface TitleSlideExtras {
   rank?: number;
@@ -94,6 +104,7 @@ export interface TitleSlideExtras {
   ratingText?: string;
   keepPill?: boolean;
   verdict?: string;
+  sticker?: React.ReactNode;
 }
 
 /**
@@ -102,9 +113,9 @@ export interface TitleSlideExtras {
  * The desk (OTT / cinema) supplies the titles, the wording and the caption template.
  */
 export function CarouselComposer({
-  domain, items, pool, brand, controlsTop, controls, cover, outroLine, titleExtras,
+  domain, items, pool, brand, controlsTop, controls, cover, outroLine, titleExtras, coverSticker,
   includeOutro, setIncludeOutro, hideCover, setHideCover, customSlides, setCustomSlides,
-  captionTemplate, aiRequest, captionKey, publishKind, slug, onRemoveItem, onTitleOrder, emptyHint, theme: themeProp, onTheme, onPosted, publishBlocked,
+  captionTemplate, aiRequest, captionKey, publishKind, slug, onRemoveItem, onTitleOrder, emptyHint, theme: themeProp, onTheme, onPosted, publishBlocked, addTitles,
 }: {
   domain: PostDomain;
   /** Titles on this post (in selection order). */
@@ -117,6 +128,8 @@ export function CarouselComposer({
   cover: { kicker: string; heading: string; subheading: string };
   outroLine: string;
   titleExtras: (r: PostItem, rank: number) => TitleSlideExtras;
+  /** a special sticker on the cover ("TOP 7"), given how many titles are on the post */
+  coverSticker?: (n: number) => React.ReactNode;
   includeOutro: boolean;
   setIncludeOutro: (v: boolean) => void;
   hideCover: boolean;
@@ -137,6 +150,8 @@ export function CarouselComposer({
   /** a theme chosen from outside (ready-made posts) instead of the desk's remembered one */
   theme?: ThemeChoice;
   onTheme?: (t: ThemeChoice) => void;
+  /** opens the list to add or take out titles; `then` is run when you're done with it */
+  addTitles?: (then: () => void) => void;
   onPosted?: (permalink: string | null) => void;
   /** e.g. "Accept this post first" — posting stays off until it's resolved */
   publishBlocked?: string | null;
@@ -152,6 +167,8 @@ export function CarouselComposer({
   /** Per-slide theme override: slide key → theme base id ('auto' | preset | custom). */
   const [slideThemes, setSlideThemes] = useStored<Record<string, string>>(`carousel.slideThemes.${domain.kind}`, {}, titleKeysOnly);
   /** The picture on every title slide: fills the slide (default) / poster card / the whole picture; and slides with their own choice. */
+  const [savedSize, setSize] = useStored<SlideSize>(`carousel.size.${domain.kind}`, DESIGNED);
+  const size = soundSize(savedSize);
   const [allFit, setAllFit] = useStored<'card' | 'full' | 'fit'>(`carousel.fitAll.${domain.kind}`, 'full');
   const [slideFit, setSlideFit] = useStored<Record<string, 'card' | 'full' | 'fit'>>(`carousel.fit.${domain.kind}`, {}, titleKeysOnly);
   /** Per-slide fine-tuning + optional own layout (what's shown / where) for one slide. */
@@ -212,10 +229,61 @@ export function CarouselComposer({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- when the titles (or their looked-up plots) change
   }, [itemIds, storyOn, extras]);
 
+  // ── "What people think" after every title that is out: loved, not accepted, the takeaway — read from critics and viewers ──
+  const [glanceWanted, setGlanceWanted] = useStored<boolean>('carousel.glanceSlides', true);
+  const glanceOn = glanceWanted && storyFits;
+  const glanceMade = useRef(new Set<string>());
+  /** the titles on the post right now (none once it's closed): reviews are read only for these */
+  const onPost = useRef(new Set<string>());
+  useEffect(() => { onPost.current = new Set(itemIds.split(',')); return () => { onPost.current = new Set(); }; }, [itemIds]);
+  const [reading, setReading] = useState<{ done: number; all: number; none: Array<{ id: string; name: string }> }>({ done: 0, all: 0, none: [] });
+  const [tries, setTries] = useState(0);
+  const readAgain = () => { reading.none.forEach(x => glanceMade.current.delete(x.id)); setReading(x => ({ ...x, none: [] })); setTries(n => n + 1); };
+  /** puts slides right after their title and its other slides, also when you have arranged the post yourself */
+  const placeAfter = (made: CustomSlide[]) => setOrder(o => {
+    if (!o.length) return o;
+    const next = [...o];
+    for (const m of made) {
+      const id = m.info!.titleId; const at = Math.max(next.indexOf(`c:${storyId(id)}`), next.indexOf(`t:${id}`));
+      if (at >= 0 && !next.includes(`c:${m.id}`)) next.splice(at + 1, 0, `c:${m.id}`);
+    }
+    return next;
+  });
+  useEffect(() => {
+    if (!glanceOn) return;
+    const todo = items.filter(r => !glanceMade.current.has(r.id) && slideStage(r) === 'released');
+    if (!todo.length) return;
+    todo.forEach(r => glanceMade.current.add(r.id));
+    void Promise.resolve().then(() => setReading(x => ({ ...x, all: x.all + todo.length })));
+    todo.forEach(r => void (async () => {
+      const a = await insightOf(r, { wanted: () => onPost.current.has(r.id) }).catch(() => null);
+      // taken off the post while waiting: read when it comes back
+      if (!onPost.current.has(r.id)) { glanceMade.current.delete(r.id); setReading(x => ({ ...x, done: x.done + 1 })); return; }
+      const pic = a?.insight ? (await scenesOf(q => domain.images(r.id, q)))[0] : undefined;
+      const slide = a?.insight ? insightSlide('glance', a.insight, pic) : null;
+      setReading(x => ({ ...x, done: x.done + 1, none: slide ? x.none : [...x.none, { id: r.id, name: displayTitle(r) }] }));
+      if (!slide) return;
+      const made = { ...newCustomSlide('', `${KIND_LABEL.glance} · ${displayTitle(r)}`), id: glanceId(r.id), info: { titleId: r.id, slide } };
+      setCustomSlides(cs => (cs.some(c => c.id === made.id) ? cs : [...cs, made]));
+      placeAfter([made]);
+    })());
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when the titles change
+  }, [itemIds, glanceOn, tries]);
+  /** 7 to 9 titles: no room for two slides after each, so the story's first lines go on top of what people think */
+  const together = glanceOn && storyOn && items.length > MAX_WITH_BOTH;
+  const hasGlance = (id: string) => glanceOn && customSlides.some(c => c.id === glanceId(id));
+  const shownInfo = (c: CustomSlide) => (isAutoGlance(c) ? glanceOn : isAutoStory(c) ? storyOn && !(together && hasGlance(c.info!.titleId)) : true);
+  const infoSlideOf = (c: CustomSlide): InfoSlide => {
+    const s = c.info!.slide;
+    if (!together || !isAutoGlance(c) || s.body.trim()) return s;
+    const story = customSlides.find(x => x.id === storyId(c.info!.titleId))?.info?.slide.body || '';
+    return story ? { ...s, body: shortStory(story) } : s;
+  };
+
   const allKeys = [
     ...(hideCover ? [] : ['cover']),
     // info slides come right after their title; if the title is removed from the post they go too
-    ...items.flatMap(r => [`t:${r.id}`, ...customSlides.filter(c => c.info?.titleId === r.id && (storyOn || !isAutoStory(c))).map(c => `c:${c.id}`)]),
+    ...items.flatMap(r => [`t:${r.id}`, ...customSlides.filter(c => c.info?.titleId === r.id && shownInfo(c)).sort((a, b) => Number(isAutoGlance(a)) - Number(isAutoGlance(b))).map(c => `c:${c.id}`)]),
     ...customSlides.filter(c => !c.info).map(c => `c:${c.id}`),
     ...(includeOutro ? ['outro'] : []),
   ];
@@ -255,6 +323,8 @@ export function CarouselComposer({
   // ── info slides about a title (same as the single-title editor's "More slides") ──
   const [infoEdit, setInfoEdit] = useState<string | null>(null);
   const [photoFor, setPhotoFor] = useState<string | null>(null);
+  /** the title whose reviews are being read for a slide you asked for */
+  const [adding, setAdding] = useState<string | null>(null);
   /** Puts info slides right after their title (or after that title's other info slides). */
   const insertInfo = (titleId: string, slides: InfoSlide[], edit: boolean) => {
     const r = items.find(x => x.id === titleId);
@@ -268,10 +338,19 @@ export function CarouselComposer({
     setOrder(next);
     if (edit) setInfoEdit(made[0].id);
   };
-  const addInfo = (titleId: string, kind: InfoKind) => {
+  const addInfo = async (titleId: string, kind: InfoKind) => {
     const r = items.find(x => x.id === titleId);
     if (!r) return;
     if (kind === 'photo') { setPhotoFor(titleId); return; }
+    if (INSIGHT_KINDS.includes(kind) && slideStage(r) === 'released') {
+      setAdding(titleId);
+      const a = await insightOf(r, { first: true }).catch(() => null);
+      const pics = a?.insight ? await scenesOf(q => domain.images(r.id, q)) : [];
+      setAdding(null);
+      const n = customSlides.filter(c => c.info?.titleId === titleId).length;
+      const made = a?.insight ? insightSlide(kind, a.insight, pics.length ? pics[n % pics.length] : undefined) : null;
+      if (made) { insertInfo(titleId, [made], true); return; }
+    }
     let sl = newInfoSlide(kind, r, extras[r.id] || null, r.myReview || '');
     if (kind === 'where' && whereMap[r.id]) sl = { ...sl, body: whereSlideText(whereMap[r.id], r) };
     // across a list: the poll asks which title, the hook uses list lines ("Have you watched these 5?")
@@ -327,6 +406,15 @@ export function CarouselComposer({
     else if (key === 'outro') setIncludeOutro(false);
     else if (key.startsWith('c:')) setCustomSlides(cs => cs.filter(c => `c:${c.id}` !== key));
     else if (key.startsWith('t:')) onRemoveItem(key.slice(2));
+  };
+  const copySlide = (key: string) => {
+    const c = customSlides.find(x => `c:${x.id}` === key);
+    if (!c) return;
+    const n: CustomSlide = { ...newCustomSlide(c.src, c.label), fit: c.fit, text: c.text, bare: c.bare };
+    if (c.info) n.info = { titleId: c.info.titleId, slide: { ...c.info.slide, id: `${c.info.slide.id}-${n.id}`, bullets: [...c.info.slide.bullets], style: { ...c.info.slide.style } } };
+    setCustomSlides(cs => [...cs, n]);
+    setOrder(keys.flatMap(k => (k === key ? [k, `c:${n.id}`] : [k])));
+    if (slideThemes[key]) setSlideThemes(m => ({ ...m, [`c:${n.id}`]: m[key] }));
   };
   const updateCustom = (id: string, patch: Partial<CustomSlide>) => setCustomSlides(cs => cs.map(c => (c.id === id ? { ...c, ...patch } : c)));
   const addCustom = (src: string, label: string) => setCustomSlides(cs => [...cs, newCustomSlide(src, label)]);
@@ -421,7 +509,8 @@ export function CarouselComposer({
     head: secret(reelMode ? noSwipe(cover.heading) || cover.heading : cover.heading) || (slideItems.length > 1 ? `${slideItems.length} films you should know` : 'Have you watched this one?'),
     sub: secret(reelMode && /^swipe/i.test(coverSub) ? '' : coverSub),
   };
-  const coverId = coverEdit.id && (sceneById(coverEdit.id) || WORD_COVERS.some(d => d.id === coverEdit.id)) ? coverEdit.id : sceneFor(coverTheme, dSeed);
+  const autoScene = isMemory(cover.kicker) ? quietScene(dSeed) : sceneFor(coverTheme, dSeed);
+  const coverId = coverEdit.id && (sceneById(coverEdit.id) || WORD_COVERS.some(d => d.id === coverEdit.id)) ? coverEdit.id : autoScene;
   const coverScene = sceneById(coverId);
   const coverNode = (id: string) => {
     const scene = sceneById(id);
@@ -429,7 +518,7 @@ export function CarouselComposer({
     return <CoverSlide design={id} backdrop={coverBg} kicker={coverEdit.kicker ?? coverWords.kicker} heading={coverEdit.head ?? coverWords.head} subheading={coverEdit.sub ?? coverWords.sub} items={[]} brand={brand} total={slideItems.length} swipe={!reelMode && slideItems.length > 0} theme={themeOf('cover')} />;
   };
   const coverTools = (
-    <SceneEditor scene={coverScene || sceneById(sceneFor(coverTheme, dSeed))!} edit={coverEdit} words={coverWords} titles={inside} onChange={editCover} onPick={() => setGallery('cover')} />
+    <SceneEditor scene={coverScene || sceneById(autoScene)!} edit={coverEdit} words={coverWords} titles={inside} onChange={editCover} onPick={() => setGallery('cover')} />
   );
   const outroNode = (id: string) => <OutroSlide design={id} backdrop={outroBg} sub={outroSub} brand={brand} line={endLine} theme={themeOf('outro')} />;
 
@@ -444,7 +533,7 @@ export function CarouselComposer({
     if (k === 'cover') {
       return {
         key: k, kind: 'cover', label: 'Cover',
-        node: coverNode(coverId),
+        node: coverSticker?.(slideItems.length) ? <div style={{ position: 'relative' }}>{coverNode(coverId)}{coverSticker(slideItems.length)}</div> : coverNode(coverId),
       };
     }
     if (k === 'outro') return { key: k, kind: 'outro', label: 'Follow slide', node: outroNode(outroId) };
@@ -453,7 +542,7 @@ export function CarouselComposer({
       if (c.info) {
         const r = items.find(x => x.id === c.info!.titleId)!;
         const wr = withPicture(r);
-        return { key: k, kind: 'custom', label: c.label, node: <TitleSlideNode slide={c.info.slide} release={wr} rating={r.myRating} image={posterUrl(wr.posterPath, 'w780')} theme={theme} brand={brand} page={page} /> };
+        return { key: k, kind: 'custom', label: c.label, node: <TitleSlideNode slide={infoSlideOf(c)} release={wr} rating={r.myRating} image={posterUrl(wr.posterPath, 'w780')} theme={theme} brand={brand} page={page} /> };
       }
       return { key: k, kind: 'custom', label: c.label, node: <ImageSlide src={c.src} fit={c.fit} text={c.text} brand={brand} page={page} bare={c.bare} theme={theme} /> };
     }
@@ -481,6 +570,12 @@ export function CarouselComposer({
     return out;
   };
 
+  /** for Instagram: your size, or 4:5 when it doesn't take that shape */
+  const renderForPost = async () => {
+    const list = await renderAll();
+    return isDesigned(size) || !instagramTakes(size) ? list : Promise.all(list.map(b => reshape(b, size)));
+  };
+
   /** The slides for a Reel: same design, without the carousel-only swipe hint and page numbers. */
   const renderForReel = async (): Promise<Blob[]> => {
     setReelMode(true);
@@ -495,18 +590,18 @@ export function CarouselComposer({
   const exportAll = async () => {
     setExporting('Preparing…');
     try {
-      const nodes = slideRefs.current.slice(0, totalSlides).filter(Boolean) as HTMLDivElement[];
+      const blobs = await renderAll();
       // includeQueryParams is essential: every poster goes through /api/proxy-image?url=…, and by default
       // html-to-image caches by URL *without* the query string — which put one film's poster on every slide.
-      if (nodes[0]) await toJpeg(nodes[0], renderOpts).catch(() => null); // warm-up: first render sometimes drops images
-      for (let i = 0; i < nodes.length; i++) {
-        setExporting(`Exporting ${i + 1}/${nodes.length}…`);
-        const dataUrl = await toJpeg(nodes[i], { ...renderOpts, quality: 0.95 });
+      for (let i = 0; i < blobs.length; i++) {
+        setExporting(`Exporting ${i + 1}/${blobs.length}…`);
+        const url = URL.createObjectURL(isDesigned(size) ? blobs[i] : await reshape(blobs[i], size));
         const a = document.createElement('a');
-        a.href = dataUrl;
+        a.href = url;
         a.download = `${slug}-${String(i + 1).padStart(2, '0')}.jpg`;
         a.click();
         await new Promise(r => setTimeout(r, 350)); // let the browser handle each download
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
       }
       setExporting(null);
     } catch (err) {
@@ -573,7 +668,7 @@ export function CarouselComposer({
           <div id="ig-share-carousel" className="space-y-2">
           <InstagramPublish
             cover={ownCover}
-            renderImages={renderAll}
+            renderImages={renderForPost}
             caption={caption}
             kind={publishKind}
             onPosted={onPosted}
@@ -591,6 +686,11 @@ export function CarouselComposer({
           <label className={`flex items-center gap-1.5 text-xs ${storyFits ? 'text-slate-300' : 'text-slate-500'}`} title={storyFits ? 'Each title’s story on its own slide, right after its poster' : `Instagram allows ${MAX_SLIDES} slides — story slides fit up to ${MAX_WITH_STORY} titles`}>
             <input type="checkbox" checked={storyOn} disabled={!storyFits} onChange={e => setStoryWanted(e.target.checked)} /> Story as next slide{storyFits ? '' : ` (up to ${MAX_WITH_STORY} titles)`}
           </label>
+          <label className={`flex items-center gap-1.5 text-xs ${storyFits ? 'text-slate-300' : 'text-slate-500'}`} title={storyFits ? 'After each title that is out: what people loved, what they didn’t accept, and what stays with you' : `Instagram allows ${MAX_SLIDES} slides — these fit up to ${MAX_WITH_STORY} titles`}>
+            <input type="checkbox" checked={glanceOn} disabled={!storyFits} onChange={e => setGlanceWanted(e.target.checked)} /> What people think as next slide
+            {glanceOn && reading.done < reading.all && <span className="text-emerald-300">· reading reviews {reading.done}/{reading.all}…</span>}
+            {glanceOn && reading.done >= reading.all && reading.none.length > 0 && <button type="button" onClick={readAgain} className="text-amber-300 underline hover:text-amber-100" title={reading.none.map(x => x.name).join(', ')}>· nothing found for {reading.none.length}, try again</button>}
+          </label>
           <label className="flex items-center gap-1.5 text-xs text-slate-400" title="The picture on every title slide (you can still change one slide below it)">Pictures
             <select value={allFit} onChange={e => { setAllFit(e.target.value as typeof allFit); setSlideFit({}); }} className="rounded-md bg-slate-950 border border-slate-700 px-2 py-1 text-xs text-slate-200">
               <option value="full">Fill the slide</option>
@@ -605,6 +705,7 @@ export function CarouselComposer({
               <option value="off">Off</option>
             </select>
           </label>
+          <SlideSizeSelect size={size} onSize={setSize} />
         </div>
         <SlideStrip
           restore={[
@@ -615,6 +716,7 @@ export function CarouselComposer({
           scale={PREVIEW_SCALE}
           onMove={moveSlide}
           onRemove={removeSlide}
+          onCopy={copySlide}
           onAdd={() => setPicker({ kind: 'new' })}
           onPicture={key => setPicker(key.startsWith('t:') ? { kind: 'title', releaseId: key.slice(2) } : { kind: 'custom', id: key.slice(2) })}
           slideRef={(i, el) => { slideRefs.current[i] = el; }}
@@ -649,9 +751,9 @@ export function CarouselComposer({
                     className={`w-full flex items-center justify-center gap-1 rounded px-1.5 py-1 text-[11px] ${adjustFor === s.key ? 'bg-indigo-600 text-white' : slideAdjust[s.key] || slideLooks[s.key] ? 'bg-amber-700/40 text-amber-100' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}>
                     <SlidersHorizontal className="w-3 h-3" /> {slideAdjust[s.key] || slideLooks[s.key] ? 'Adjusted — edit' : 'Adjust this slide'}
                   </button>
-                  <select value="" onChange={ev => ev.target.value && addInfo(id, ev.target.value as InfoKind)} title="Add a slide about this title right after it"
+                  <select value="" onChange={ev => ev.target.value && void addInfo(id, ev.target.value as InfoKind)} title="Add a slide about this title right after it"
                     className="w-full rounded bg-slate-800 border border-slate-700 px-1.5 py-1 text-[11px] text-slate-200">
-                    <option value="">+ Add for this title…</option>
+                    <option value="">{adding === id ? 'Reading the reviews…' : '+ Add for this title…'}</option>
                     {(['photo', ...(items.find(x => x.id === id) ? carouselKindsFor(items.find(x => x.id === id)!) : [])] as InfoKind[]).map(kd => <option key={kd} value={kd}>{kd === 'photo' ? 'Pictures (pick several)…' : items.find(x => x.id === id) ? kindLabel(kd, items.find(x => x.id === id)!) : KIND_LABEL[kd]}</option>)}
                   </select>
                   {(() => {
@@ -772,7 +874,7 @@ export function CarouselComposer({
               <div className="mx-auto overflow-hidden rounded-md border border-slate-700" style={{ width: SLIDE_W * PS, height: SLIDE_H * PS }}>
                 <div style={{ transform: `scale(${PS})`, transformOrigin: 'top left', width: SLIDE_W, height: SLIDE_H }}>{view.node}</div>
               </div>
-              <InfoSlideEditor key={c.id} slide={c.info.slide} release={r} list={slideItems} rating={r.myRating} domainKind={domain.kind} loadImages={q => domain.images(r.id, q)} onUpdate={p => patchInfo(c.id, p)} onRestyle={p => restyleInfo(c.id, p)} onClose={() => setInfoEdit(null)} />
+              <InfoSlideEditor key={c.id} slide={infoSlideOf(c)} release={r} list={slideItems} rating={r.myRating} domainKind={domain.kind} loadImages={q => domain.images(r.id, q)} onUpdate={p => patchInfo(c.id, p)} onRestyle={p => restyleInfo(c.id, p)} onClose={() => setInfoEdit(null)} />
               <button onClick={() => setInfoEdit(null)} className="w-full rounded-md bg-indigo-600 hover:bg-indigo-700 py-1.5 text-sm font-semibold text-white">Done</button>
             </div>
             </Overlay>
@@ -863,7 +965,7 @@ export function CarouselComposer({
             </Overlay>
           );
         })()}
-        {reelOpen && <ReelMaker coverAt={slideViews.findIndex(v => v.key === 'cover')} endAt={slideViews.findIndex(v => v.key === 'outro')} coverTools={coverTools} coverSig={JSON.stringify(coverEdit)} ownCover={ownCover} renderImages={renderForReel} caption={caption} slideCount={totalSlides} slug={slug} title={cover.heading} handle={brand.handle} accent={postTheme.accent} kind={`${publishKind}-reel`} trailerTitles={items.map(trailerTitleOf)} mood={musicMoodFor(slideItems.map(r => r.genres || '').join(','))} slideLabels={slideViews.map(v => (v.kind === 'title' ? v.label : ''))} storySlides={slideViews.map(v => customSlides.some(c => `c:${c.id}` === v.key && isAutoStory(c)))} pictureSources={items.map(r => ({ label: displayTitle(r), load: (q?: string) => domain.images(r.id, q) }))} films={slideItems.map(r => { const f = reelFilmOf(r, displayTitle(r)); const own = customSlides.find(c => c.id === storyId(r.id))?.info?.slide.body; return own ? { ...f, overview: own } : f; })} youtube={{ kind: publishKind, slideTexts: [cover.kicker, cover.heading, coverSub, ...slideItems.map(r => r.title)], ...postFacts(slideItems, domain.kind), film: slideItems.length === 1 ? { title: slideItems[0].title, year: slideItems[0].originalYear ? String(slideItems[0].originalYear) : null } : null, pictures: slideItems.map((r, k) => ({ slide: k + 2, status: pictureStatus(r.posterPath) })) }} onClose={() => setReelOpen(false)} />}
+        {reelOpen && <ReelMaker coverAt={slideViews.findIndex(v => v.key === 'cover')} endAt={slideViews.findIndex(v => v.key === 'outro')} coverTools={coverTools} coverSig={JSON.stringify(coverEdit)} ownCover={ownCover} renderImages={renderForReel} caption={caption} slideCount={totalSlides} slug={slug} title={cover.heading} handle={brand.handle} accent={postTheme.accent} kind={`${publishKind}-reel`} trailerTitles={items.map(trailerTitleOf)} mood={musicMoodFor(slideItems.map(r => r.genres || '').join(','))} slideLabels={slideViews.map(v => (v.kind === 'title' ? v.label : ''))} storySlides={slideViews.map(v => customSlides.some(c => `c:${c.id}` === v.key && isAutoStory(c)))} pictureSources={items.map(r => ({ label: displayTitle(r), load: (q?: string) => domain.images(r.id, q) }))} films={slideItems.map(r => { const f = reelFilmOf(r, displayTitle(r)); const own = customSlides.find(c => c.id === storyId(r.id))?.info?.slide.body; return own ? { ...f, overview: own } : f; })} youtube={{ kind: publishKind, slideTexts: [cover.kicker, cover.heading, coverSub, ...slideItems.map(r => r.title)], ...postFacts(slideItems, domain.kind), film: slideItems.length === 1 ? { title: slideItems[0].title, year: slideItems[0].originalYear ? String(slideItems[0].originalYear) : null } : null, pictures: slideItems.map((r, k) => ({ slide: k + 2, status: pictureStatus(r.posterPath) })) }} onClose={() => setReelOpen(false)} onAddFilms={addTitles && (() => { setReelOpen(false); addTitles(() => setReelOpen(true)); })} />}
         {previewOpen && (
           <InstagramPreview slides={slideViews} handle={brand.handle} accent={brand.accent} caption={caption} onMove={moveSlide} onClose={() => setPreviewOpen(false)} />
         )}

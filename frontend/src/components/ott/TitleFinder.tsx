@@ -6,6 +6,7 @@ import { OttRelease, addDays, fmtRange, languageLabel, posterUrl, todayIst } fro
 import { CinemaRelease } from '@/lib/cinema';
 import { RatingBy, WorldFacets, WorldTitle, awardLabel, langName as worldLangName, ratingLabel, worldApi } from '@/lib/world';
 import { PostItem, cinemaPostItem, worldPostItem } from '@/lib/postDomain';
+import type { FindStart } from '@/lib/topLists';
 import { Desk, ScoreMap, deskScope, fetchScores, scoreKey, usable, worldScope } from '@/lib/readyPosts';
 
 const sel = 'rounded-md bg-slate-950 border border-slate-700 px-2 py-1 text-xs text-slate-200';
@@ -15,7 +16,9 @@ const PAGE = 24;
  * Find titles for a post: starts inside what the post is about (its genre / language / list), best-rated first,
  * with search + filters (language, genre, years, rating, sort…). Untick "Only …" to search everything on the desk.
  */
-export function TitleFinder({ desk, templateId, windowFrom, windowTo, inPost, onAdd, ott = [], cinema = [], onlyApproved = false, onRemove, wide = false, ready, sure }: {
+export function TitleFinder({ desk, templateId, windowFrom, windowTo, inPost, onAdd, ott = [], cinema = [], onlyApproved = false, onRemove, wide = false, ready, sure, start }: {
+  /** World: the filters the post was made from (they may arrive a moment later) */
+  start?: FindStart;
   desk: Desk;
   templateId: string;
   windowFrom?: string | null;
@@ -36,7 +39,7 @@ export function TitleFinder({ desk, templateId, windowFrom, windowTo, inPost, on
   sure?: (id: string) => boolean;
 }) {
   return desk === 'world'
-    ? <WorldFinder templateId={templateId} inPost={inPost} onAdd={onAdd} onRemove={onRemove} wide={wide} />
+    ? <WorldFinder key={start ? 'own' : 'any'} start={start} templateId={templateId} inPost={inPost} onAdd={onAdd} onRemove={onRemove} />
     : <DeskFinder desk={desk} templateId={templateId} windowFrom={windowFrom} windowTo={windowTo} inPost={inPost} onAdd={onAdd} rows={desk === 'ott' ? ott : (cinema as unknown as OttRelease[])} onlyApproved={onlyApproved} onRemove={onRemove} wide={wide} ready={ready} sure={sure} />;
 }
 
@@ -60,16 +63,20 @@ function Row({ poster, title, sub, score, warn, added, onAdd, onRemove }: { onRe
 
 // ───────────────────────── World: the whole database, server-side ─────────────────────────
 
-function WorldFinder({ templateId, inPost, onAdd, onRemove, wide }: { onRemove?: (id: string) => void; wide?: boolean; templateId: string; inPost: string[]; onAdd: (it: PostItem) => void }) {
+function WorldFinder({ templateId, inPost, onAdd, onRemove, start }: { onRemove?: (id: string) => void; start?: FindStart; templateId: string; inPost: string[]; onAdd: (it: PostItem) => void }) {
   const scope = useMemo(() => worldScope(templateId), [templateId]);
   const baseKind = scope?.filter.kind || 'movie';
-  const [onlyScope, setOnlyScope] = useState(!!scope && !wide);
-  const [kind, setKind] = useState<'movie' | 'tv'>(baseKind === 'tv' ? 'tv' : 'movie');
+  const [onlyScope, setOnlyScope] = useState(!!scope);
+  const [kind, setKind] = useState<'movie' | 'tv'>((start?.kind || baseKind) === 'tv' ? 'tv' : 'movie');
+  /** the post has filters of its own (language, year…): the list starts with them */
+  const own = !!start && !!(start.language || start.genre || start.yearFrom || start.yearTo || start.country || start.provider);
+  const [country, setCountry] = useState(start?.country || '');
+  const [provider, setProvider] = useState(start?.provider || '');
   const [q, setQ] = useState('');
-  const [lang, setLang] = useState('');
-  const [genre, setGenre] = useState('');
-  const [yearFrom, setYearFrom] = useState('');
-  const [yearTo, setYearTo] = useState('');
+  const [lang, setLang] = useState(start?.language || '');
+  const [genre, setGenre] = useState(start?.genre || '');
+  const [yearFrom, setYearFrom] = useState(start?.yearFrom || '');
+  const [yearTo, setYearTo] = useState(start?.yearTo || '');
   const [minRating, setMinRating] = useState('');
   /** '' = the list's own minimum (or 200 when searching everything) */
   const [minVotes, setMinVotes] = useState('');
@@ -83,13 +90,16 @@ function WorldFinder({ templateId, inPost, onAdd, onRemove, wide }: { onRemove?:
   /** how well known: '' any · 'rare' ≤20K IMDb votes · 'lesser' ≤100K */
   const [fame, setFame] = useState('');
   const [facets, setFacets] = useState<WorldFacets | null>(null);
-  const [res, setRes] = useState<{ total: number; items: WorldTitle[] } | null>(null);
+  /** `outside`: nothing inside the filters has that name, so these come from all titles */
+  const [res, setRes] = useState<{ total: number; items: WorldTitle[]; outside?: boolean } | null>(null);
   const [take, setTake] = useState(PAGE);
   const [busy, setBusy] = useState(false);
   const k = onlyScope && scope ? (scope.filter.kind as 'movie' | 'tv') || 'movie' : kind;
 
   useEffect(() => { worldApi.facets(k).then(setFacets, () => null); }, [k]);
 
+  /** one language, year or country has too few votes for a floor (the order already puts well-voted ones first) */
+  const narrow = !!(lang || yearFrom || country);
   const filter = useMemo(() => {
     const base = onlyScope && scope ? { ...scope.filter } : { kind: k };
     const f: Record<string, string | undefined> = { ...(base as Record<string, string | undefined>), kind: k };
@@ -103,31 +113,48 @@ function WorldFinder({ templateId, inPost, onAdd, onRemove, wide }: { onRemove?:
     if (lang) f.language = lang;
     // your genre narrows the list's genre (both must match)
     if (genre) f.genre = f.genre ? `${f.genre},${genre}` : genre;
+    if (country) f.country = country;
+    if (provider) f.provider = provider;
     if (yearFrom) f.yearFrom = yearFrom;
     if (yearTo) f.yearTo = yearTo;
     if (minRating) f.minRating = minRating;
     if (!notApproved) f.status = 'APPROVED';
     // a 10.0 from five people shouldn't top "Top rated": a vote floor unless you're looking a title up by name
     if (minVotes) f.minVotes = minVotes === 'any' ? undefined : minVotes;
-    else if (!(onlyScope && scope)) f.minVotes = q.trim() ? undefined : '200';
+    else if (!(onlyScope && scope)) f.minVotes = q.trim() || narrow ? undefined : '200';
     return f;
-  }, [onlyScope, scope, k, sort, q, lang, genre, yearFrom, yearTo, minRating, minVotes, notApproved, gems, ratedBy, awarded, fame]);
+  }, [onlyScope, scope, k, sort, q, lang, genre, yearFrom, yearTo, minRating, minVotes, notApproved, gems, ratedBy, awarded, fame, country, provider, narrow]);
   const fKey = JSON.stringify(filter);
 
   useEffect(() => {
     let stop = false;
     const t = setTimeout(() => {
       setBusy(true);
-      worldApi.list({ ...JSON.parse(fKey), skip: 0, take }).then(r => { if (!stop) setRes(r); }, () => null).finally(() => { if (!stop) setBusy(false); });
+      worldApi.list({ ...JSON.parse(fKey), skip: 0, take }).then(async r => {
+        const f = JSON.parse(fKey) as Record<string, string>;
+        if (r.total || !f.q) return r;
+        const all = await worldApi.list({ kind: f.kind, q: f.q, sort: 'score', skip: 0, take } as Parameters<typeof worldApi.list>[0]);
+        return all.total ? { ...all, outside: true } : r;
+      }).then(r => { if (!stop) setRes(r); }, () => null).finally(() => { if (!stop) setBusy(false); });
     }, 300);
     return () => { stop = true; clearTimeout(t); };
   }, [fKey, take]);
 
-  const reset = () => { setQ(''); setLang(''); setGenre(''); setYearFrom(''); setYearTo(''); setMinRating(''); setMinVotes(''); setSort(''); setGems(false); setRatedBy(''); setAwarded(false); setFame(''); setTake(PAGE); };
+  const clear = (s?: FindStart) => { setQ(''); setLang(s?.language || ''); setGenre(s?.genre || ''); setYearFrom(s?.yearFrom || ''); setYearTo(s?.yearTo || ''); setCountry(s?.country || ''); setProvider(s?.provider || ''); if (s) setKind(s.kind); setMinRating(''); setMinVotes(''); setSort(''); setGems(false); setRatedBy(''); setAwarded(false); setFame(''); setTake(PAGE); };
+  const isOwn = own && lang === start.language && genre === start.genre && yearFrom === start.yearFrom && yearTo === start.yearTo && country === start.country && provider === start.provider && k === start.kind;
+  const langNames = (v: string) => v.split(',').map(x => worldLangName(x)).join(' + ');
   const years = Array.from({ length: 2027 - 1920 }, (_, i) => String(2026 - i));
   return (
     <div className="space-y-2">
       <Header scopeLabel={scope?.label} onlyScope={onlyScope} setOnlyScope={v => { setOnlyScope(v); setTake(PAGE); }} total={res?.total} busy={busy} />
+      {own && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <button onClick={() => clear(start)} aria-pressed={isOwn} className={`rounded-md px-3 py-1.5 font-semibold ${isOwn ? 'bg-pink-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}>
+            Like this post: {[start.language && langNames(start.language), start.genre.replace(/,/g, ' + '), start.kind === 'tv' ? 'series' : 'films', start.yearFrom && start.yearFrom === start.yearTo ? start.yearFrom : start.yearFrom || start.yearTo ? `${start.yearFrom || '…'}–${start.yearTo || 'now'}` : '', start.country, start.provider].filter(Boolean).join(' · ')}
+          </button>
+          <button onClick={() => { clear(); setOnlyScope(false); }} aria-pressed={!lang && !genre && !yearFrom && !yearTo && !country && !provider} className={`rounded-md px-3 py-1.5 font-semibold ${!lang && !genre && !yearFrom && !yearTo && !country && !provider ? 'bg-pink-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}>All titles</button>
+        </div>
+      )}
       <SearchBox q={q} setQ={v => { setQ(v); setTake(PAGE); }} placeholder="Search any title…" />
       <div className="flex flex-wrap items-center gap-1.5">
         <Filter className="w-3.5 h-3.5 text-slate-500" />
@@ -136,17 +163,19 @@ function WorldFinder({ templateId, inPost, onAdd, onRemove, wide }: { onRemove?:
         )}
         <select value={lang} onChange={e => setLang(e.target.value)} className={sel} title="Language">
           <option value="">{onlyScope && scope?.filter.language ? 'List’s language' : 'Any language'}</option>
+          {lang && !(facets?.languages || []).slice(0, 80).some(l => l.value === lang) && <option value={lang}>{langNames(lang)}</option>}
           {(facets?.languages || []).slice(0, 80).map(l => <option key={l.value} value={l.value}>{worldLangName(l.value)} ({l.n})</option>)}
         </select>
         <select value={genre} onChange={e => setGenre(e.target.value)} className={sel} title="Genre">
           <option value="">{onlyScope && scope?.filter.genre ? 'List’s genre' : 'Any genre'}</option>
+          {genre && !(facets?.genres || []).some(g => g.value === genre) && <option value={genre}>{genre.replace(/,/g, ' + ')}</option>}
           {(facets?.genres || []).map(g => <option key={g.value} value={g.value}>{g.value}</option>)}
         </select>
         <select value={yearFrom} onChange={e => setYearFrom(e.target.value)} className={sel} title="From year"><option value="">From year</option>{years.map(y => <option key={y} value={y}>{y}</option>)}</select>
         <select value={yearTo} onChange={e => setYearTo(e.target.value)} className={sel} title="To year"><option value="">To year</option>{years.map(y => <option key={y} value={y}>{y}</option>)}</select>
         <select value={minRating} onChange={e => setMinRating(e.target.value)} className={sel} title="Minimum rating"><option value="">Any rating</option>{['6', '6.5', '7', '7.5', '8', '8.5'].map(x => <option key={x} value={x}>⭐ {x}+</option>)}</select>
         <select value={minVotes} onChange={e => setMinVotes(e.target.value)} className={sel} title="Minimum votes">
-          <option value="">{onlyScope && scope ? 'List’s vote minimum' : 'Votes: 200+'}</option><option value="any">Any votes</option><option value="50">50+ votes</option><option value="1000">1,000+ votes</option><option value="10000">10,000+ votes</option><option value="100000">100,000+ votes</option>
+          <option value="">{onlyScope && scope ? 'List’s vote minimum' : q.trim() || narrow ? 'Any votes' : 'Votes: 200+'}</option><option value="any">Any votes</option><option value="50">50+ votes</option><option value="1000">1,000+ votes</option><option value="10000">10,000+ votes</option><option value="100000">100,000+ votes</option>
         </select>
         <select value={sort} onChange={e => setSort(e.target.value)} className={sel} title="Order">
           <option value="">{onlyScope && scope ? 'List’s order' : 'Top rated'}</option><option value="score">Top rated (weighted)</option><option value="gem">💎 Gem score</option><option value="imdb">IMDb rating</option><option value="rt">Rotten Tomatoes %</option>
@@ -161,8 +190,11 @@ function WorldFinder({ templateId, inPost, onAdd, onRemove, wide }: { onRemove?:
         <label className="flex items-center gap-1 text-[11px] text-slate-300" title="High IMDb rating, not famous, not a franchise entry or sequel"><input type="checkbox" checked={gems} onChange={e => setGems(e.target.checked)} /> 💎 Hidden gems only</label>
         <label className="flex items-center gap-1 text-[11px] text-slate-300" title="Won a festival or animation award (Wikidata)"><input type="checkbox" checked={awarded} onChange={e => setAwarded(e.target.checked)} /> 🏆 Award winners</label>
         <label className="flex items-center gap-1 text-[11px] text-slate-400"><input type="checkbox" checked={notApproved} onChange={e => setNotApproved(e.target.checked)} /> include not-yet-approved</label>
-        <button onClick={reset} className="text-[11px] text-slate-500 hover:text-white">Reset</button>
+        {country && <button onClick={() => setCountry('')} title="Any country" className="flex items-center gap-1 rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-200">Country: {country} <X className="h-3 w-3" /></button>}
+        {provider && <button onClick={() => setProvider('')} title="Any platform" className="flex items-center gap-1 rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-200">On {provider} <X className="h-3 w-3" /></button>}
+        <button onClick={() => clear(start)} className="text-[11px] text-slate-500 hover:text-white">Reset</button>
       </div>
+      {res?.outside && <p className="text-xs text-amber-300">Nothing called “{q.trim()}” with these filters. Found in all titles:</p>}
       <ul className="max-h-[420px] space-y-0.5 overflow-y-auto overscroll-contain pr-1">
         {res?.items.map(t => (
           <Row key={t.id} poster={t.posterPath} title={`${t.title}${t.year ? ` (${t.year})` : ''}`}

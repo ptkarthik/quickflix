@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react';
 import { API_BASE } from './api';
 import { playLen, sourceAt, speedParts, type Fx, type Join } from './pro-core';
 import type { PlanItem } from './reelPlan';
+import type { Story } from './director';
 
 /* ───────────── what can go on a timeline (backend: reels/media.util.ts) ───────────── */
 
@@ -31,7 +32,8 @@ export const itemThumb = (x: { ref: string; kind: MediaKind; secs: number }) => 
 
 /** A video you placed on the main track. */
 export interface MediaClip { /** your title video, and where it goes */ title?: 'afterCover' | 'end'; key: string; ref: string; name: string; start: number; end: number; /** the whole file */ dur: number; hasAudio: boolean; volume: number; /** 'fill' or a zoom, as for trailer shots */ size: string; /** music gets quieter while it plays */ duck: boolean; /** made by the smart edit: what's already in it */ talk?: { credit: string; trailer: boolean };
-  /** full screen following a face: [seconds in the file, 0–1 across the picture] */ follow?: Array<[number, number]> }
+  /** full screen following a face: [seconds in the file, 0–1 across the picture] */ follow?: Array<[number, number]>;
+  /** a picture, not a video: it has no time of its own (its length is the block's) */ still?: boolean; /** which part of a wide picture is seen, 0–1 */ focus?: number }
 export interface Box { x: number; y: number; w: number; h: number }
 export type TextLook = 'box' | 'plain' | 'outline';
 /** Your own design of a text (what isn't set comes from its look). */
@@ -40,19 +42,24 @@ export interface TextStyle { font?: string; color?: string; /** '' = no box */ b
 export type WordMode = 'type' | 'words' | 'karaoke';
 /** Something over the main track, at its own time. */
 export interface Layer {
-  id: string; row: 'over' | 'text' | 'sound' | 'fx'; /** adjust = looks and effects over everything below, for a while */ kind: MediaKind | 'text' | 'adjust'; name: string; at: number; len: number;
+  /** a picture that fills its box (its edges are cut) */ fill?: boolean; id: string; row: 'over' | 'text' | 'sound' | 'fx'; /** adjust = looks and effects over everything below, for a while */ kind: MediaKind | 'text' | 'adjust'; name: string; at: number; len: number;
   ref?: string; /** where in its own file it starts; the whole file (0 = no length: pictures, texts, GIFs) */ start: number; dur: number;
   hasAudio: boolean; volume: number; box: Box; round: boolean; mirror: boolean; duck: boolean; /** hidden or muted, but still there */ off?: boolean;
   text?: string; look?: TextLook; textSize?: number; style?: TextStyle; words?: WordMode; /** when each word is said (seconds into the text) */ timing?: number[];
   fx?: Fx;
+  /** how much closer inside its own box (1 = as it is): a trailer's black bars stay out of it */ near?: number;
   /** a wide video that fills the screen: which part is seen, 0 = its left, 1 = its right (none = the middle) */ pan?: number;
   /** a film-title effect (lib/cine): how a text is drawn letter by letter, or what bursts behind a sticker */
   cine?: string;
   /** put there by auto-fill: for which film and what; where it was put (moved by you = it stays where you left it); away = its film isn't on the timeline now */
   auto?: { id: string; at: number; len: number; need?: number; away?: boolean };
+  /** your own recorded voice: for which part, and the piece it stays with (where that piece was, and how far into it you start) */
+  mine?: { part: string; id: string; was: number; off: number };
 }
 export interface Tracks { /** what was done to this edit, newest last: goes along with Undo */ log?: Array<{ at: number; by: string; text: string; ops: string[] }>;
   media: MediaClip[]; layers: Layer[];
+  /** what you want to say on each part (My voice), by the part's id */
+  say?: Record<string, string>;
   /** looks, effects, speed … of the pieces on the main track (by their id) */
   fx?: Record<string, Fx>;
   /** your transitions, by the id of the piece before them */
@@ -73,6 +80,8 @@ export interface Tracks { /** what was done to this edit, newest last: goes alon
   noLight?: boolean;
   /** your title video was put in (taken out by you = it stays out) */
   titled?: boolean;
+  /** the plan a video without you on camera was built from (lib/director) */
+  story?: Story | null;
   /** markers you put on the timeline (seconds) */
   marks?: number[];
   /** rows you locked (can't be changed by a click or a drag) or turned off (hidden / silent, also in the made Reel) */
@@ -102,6 +111,7 @@ export const boxOf = (l: Pick<Layer, 'box' | 'round'>, size: { w: number; h: num
 export const clipFrom = (x: MediaItem, part?: { start: number; end: number }): MediaClip => ({
   key: newKey(), ref: x.ref, name: x.name, start: part?.start ?? 0, end: part?.end ?? x.secs, dur: x.secs, hasAudio: x.hasAudio, volume: 1, size: 'fill', duck: true,
 });
+export const stillFrom = (x: { ref: string; name: string }, secs = 3): MediaClip => ({ key: newKey(), ref: x.ref, name: x.name, start: 0, end: secs, dur: 600, hasAudio: false, volume: 0, size: 'fill', duck: false, still: true });
 export function layerFrom(x: MediaItem, at: number, part?: { start: number; end: number }): Layer {
   const sound = x.kind === 'sound';
   const place = x.kind === 'video' ? PLACES[4] : { box: { x: 0.3, y: 0.12, w: 0.4, h: 0.225 }, round: false };
@@ -192,7 +202,7 @@ export function layersForRender(layers: Layer[], lead: number, size: { w: number
         return p.pics[i] === undefined || len < 0.01 ? [] : [{ ...base, kind: 'image', pic: p.pics[i], box: p.box, fit: 'contain', at: Math.max(0, at), len, from: s.from - Math.min(0, at), whole: l.len }];
       });
     }
-    return [{ ...base, kind: l.kind, ref: l.ref, box: boxOf(l, size), round: l.round, mirror: l.mirror, pan: l.pan, fit: l.kind === 'video' ? 'cover' : 'contain' }];
+    return [{ ...base, kind: l.kind, ref: l.ref, box: boxOf(l, size), round: l.round, mirror: l.mirror, pan: l.pan, near: l.near, fit: l.kind === 'video' || l.fill ? 'cover' : 'contain' }];
   });
 }
 
@@ -206,6 +216,9 @@ export function sameFilm(a?: string, b?: string): boolean {
 /* ───────────── the clock: where the white line is ───────────── */
 
 /** Kept outside React's state: it moves 60 times a second and only the line and the picture follow it. */
+/** the preview makes no sound while your voice is recorded */
+export const room = { quiet: false };
+
 export class Clock {
   t = 0;
   playing = false;

@@ -5,8 +5,10 @@ import type { ReviewDesk } from './useReview';
 
 const TRY = ['Make it 45 seconds', 'Take out the part where I repeat myself', 'Show the heroine while I talk about her', 'Start with my strongest sentence', 'Show my face at the end'];
 
+const QUIET = ['Fit it to 30 seconds', 'Make the opening more engaging', 'Smoother transitions', 'More film pictures, fewer trailer shots', 'Remove the first 5 seconds'];
+
 /** You say what should change; it says what it would do; you tick and it does it on the timeline. */
-export function EditChat({ r, undo }: { r: ReviewDesk; undo: (() => void) | null }) {
+export function EditChat({ r, undo, talk = true }: { r: ReviewDesk; /** somebody talks in it */ talk?: boolean; undo: (() => void) | null }) {
   const [text, setText] = useState('');
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [r.chat, r.busy]);
@@ -15,7 +17,7 @@ export function EditChat({ r, undo }: { r: ReviewDesk; undo: (() => void) | null
     <section className="space-y-3">
       <div><h4 className="text-sm font-bold text-white">Ask the editor</h4>
         <p className="text-slate-300">Say it in your own words, Tamil or English. It knows your whole timeline and what you say in it, and changes nothing until you agree.</p></div>
-      {!r.chat.length && <div className="flex flex-wrap gap-1.5">{TRY.map(t => <button key={t} onClick={() => go(t)} disabled={!!r.busy} className="rounded-md bg-slate-800 px-2.5 py-1.5 text-slate-200 hover:bg-slate-700 disabled:opacity-50">{t}</button>)}</div>}
+      {!r.chat.length && <div className="flex flex-wrap gap-1.5">{(r.said.length || talk ? TRY : QUIET).map(t => <button key={t} onClick={() => go(t)} disabled={!!r.busy} className="rounded-md bg-slate-800 px-2.5 py-1.5 text-slate-200 hover:bg-slate-700 disabled:opacity-50">{t}</button>)}</div>}
       <div className="space-y-2.5" role="log">
         {r.chat.map(m => m.who === 'you' ? <p key={m.id} className="ml-10 rounded-lg bg-slate-800 px-3 py-2 text-slate-100">{m.text}</p> : (
           <div key={m.id} className="mr-4 space-y-2 rounded-lg border border-slate-700 bg-slate-950/50 px-3 py-2">

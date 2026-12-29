@@ -7,5 +7,5 @@ import { LinesService } from './lines.service';
 import { MoodsService } from './moods.service';
 
 /** Weekday moods (Monday blues, Friday fright…) for every section, backed by what reviewers agree on. */
-@Module({ imports: [ExtrasModule, TrendsModule, OttModule], controllers: [MoodsController], providers: [MoodsService, LinesService] })
+@Module({ imports: [ExtrasModule, TrendsModule, OttModule], controllers: [MoodsController], providers: [MoodsService, LinesService], exports: [MoodsService] })
 export class MoodsModule {}

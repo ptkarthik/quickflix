@@ -134,8 +134,10 @@ export function CoverSlide({
 // ───────────────────────── one title ─────────────────────────
 
 export function TitleSlide({
-  item, brand, page, rank, note, theme, dateLine, badge, prevDateLine, metaLine, ratingText, oneLiner, ratingChips, look, layout = 'card', adjust, keepPill, verdict,
+  item, brand, page, rank, note, theme, dateLine, badge, prevDateLine, metaLine, ratingText, oneLiner, ratingChips, look, layout = 'card', adjust, keepPill, verdict, sticker,
 }: {
+  /** a special sticker in the corner (see Sticker.tsx) */
+  sticker?: React.ReactNode;
   /** keep the platform pill next to your own date line ("Fri, 19 Dec · In 6 days" + Netflix) */
   keepPill?: boolean;
   /** your verdict ("✅ WATCH IT") — the first chip */
@@ -185,6 +187,7 @@ export function TitleSlide({
     review: item.myReview || undefined,
     note,
     oneLiner,
+    sticker,
   };
   return (
     <LookFrame look={look ?? defaultLook('slide')} theme={t} content={content} picture={{ src: posterUrl(item.posterPath, 'w780') }} layout={layout} adjust={adjust} brand={brand} page={page} rank={rank} darken={12} />

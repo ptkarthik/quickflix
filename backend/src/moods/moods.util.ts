@@ -28,12 +28,18 @@ export interface Mood {
   mustUnless?: RegExp;
   yearTo?: number;
   maxSeasons?: number;
+  minSeasons?: number;
+  /** how the reason starts: "6 reviewers found it haunting" (default) or "6 reviewers praised the villain" */
+  say?: string;
 }
 
 const t = (label: string, re: string): [string, RegExp] => [label, new RegExp(`\\b(?:${re})\\b`, 'gi')];
 const FUNNY = [t('hilarious', 'hilarious(?:ly)?|hilarity|laugh[- ]out[- ]loud|uproarious(?:ly)?'), t('funny', 'funny|funniest|very amusing|comic gem|laughs|laugh riot'), t('witty', 'witty|wit')];
 const WARM = [t('heart-warming', 'heart[- ]?warming|warm[- ]?hearted|warmth|big[- ]hearted'), t('uplifting', 'uplifting|feel[- ]?good|joyous|joyful|life[- ]affirming'), t('charming', 'charming|charm|delightful|delight|sweet')];
+const PERFORM = '(?:powerful|brilliant|superb|outstanding|excellent|terrific|remarkable|extraordinary|magnificent|stunning|great|strong|wonderful|compelling|mesmeri[sz]ing|riveting|impressive|exceptional|nuanced|towering|phenomenal|fine|incredible|amazing|solid|convincing|best|captivating|heartfelt|stellar|standout|award[- ]worthy|career[- ]best|tour[- ]de[- ]force)[\\w ,’\'-]{0,25} (?:performances?|acting|portrayals?|turns?)|(?:performances?|acting) (?:is|are|was|were) (?:\\w+ )?(?:powerful|brilliant|superb|outstanding|excellent|terrific|remarkable|great|strong|wonderful|impressive|exceptional|phenomenal|incredible|amazing|solid|top[- ]notch|perfect)|well[- ]acted|superbly acted|beautifully acted';
+const LEAD = '(?:steals? the (?:show|film|scene)|shines?|carries the (?:film|movie|series|show)|perfectly cast|at (?:his|her|their) best|commanding|magnetic|charismatic|charisma|screen presence)';
 
+/** Films: every weekday. Used where the pool is large (World, Trending, On this day). */
 export const MOODS: Mood[] = [
   // Monday — tired, first day back
   { id: 'monday-blues', day: 1, emoji: '😌', kicker: 'Monday mood', heading: 'Monday Blues? Watch These', sub: 'feel-good films to fix your day', kind: 'movie', genre: /comedy|drama|family|romance|animation|music/i, notGenre: /horror|thriller|crime|war|action/i, tone: WARM },
@@ -62,8 +68,103 @@ export const MOODS: Mood[] = [
   // Sunday — slow down
   { id: 'sunday-cry', day: 0, emoji: '🥹', kicker: 'Sunday feelings', heading: 'Need a Good Cry? Watch These', sub: 'keep tissues ready', kind: 'movie', genre: /drama|romance/i, notGenre: /horror|action/i, tone: [t('heartbreaking', 'heart[- ]?(?:breaking|rending|wrenching)|tear[- ]?jerker|tears|devastating'), t('moving', 'moving|touching|affecting|poignant|poignancy'), t('emotional', 'emotional(?:ly)?|tender(?:ness)?|bittersweet')] },
   { id: 'sunday-beautiful', day: 0, emoji: '🌅', kicker: 'Slow Sunday', heading: '{n} Beautiful Films for a Quiet Sunday', sub: 'slow down and look', kind: 'movie', genre: /drama|romance|animation|fantasy/i, notGenre: /horror|thriller|action|crime/i, tone: [t('beautiful', 'beautiful(?:ly)?|gorgeous|visually (?:stunning|striking)|exquisite(?:ly)?'), t('poetic', 'poetic|lyrical|dreamlike|meditative|graceful'), t('gentle', 'gentle|quiet(?:ly)?|tender(?:ness)?|delicate')] },
+  { id: 'sunday-true', day: 0, emoji: '🎥', kicker: 'True story Sunday', heading: '{n} Documentaries That Open Your Eyes', sub: 'real life, better than fiction', kind: 'movie', genre: /documentary/i, tone: [t('fascinating', 'fascinating|eye[- ]opening|illuminating|insightful|informative'), t('gripping', 'gripping|riveting|compelling|engrossing'), t('powerful', 'powerful|moving|stunning|devastating|important')] },
   { id: 'sunday-binge', day: 0, emoji: '📺', kicker: 'Sunday binge', heading: '{n} Series You Can Finish This Sunday', sub: 'one season each', kind: 'tv', genre: /./, maxSeasons: 1, tone: [t('gripping', 'gripping|riveting|compelling|addictive|tense'), t('powerful', 'powerful|devastating|moving|emotional|harrowing'), t('brilliant', 'brilliant(?:ly)?|superb|masterpiece|outstanding|excellent')] },
 ];
+
+// ───────────────────────── words that several moods share ─────────────────────────
+const GRIP = [t('gripping', 'gripping|riveting|gripped|compelling'), t('tense', 'tense|tension|nail[- ]biting|nerve[- ](?:wracking|racking|shredding)|suspense|suspenseful|taut'), t('addictive', 'addictive|binge[- ]?(?:worthy|able)|hooked|page[- ]turner|edge[- ]of[- ](?:the|your)[- ]seat')];
+const MOVING = [t('moving', 'moving|touching|affecting|poignant|poignancy|heartfelt'), t('heartbreaking', 'heart[- ]?(?:breaking|rending|wrenching)|tears|devastating(?:ly)?'), t('emotional', 'emotional(?:ly)?|tender(?:ness)?|bittersweet')];
+const PRAISE = [t('brilliant', 'brilliant(?:ly)?|superb(?:ly)?|outstanding|exceptional'), t('one of the best', 'one of the (?:best|finest|greatest)|best (?:films?|series|shows?|movies?) (?:of|in)|masterpiece|must[- ]watch'), t('excellent', 'excellent|terrific|remarkable|impressive')];
+const DARK = [t('dark', 'dark|darkly|bleak|grim'), t('gritty', 'gritty|grit|raw|brutal(?:ly)?|visceral'), t('chilling', 'chilling(?:ly)?|creepy|disturbing(?:ly)?|eerie|unsettling|unnerving|scary|terrifying')];
+const ACTION = [t('thrilling', 'thrilling|exhilarating|electrifying|adrenaline|exciting'), t('action-packed', 'action[- ]packed|relentless(?:ly)?|breakneck|non[- ]?stop|fast[- ]paced|propulsive|stunts|choreograph(?:y|ed)'), t('spectacular', 'spectacular(?:ly)?|spectacle|stunning|breathtaking|epic')];
+const WORLDS = [t('imaginative', 'imaginative|imagination|inventive|visionary|world[- ]building|ambitious'), t('spectacular', 'spectacular(?:ly)?|spectacle|stunning|gorgeous|breathtaking|epic|visually (?:striking|impressive)'), t('magical', 'magic(?:al)?|enchanting|wondrous|sense of wonder|immersive')];
+const MIND = MOODS.find(m => m.id === 'wednesday-mind')!.tone;
+const CLEVER = MOODS.find(m => m.id === 'tuesday-clever')!.tone;
+const CLASSIC = MOODS.find(m => m.id === 'thursday-classic')!.tone;
+const STAY = MOODS.find(m => m.id === 'thursday-stay')!.tone;
+const SLOW = MOODS.find(m => m.id === 'thursday-slowburn')!.tone;
+/** programmes that aren't stories */
+const NOT_STORY = /reality|talk|news|soap|documentary/i;
+const NOT_STORY_KIDS = /reality|talk|news|soap|documentary|kids/i;
+
+/** Series, for every section that has both. TMDB has no "thriller", "horror" or "romance" for series, so there the reviewers' own word is a must. */
+export const SERIES_MOODS: Mood[] = [
+  { id: 'tv-monday-laugh', day: 1, emoji: '😂', kicker: 'Tired after work?', heading: '{n} Easy Comedy Series for After Work', sub: 'one episode, one smile', kind: 'tv', genre: /comedy/i, notGenre: /reality|talk|news|crime|documentary/i, must: ['hilarious', 'funny'], tone: FUNNY },
+  { id: 'tv-monday-warm', day: 1, emoji: '😌', kicker: 'Monday mood', heading: 'Monday Blues? Start One of These', sub: 'feel-good series to fix your day', kind: 'tv', genre: /comedy|drama|family|animation/i, notGenre: /reality|talk|news|soap|crime|war|mystery|action/i, tone: WARM },
+  { id: 'tv-monday-family', day: 1, emoji: '👨‍👩‍👧', kicker: 'Monday with family', heading: '{n} Series to Watch With the Family', sub: 'one sofa, everybody', kind: 'tv', genre: /family|kids/i, notGenre: /reality|talk|news|crime/i, tone: [...WARM, t('fun', 'great fun|fun|entertaining|funny'), t('moving', 'moving|touching|emotional')] },
+  { id: 'tv-tuesday-grip', day: 2, emoji: '😱', kicker: 'Tuesday tension', heading: '{n} Thriller Series You Can’t Pause', sub: 'just one more episode', kind: 'tv', genre: /mystery|crime/i, notGenre: /comedy|animation|kids|reality|talk|news|documentary/i, tone: GRIP },
+  { id: 'tv-tuesday-clever', day: 2, emoji: '🧩', kicker: 'Can you solve it?', heading: '{n} Clever Mystery Series With Great Twists', sub: 'trust nobody', kind: 'tv', genre: /mystery|crime/i, notGenre: NOT_STORY_KIDS, must: ['clever', 'twisty'], tone: CLEVER },
+  { id: 'tv-tuesday-true', day: 2, emoji: '🎥', kicker: 'True story Tuesday', heading: '{n} Documentary Series That Open Your Eyes', sub: 'real life, better than fiction', kind: 'tv', genre: /documentary/i, tone: [t('fascinating', 'fascinating|eye[- ]opening|illuminating|insightful|informative'), t('gripping', 'gripping|riveting|compelling|engrossing'), t('powerful', 'powerful|moving|stunning|breathtaking|spectacular')] },
+  { id: 'tv-wednesday-worlds', day: 3, emoji: '🪄', kicker: 'Midweek escape', heading: '{n} Fantasy & Sci-Fi Series to Get Lost In', sub: 'leave this world for a while', kind: 'tv', genre: /sci-fi|fantasy/i, notGenre: NOT_STORY_KIDS, tone: WORLDS },
+  { id: 'tv-wednesday-mind', day: 3, emoji: '🌀', kicker: 'Midweek brain workout', heading: '{n} Mind-Bending Series', sub: 'watch closely', kind: 'tv', genre: /sci-fi|mystery|drama/i, notGenre: NOT_STORY_KIDS, must: ['mind-bending'], mustBy: 2, tone: MIND },
+  { id: 'tv-wednesday-adventure', day: 3, emoji: '🗺️', kicker: 'Midweek adventure', heading: '{n} Great Adventure Series', sub: 'no leave needed', kind: 'tv', genre: /adventure|western/i, notGenre: NOT_STORY_KIDS, tone: [t('thrilling', 'thrilling|exhilarating|exciting|rousing'), t('epic', 'epic|spectacular|spectacle|breathtaking|sweeping'), t('fun', 'great fun|fun|entertaining|delight(?:ful)?')] },
+  { id: 'tv-thursday-classic', day: 4, emoji: '🎞️', kicker: 'Throwback Thursday', heading: '{n} Classic Series Still Worth It', sub: 'old is gold', kind: 'tv', genre: /./, notGenre: /reality|talk|news|kids/i, yearTo: 2006, tone: [...CLASSIC.slice(1), t('one of the best', 'masterpiece|masterwork|one of the (?:best|greatest|finest)|greatest (?:television )?(?:series|shows?)')] },
+  { id: 'tv-thursday-stay', day: 4, emoji: '💭', kicker: 'Thursday thoughts', heading: '{n} Series That Stay With You', sub: 'you’ll think about them for days', kind: 'tv', genre: /drama/i, notGenre: /reality|talk|news|soap|comedy|kids/i, tone: STAY },
+  { id: 'tv-thursday-slowburn', day: 4, emoji: '🕯️', kicker: 'Lights off tonight', heading: '{n} Atmospheric Slow-Burn Series', sub: 'patience pays off', kind: 'tv', genre: /mystery|crime|sci-fi/i, notGenre: /reality|talk|news|comedy|documentary|kids/i, must: ['atmospheric', 'slow-burning'], tone: SLOW },
+  { id: 'tv-friday-crime', day: 5, emoji: '🔫', kicker: 'Friday night crime', heading: '{n} Dark Crime Series for the Weekend', sub: 'no heroes here', kind: 'tv', genre: /crime/i, notGenre: /comedy|animation|reality|talk|news|documentary/i, tone: [t('gritty', 'gritty|grit|raw|brutal(?:ly)?|visceral'), t('gripping', 'gripping|riveting|compelling|taut'), t('dark', 'dark|darkly|bleak|grim')] },
+  { id: 'tv-friday-fright', day: 5, emoji: '👻', kicker: 'Friday fright night', heading: '{n} Series That Will Haunt You', sub: 'don’t watch alone', kind: 'tv', genre: /mystery|sci-fi|drama/i, notGenre: /comedy|animation|reality|talk|news|documentary|kids/i, must: ['terrifying'], mustBy: 2, tone: [t('terrifying', 'terrifying(?:ly)?|scary|scariest|frightening|scares|horror|creepy'), t('haunting', 'haunting(?:ly)?|haunts'), t('chilling', 'chilling(?:ly)?|disturbing(?:ly)?|eerie|unsettling|unnerving|dread')] },
+  { id: 'tv-friday-action', day: 5, emoji: '💥', kicker: 'Weekend starts now', heading: '{n} Action Series to Start the Weekend', sub: 'turn the volume up', kind: 'tv', genre: /action/i, notGenre: NOT_STORY_KIDS, tone: ACTION },
+  { id: 'tv-saturday-weekend', day: 6, emoji: '🍿', kicker: 'One weekend is enough', heading: '{n} Series to Finish This Weekend', sub: 'one season each', kind: 'tv', genre: /crime|mystery|action|sci-fi|war/i, notGenre: NOT_STORY_KIDS, maxSeasons: 1, tone: GRIP },
+  { id: 'tv-saturday-date', day: 6, emoji: '💞', kicker: 'Saturday date night', heading: '{n} Love Stories to Watch Together', sub: 'one blanket, two people', kind: 'tv', genre: /drama|comedy|romance/i, notGenre: /reality|talk|news|crime|action|war|kids|documentary/i, must: ['romantic'], mustBy: 2, tone: [t('romantic', 'romantic|love story|love stories|romance'), t('full of chemistry', 'chemistry'), t('charming', 'charming|charm|tender(?:ness)?|sweet|delightful')] },
+  { id: 'tv-saturday-animation', day: 6, emoji: '🎨', kicker: 'Saturday animation', heading: '{n} Animated Series Adults Love', sub: 'not just for kids', kind: 'tv', genre: /animation/i, notGenre: /kids/i, tone: [t('beautiful', 'beautiful(?:ly)?|gorgeous|stunning|breathtaking'), t('funny', 'funny|hilarious|witty|humou?r'), t('imaginative', 'imaginative|imagination|inventive|original(?:ity)?|creative|brilliant')] },
+  { id: 'tv-sunday-cry', day: 0, emoji: '🥹', kicker: 'Sunday feelings', heading: '{n} Series That Will Move You', sub: 'keep tissues ready', kind: 'tv', genre: /drama/i, notGenre: /reality|talk|news|soap|action|kids/i, tone: MOVING },
+  { id: 'tv-sunday-long', day: 0, emoji: '🛋️', kicker: 'Start something big', heading: '{n} Long Series to Live In', sub: 'at least four seasons each', kind: 'tv', genre: /drama|comedy|crime|sci-fi|action/i, notGenre: NOT_STORY_KIDS, minSeasons: 4, tone: PRAISE },
+];
+
+/** New on OTT: a small pool with few reviews yet, so fewer and wider moods, made for new titles (no "timeless classics"). */
+export const OTT_MOODS: Mood[] = [
+  { id: 'ott-monday-easy', day: 1, emoji: '😌', kicker: 'New on OTT · Monday', heading: '{n} Easy New Films for After Work', sub: 'switch off and smile', kind: 'movie', genre: /comedy|romance|family|animation|music/i, notGenre: /horror|war/i, tone: [...FUNNY, ...WARM] },
+  { id: 'ott-tuesday-grip', day: 2, emoji: '😱', kicker: 'New on OTT · Tuesday', heading: '{n} New Thrillers You Can’t Pause', sub: 'keep your phone away', kind: 'movie', genre: /thriller|mystery|crime/i, tone: [...GRIP, t('twisty', 'twists?|twisty|clever|unpredictable')] },
+  { id: 'ott-wednesday-worlds', day: 3, emoji: '🪄', kicker: 'New on OTT · Midweek', heading: '{n} New Films to Escape Into', sub: 'leave the week behind', kind: 'movie', genre: /fantasy|science fiction|adventure|animation/i, tone: WORLDS },
+  { id: 'ott-thursday-praised', day: 4, emoji: '👏', kicker: 'New on OTT · Thursday', heading: '{n} New Films Worth All the Praise', sub: 'don’t miss these', kind: 'movie', genre: /./, tone: PRAISE },
+  { id: 'ott-thursday-stay', day: 4, emoji: '💭', kicker: 'New on OTT · Thursday', heading: '{n} New Films That Stay With You', sub: 'you’ll think about them for days', kind: 'movie', genre: /drama/i, tone: STAY },
+  { id: 'ott-friday-action', day: 5, emoji: '💥', kicker: 'New on OTT · Friday', heading: '{n} New Action Films for the Weekend', sub: 'turn the volume up', kind: 'movie', genre: /action/i, tone: ACTION },
+  { id: 'ott-friday-dark', day: 5, emoji: '🌑', kicker: 'New on OTT · Friday', heading: '{n} New Dark Stories for Friday Night', sub: 'lights off', kind: 'movie', genre: /crime|thriller|horror|mystery/i, tone: DARK },
+  { id: 'ott-saturday-love', day: 6, emoji: '💞', kicker: 'New on OTT · Saturday', heading: '{n} New Love Stories for Date Night', sub: 'one blanket, two people', kind: 'movie', genre: /romance/i, notGenre: /horror/i, tone: [t('romantic', 'romantic|love story|romance'), t('full of chemistry', 'chemistry'), t('charming', 'charming|charm|tender(?:ness)?|sweet|delightful|breezy')] },
+  { id: 'ott-sunday-heart', day: 0, emoji: '🥹', kicker: 'New on OTT · Sunday', heading: '{n} New Films With a Lot of Heart', sub: 'keep tissues ready', kind: 'movie', genre: /drama|romance|family/i, notGenre: /horror/i, tone: MOVING },
+  { id: 'ott-tv-monday', day: 1, emoji: '😂', kicker: 'Now on OTT · Monday', heading: '{n} Light Series for After Work', sub: 'one episode, one smile', kind: 'tv', genre: /comedy|family/i, notGenre: /talk|news|reality/i, tone: [...FUNNY, ...WARM] },
+  { id: 'ott-tv-tuesday', day: 2, emoji: '😱', kicker: 'Now on OTT · Tuesday', heading: '{n} Series You Can’t Pause', sub: 'just one more episode', kind: 'tv', genre: /mystery|crime|action/i, notGenre: NOT_STORY_KIDS, tone: GRIP },
+  { id: 'ott-tv-wednesday', day: 3, emoji: '🪄', kicker: 'Now on OTT · Midweek', heading: '{n} Other Worlds to Get Lost In', sub: 'fantasy and sci-fi', kind: 'tv', genre: /sci-fi|fantasy|animation/i, notGenre: NOT_STORY_KIDS, tone: WORLDS },
+  { id: 'ott-tv-thursday', day: 4, emoji: '👏', kicker: 'Now on OTT · Thursday', heading: '{n} Series Worth All the Praise', sub: 'don’t miss these', kind: 'tv', genre: /./, notGenre: /talk|news/i, tone: PRAISE },
+  { id: 'ott-tv-friday', day: 5, emoji: '🔫', kicker: 'Now on OTT · Friday', heading: '{n} Dark Series for the Weekend', sub: 'lights off', kind: 'tv', genre: /crime|mystery|sci-fi|drama/i, notGenre: NOT_STORY_KIDS, must: ['dark', 'gritty'], tone: DARK },
+  { id: 'ott-tv-saturday', day: 6, emoji: '💥', kicker: 'Now on OTT · Saturday', heading: '{n} Big Series for Saturday Night', sub: 'turn the volume up', kind: 'tv', genre: /action|sci-fi|war|adventure/i, notGenre: NOT_STORY_KIDS, tone: ACTION },
+  { id: 'ott-tv-sunday', day: 0, emoji: '🥹', kicker: 'Now on OTT · Sunday', heading: '{n} Series With a Lot of Heart', sub: 'a slow Sunday, well spent', kind: 'tv', genre: /drama|family/i, notGenre: /talk|news|reality|soap/i, tone: MOVING },
+];
+
+/** In cinemas: is it worth going out for? Films only. */
+export const CINEMA_MOODS: Mood[] = [
+  { id: 'cinema-monday-laugh', day: 1, emoji: '😂', kicker: 'In cinemas · Monday', heading: '{n} Films to Laugh at With a Full Hall', sub: 'comedy is better together', kind: 'movie', genre: /comedy/i, tone: [...FUNNY, t('fun', 'great fun|fun|entertaining|entertainer')] },
+  { id: 'cinema-tuesday-edge', day: 2, emoji: '😱', kicker: 'In cinemas · Tuesday', heading: '{n} Films to Watch From the Edge of Your Seat', sub: 'phones off, lights off', kind: 'movie', genre: /thriller|mystery|crime|horror/i, tone: GRIP },
+  { id: 'cinema-wednesday-screen', day: 3, emoji: '🎬', kicker: 'In cinemas · Midweek', heading: '{n} Films Made for the Big Screen', sub: 'your TV is too small', kind: 'movie', genre: /action|adventure|fantasy|science fiction|war|history|animation/i, tone: [t('spectacular', 'spectacular(?:ly)?|spectacle|grand(?:eur)?|epic|scale'), t('visually stunning', 'stunning|breathtaking|visually|visuals|gorgeous'), t('immersive', 'immersive|big[- ]screen|awe[- ]inspiring|majestic')] },
+  { id: 'cinema-thursday-acting', day: 4, emoji: '🎭', kicker: 'In cinemas · Thursday', heading: '{n} Films With Acting Worth the Ticket', sub: 'go for the performances', kind: 'movie', genre: /./, say: 'praised', tone: [t('the performances', PERFORM), t('the lead', LEAD)] },
+  { id: 'cinema-friday-action', day: 5, emoji: '💥', kicker: 'In cinemas · Friday', heading: '{n} Action Films for a Loud Friday', sub: 'whistles allowed', kind: 'movie', genre: /action/i, tone: ACTION },
+  { id: 'cinema-saturday-praised', day: 6, emoji: '👏', kicker: 'In cinemas · Saturday', heading: '{n} Films That Are Worth It', sub: 'worth the ticket', kind: 'movie', genre: /./, tone: PRAISE },
+  { id: 'cinema-sunday-family', day: 0, emoji: '👨‍👩‍👧', kicker: 'In cinemas · Sunday', heading: '{n} Films to Take the Family To', sub: 'one row, everybody', kind: 'movie', genre: /family|animation|comedy/i, notGenre: /horror|thriller|crime/i, tone: [...WARM, t('fun', 'great fun|fun|entertaining|entertainer')] },
+  { id: 'cinema-sunday-heart', day: 0, emoji: '🥹', kicker: 'In cinemas · Sunday', heading: '{n} Films With a Lot of Heart', sub: 'keep tissues ready', kind: 'movie', genre: /drama|romance|family/i, notGenre: /horror/i, tone: MOVING },
+];
+
+const GOOD = '(?:excellent|strong|superb|terrific|stellar|great|impressive|brilliant|outstanding|fine|wonderful|memorable|unforgettable|compelling|perfect|fantastic|remarkable|amazing|good|best|lovely|delightful|winning|charming|exceptional)';
+/** Characters: picked by what reviewers praise about the people in it, not by genre. The same seven ideas for films and for series. */
+const CHARACTER_IDEAS: Array<Omit<Mood, 'kind' | 'genre' | 'heading'> & { film: string; series: string }> = [
+  { id: 'monday-duo', day: 1, emoji: '🤝', kicker: 'Better together', film: '{n} Films With Duos You’ll Love', series: '{n} Series With Duos You’ll Love', sub: 'two people, one spark', say: 'praised', tone: [t('the chemistry', `(?:${GOOD}|real|natural|easy|sizzling|crackling|palpable|undeniable|electric) (?:[\\w-]+ )?(?:chemistry|camaraderie|rapport|banter)|(?:chemistry|camaraderie|rapport|banter) (?:between|of|with|among|is|makes|works)`), t('the friendship', `(?:${GOOD}|touching|moving|tender|warm|genuine|sweet|heart-?warming|unlikely) (?:friendships?|bromance|bond|partnership|double act|odd couple|pairing)`)] },
+  { id: 'tuesday-hero', day: 2, emoji: '💪', kicker: 'Need a hero?', film: '{n} Films With Heroes to Root For', series: '{n} Series With Heroes to Root For', sub: 'they get up every time', say: 'praised', tone: [t('the hero', `(?:${GOOD}|likea?ble|charismatic|iconic|sympathetic|relatable|resourceful|unlikely|inspiring|fierce|badass) (?:female )?(?:hero(?:ine)?|protagonist|lead(?:ing (?:man|lady))?|lead character)|(?:root(?:ing)?|cheer(?:ing)?) for`), t('the strong lead', `strong (?:female|woman|women)[\\w ]{0,12}|strong[- ]willed|commanding (?:lead|presence)|courageous|indomitable`)] },
+  { id: 'wednesday-mind', day: 3, emoji: '🧠', kicker: 'Inside their head', film: '{n} Films With Fascinating Minds', series: '{n} Series With Fascinating Minds', sub: 'you’ll want to understand them', say: 'praised', tone: [t('the character study', 'character[- ](?:study|studies|driven|development)|psychological(?:ly)? (?:complex|rich|portrait|depth|study|drama)'), t('the complex characters', '(?:complex|complicated|nuanced|layered|flawed|multi[- ]?(?:faceted|dimensional|layered)|three[- ]dimensional|well[- ](?:drawn|written|developed|rounded)|richly drawn|fascinating) (?:and [\\w-]+ )?(?:characters?|protagonists?|people|women|men|man|woman|portrait|portrayal)|characterizations?')] },
+  { id: 'thursday-iconic', day: 4, emoji: '⭐', kicker: 'Never forgotten', film: '{n} Films With Iconic Characters', series: '{n} Series With Iconic Characters', sub: 'you know them by name', say: 'praised', tone: [t('the memorable characters', '(?:memorable|unforgettable|iconic|colou?rful|beloved|endearing|lovable|vivid|quirky|eccentric|great|wonderful) (?:and [\\w-]+ )?(?:characters?|roles?|creations?|figures?|supporting (?:characters|cast))'), t('the iconic roles', 'iconic|career[- ](?:best|defining)|role of (?:a|his|her) (?:lifetime|career)')] },
+  { id: 'friday-villain', day: 5, emoji: '😈', kicker: 'Friday villains', film: '{n} Films With Villains You Can’t Forget', series: '{n} Series With Villains You Can’t Forget', sub: 'so bad, so good', say: 'praised', must: ['the villain'], tone: [t('the villain', `(?:${GOOD}|menacing|chilling|terrifying|scary|frightening|charismatic|iconic|sinister|formidable|scene[- ]stealing|fascinating|complex|deliciously \\w+) (?:and [\\w-]+ )?(?:screen |movie |film |central |main )?(?:villain(?:s|y)?|antagonists?|baddies?|bad guys?|psychopath|nemesis|monster)|(?:villain|antagonist|nemesis) (?:is|was|are) (?:\\w+ )?(?:${GOOD}|menacing|chilling|terrifying|scary|charismatic)|(?:best|greatest) (?:[\\w-]+ )?villains?`), t('the menace', 'menacing(?:ly)?|(?:real|quiet|genuine|palpable|pure) menace|sinister|chilling (?:performance|portrayal|turn)|terrifying (?:performance|portrayal|turn)')] },
+  { id: 'saturday-team', day: 6, emoji: '🎉', kicker: 'The whole gang', film: '{n} Films With a Cast That Clicks', series: '{n} Series With a Cast That Clicks', sub: 'everybody gets a moment', say: 'praised', tone: [t('the ensemble', `(?:${GOOD}|all[- ]star|well[- ]chosen) (?:and [\\w-]+ )?(?:ensemble|supporting (?:cast|players|performances|roles|turns))(?: cast)?|(?:entire|whole) cast`), t('the cast', `(?:${GOOD}|talented|top[- ]notch|likea?ble) cast|cast (?:is|are) (?:\\w+ )?(?:${GOOD}|top[- ]notch)`)] },
+  { id: 'sunday-acting', day: 0, emoji: '🎭', kicker: 'Sunday acting class', film: '{n} Films With Performances to Remember', series: '{n} Series With Performances to Remember', sub: 'watch their faces', say: 'praised', tone: [t('the performances', PERFORM), t('the lead', LEAD)] },
+];
+export const CHARACTER_MOODS: Mood[] = (['movie', 'tv'] as const).flatMap(kind => CHARACTER_IDEAS.map(({ film, series, ...x }) => ({ ...x, id: `${kind === 'tv' ? 'char-tv' : 'char'}-${x.id}`, kind, heading: kind === 'tv' ? series : film, genre: /./, notGenre: kind === 'tv' ? /talk|news|reality|documentary/i : /documentary/i })));
+
+/** the moods a section shows */
+export function moodsFor(section: string): Mood[] {
+  if (section === 'ott') return OTT_MOODS;
+  if (section === 'cinema') return CINEMA_MOODS;
+  if (section === 'characters') return CHARACTER_MOODS;
+  return [...MOODS, ...SERIES_MOODS];
+}
+export const ALL_MOODS: Mood[] = [...MOODS, ...SERIES_MOODS, ...OTT_MOODS, ...CINEMA_MOODS, ...CHARACTER_MOODS];
 
 export const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -144,6 +245,23 @@ export function agreementOf(voices: Voice[], mood: Pick<Mood, 'tone' | 'must' | 
 export interface Scores { imdbRating: number | null; imdbVotes: number | null; tmdbRating: number | null; tmdbVotes: number | null; rtCritics: number | null; metascore: number | null }
 export const INDIAN = new Set(['ta', 'te', 'ml', 'kn', 'hi', 'mr', 'bn', 'pa', 'gu', 'or', 'as', 'ur']);
 
+/**
+ * How people took a title, from its IMDb rating (null = too few votes to say). Series are rated higher than films in general
+ * (half of the known ones have 7.8 or more), and Indian titles have their own fans voting.
+ */
+export function levelOf(kind: string, language: string | null, imdb: number | null, votes: number | null): 'loved' | 'liked' | 'mixed' | null {
+  const indian = INDIAN.has(language || '');
+  if (imdb == null || (votes || 0) < (indian ? 1000 : 10000)) return null;
+  const loved = kind === 'tv' ? 8 : indian ? 7.8 : 7.6; const liked = kind === 'tv' ? 7.4 : 6.8;
+  return imdb >= loved ? 'loved' : imdb >= liked ? 'liked' : 'mixed';
+}
+/** good enough to recommend in a list by the app: a series people love (not just "fine"), a film people clearly like */
+/** `agreed`: several reviewers praise it too, so the audience's number may be a little lower */
+export function peopleLove(t: { kind: string; language: string | null; imdb: number | null }, agreed = false): boolean {
+  if (t.imdb == null) return false;
+  return t.imdb >= (t.kind === 'tv' ? (agreed ? 7.7 : 8) : agreed ? 7 : 7.2);
+}
+
 /** Every rating we hold is good, from at least two independent sources (a missing one doesn't count either way). */
 export function ratingsAgree(s: Scores, indian: boolean): boolean {
   const checks: boolean[] = [];
@@ -155,16 +273,16 @@ export function ratingsAgree(s: Scores, indian: boolean): boolean {
 }
 
 export const fitsKind = (m: Mood, w: { kind: string; genres: string | null; year: number | null; seasons?: number | null }) =>
-  w.kind === m.kind && m.genre.test(w.genres || '') && !(m.notGenre && m.notGenre.test(w.genres || '')) && !(m.yearTo && (w.year || 9999) > m.yearTo) && !(m.maxSeasons && (w.seasons || 99) > m.maxSeasons);
+  w.kind === m.kind && m.genre.test(w.genres || '') && !(m.notGenre && m.notGenre.test(w.genres || '')) && !(m.yearTo && (w.year || 9999) > m.yearTo) && !(m.maxSeasons && (w.seasons || 99) > m.maxSeasons) && !(m.minSeasons && (w.seasons || 0) < m.minSeasons);
 
 // ───────────────────────── the words on the post ─────────────────────────
 
 /** "6 reviewers found it haunting or chilling" — the reason on the slide, no names; counts only those two words */
-export function whyLine(voices: Voice[], mood: Pick<Mood, 'tone'>, a: Agreement, title: string): string {
+export function whyLine(voices: Voice[], mood: Pick<Mood, 'tone' | 'say'>, a: Agreement, title: string): string {
   const w = a.words.slice(0, 2);
   const n = voices.filter(v => toneIn(v.text, mood, title).some(x => w.includes(x))).length;
   // two is enough to agree, but the number itself only impresses from three
-  return w.length && n >= 2 ? `${n >= 3 ? `${n} reviewers` : 'Reviewers'} found it ${w.join(' or ')}` : '';
+  return w.length && n >= 2 ? `${n >= 3 ? `${n} reviewers` : 'Reviewers'} ${mood.say || 'found it'} ${w.join(' or ')}` : '';
 }
 
 /** the story in one or two sentences, never cut in the middle of a word */

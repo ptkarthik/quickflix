@@ -1,7 +1,10 @@
 'use client';
 import { MoodStrip } from '@/components/moods/MoodStrip';
+import { SpecialsStrip } from '@/components/specials/SpecialsStrip';
+import { TopStrip } from '@/components/toplists/TopStrip';
 import React, { useEffect, useState } from 'react';
 import { CalendarClock, Clapperboard, Film, ImagePlus, Library, Loader2, Plus, RefreshCw } from 'lucide-react';
+import { useBack } from '@/components/layout/BackBar';
 import { LANGUAGES, OttRelease, TRUST_STYLE, Trust, addDays, ottApi, confirmUnverified, fmtDate, fmtRange, isVerified, isVisible, languageLabel, todayIst, weekStart } from '@/lib/ott';
 import { CheckAll, CheckSummary } from '@/components/ott/CheckButton';
 import { okToPost, useChecks } from '@/lib/titleCheck';
@@ -133,6 +136,7 @@ export default function CinemaDeskPage() {
   /** this tab's posts: films still to come / films already out (now showing, older, and ones gone to OTT) */
   const stagePool = postPool.filter(r => (stage === 'upcoming' ? isUpcoming(r) : !isUpcoming(r)));
   const showPosts = tab !== 'all' && section === 'posts';
+  useBack(showPosts, () => { setSection('titles'); setPostTarget(null); });
   const langsPresent = LANGUAGES.filter(l => rows.some(r => r.language === l.code));
 
   const collect = async () => {
@@ -225,7 +229,7 @@ export default function CinemaDeskPage() {
 
       <OttScopeProvider scope={scope}>
       <div className="flex-1 overflow-y-auto p-6">
-        {!loading && !error && !showPosts && <MoodStrip section="cinema" className="mb-4" />}
+        {!loading && !error && !showPosts && <><TopStrip section="cinema" className="mb-4" /><SpecialsStrip section="cinema" className="mb-4" /><MoodStrip section="cinema" className="mb-4" /></>}
         {!loading && !error && tab !== 'all' && (
           <div className="mb-4 flex flex-wrap items-center gap-3">
             <div className="flex rounded-lg border border-slate-800 bg-slate-900 p-1 text-sm">

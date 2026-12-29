@@ -269,7 +269,7 @@ export function panTo(x: number, size: { w: number; h: number }, frame = 9 / 16)
 export interface Pair { v: number; n: number; fit: number; why: string }
 const plainWords = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ').split(/\s+/).filter(w => w.length > 2);
 /** What the AI placed stays. What it forgot goes to a line that names it, else evenly over the free lines: never over the greeting, the title line or the last words. */
-export function arrange(plan: EditorPlan, lines: Line[], visuals: Visual[], pairs: Pair[] = []): EditorPlan {
+export function arrange(plan: EditorPlan, lines: Line[], visuals: Visual[], pairs: Pair[] = [], /** the part of the lines shots may cover */ share = 0.5): EditorPlan {
   const cut = new Set(plan.cut.map(c => c.n));
   const kept = lines.filter(l => !cut.has(l.n));
   const ok = kept.filter((l, i) => i > 0 && i < kept.length - 2 && l.n !== plan.titleAfter && l.end - l.start >= 1.3);
@@ -281,7 +281,7 @@ export function arrange(plan: EditorPlan, lines: Line[], visuals: Visual[], pair
   const free1 = (v?: Visual) => v?.kind === 'shot' && !v.mine;
   const isShot = (v: number) => free1(visuals.find(q => q.v === v));
   // you should be seen too: shots fill at most about half of the lines
-  const most = Math.max(2, Math.ceil(ok.length * 0.5));
+  const most = Math.max(share < 0.3 ? 1 : 2, Math.ceil(ok.length * share));
   // the best match first; a shot needs a real connection, a slide or story only a line of its own
   for (const p of [...pairs].sort((a, b) => b.fit - a.fit)) {
     if (p.fit < (isShot(p.v) ? 6 : 3) || !ok.some(l => l.n === p.n) || !visuals.some(v => v.v === p.v) || !fits(p.v, p.n) || show.some(s => s.n === p.n || s.v === p.v)) continue;

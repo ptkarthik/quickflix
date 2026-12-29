@@ -1,3 +1,4 @@
+import { cleanTexts } from './noSource';
 import { apiFetch } from './api';
 import { OttRelease, addDays, isVerified, fmtDate, fmtRange, languageLabel, todayIst, weekStart } from './ott';
 import { CinemaRelease, cinemaBucket } from './cinema';
@@ -59,13 +60,13 @@ async function json<T>(res: Response): Promise<T> {
 const send = (method: string, body: unknown) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export const readyApi = {
-  list: (desk: Desk) => apiFetch(`/ready/${desk}`).then(r => json<{ lastRefresh: string | null; posts: Array<Omit<ReadyPost, 'status'> & { status: ReadyStatus }> }>(r)),
+  list: (desk: Desk) => apiFetch(`/ready/${desk}`).then(r => json<{ lastRefresh: string | null; posts: Array<Omit<ReadyPost, 'status'> & { status: ReadyStatus }> }>(r)).then(d => ({ ...d, posts: d.posts.map(cleanTexts) })),
   recentlyPosted: (desk: Desk) => apiFetch(`/ready/${desk}/recently-posted`).then(r => json<string[]>(r)),
   sync: (desk: Desk, body: { today: string; posts: ReadyInput[]; drops?: Array<{ id: string; itemIds: string[]; dropped: Dropped[] }>; keepPeriods?: string[] }) =>
     apiFetch(`/ready/${desk}/sync`, send('POST', body), 0).then(r => json<{ added: number; refreshed: number; kept: number; removed: number }>(r)),
   update: (id: string, patch: Partial<Omit<ReadyInput, 'status'>> & { status?: ReadyStatus; permalink?: string | null }) =>
-    apiFetch(`/ready/post/${id}`, send('PATCH', patch), 0).then(r => json<ReadyPost & { status: ReadyStatus }>(r)),
-  reset: (id: string) => apiFetch(`/ready/post/${id}/reset`, { method: 'POST' }, 0).then(r => json<ReadyPost>(r)),
+    apiFetch(`/ready/post/${id}`, send('PATCH', patch), 0).then(r => json<ReadyPost & { status: ReadyStatus }>(r)).then(cleanTexts),
+  reset: (id: string) => apiFetch(`/ready/post/${id}/reset`, { method: 'POST' }, 0).then(r => json<ReadyPost>(r)).then(cleanTexts),
 };
 
 // ───────────────────────── helpers ─────────────────────────
@@ -520,9 +521,11 @@ export async function buildWorld(today = todayIst(), recentlyPosted: string[] = 
   return out;
 }
 
+/** posts from your own filters: they stay until you delete them */
+export const KEEP_PERIOD = 'filters';
 /** Periods still current (older untouched posts are cleared). */
 export const keepPeriods = (desk: Desk, today = todayIst()) =>
-  desk === 'world' ? [weekStart(today), today, addDays(today, -1), addDays(today, -2)] : [weekStart(today), today];
+  desk === 'world' ? [KEEP_PERIOD, weekStart(today), today, addDays(today, -1), addDays(today, -2)] : [KEEP_PERIOD, weekStart(today), today];
 
 // ───────────────────────── what a post is "about" (for the title finder) ─────────────────────────
 

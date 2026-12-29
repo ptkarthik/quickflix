@@ -18,6 +18,7 @@ import { EditorModelsService, type EditorAnswer, type EditorPicture } from './ed
 import { EDITOR_SCHEMA, MATCH_SCHEMA, matchPrompt, readPairs, brighten, editorPrompt, hearingHint, linesOf, pixelsOf, plainPlan, readEditorAsk, readEditorPlan, voiced, wordless, type Line, type Word } from './editor.util';
 import type { Grade } from './pro-core';
 import { CleanVideoService } from './clean-video.service';
+import { REDO_SCHEMA, STORY_SCHEMA, plainStory, readRedo, readStory, readStoryAsk, storyPrompt } from './director.util';
 import { FaceService } from '../library/face.service';
 import { COMPARE_SCHEMA, SCENES_SCHEMA, comparePrompt, readCompareAsk, readCompared, readScenes, scenesOf, scenesPrompt, type Cut, type Scene } from './scenes.util';
 
@@ -132,6 +133,24 @@ export class EditorController {
     // no AI answers: the edit is made by rule, and it says so
     catch (e) { return { plan: plainPlan(ask), by: '', model: '', dollars: 0, tried: e instanceof Error ? e.message.split(' · ') : [] }; }
     return { plan: read(r.text), by: r.name, model: r.model, dollars: r.dollars, tried: r.tried };
+  }
+
+  /** POST /reel-editor/story {models, title, films, points, assets, secs, … redo?} → a video without you on camera, planned part by part (redo = only that part again) */
+  @Post('story')
+  async story(@Body() b: Record<string, unknown>) {
+    const ask = readStoryAsk(b);
+    if (!ask.assets.length) throw new BadRequestException('Tick at least one picture, slide or trailer shot.');
+    const look = await this.pictures(b?.look, 24);
+    if (ask.redo) {
+      const read = (t: string) => readRedo(parseLooseJson(t), ask);
+      const r = await this.models.ask(this.ids(b), storyPrompt(ask), look, REDO_SCHEMA, t => !!read(t));
+      return { seg: read(r.text), by: r.name, dollars: r.dollars, tried: r.tried };
+    }
+    const read = (t: string) => readStory(parseLooseJson(t), ask);
+    try {
+      const r = await this.models.ask(this.ids(b), storyPrompt(ask), look, STORY_SCHEMA, t => !!read(t));
+      return { plan: read(r.text), by: r.name, dollars: r.dollars, tried: r.tried };
+    } catch (e) { return { plan: plainStory(ask), by: '', dollars: 0, tried: e instanceof Error ? e.message.split(' · ') : [] }; }
   }
 
   /** POST /reel-editor/match {models, title, films, lines, visuals, look} → which picture fits which sentence, and why */

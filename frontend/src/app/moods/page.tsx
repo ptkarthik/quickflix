@@ -2,12 +2,13 @@
 /* eslint-disable @next/next/no-img-element -- TMDB thumbnails */
 import Link from 'next/link';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Drama, ExternalLink, ImagePlus, Loader2, Sparkles } from 'lucide-react';
+import { Drama, ExternalLink, Film, ImagePlus, Loader2, Sparkles, Tv } from 'lucide-react';
 import { OttRelease, ottApi, posterUrl } from '@/lib/ott';
 import { CinemaRelease, cinemaApi } from '@/lib/cinema';
 import { langName } from '@/lib/world';
 import { WORLD_LANGS, readyApi } from '@/lib/readyPosts';
 import { MoodData, MoodList, MoodSection, MoodTitle, SECTION_INFO, WEEK, moodPost, moodsApi, openMoodPost } from '@/lib/moods';
+import { SpecialsStrip } from '@/components/specials/SpecialsStrip';
 import { BrandSection, usePersistentState } from '@/components/ott/PostBuilder';
 import type { SlideBrand } from '@/components/ott/OttSlides';
 import { ReadyEditor, type ReadyRow } from '@/components/ott/ReadyPosts';
@@ -47,12 +48,11 @@ function MoodCard({ m, busy, focus, onPost }: { m: MoodList; busy: boolean; focu
           <h2 className="text-lg font-bold text-white">{m.heading.replace('{n} ', '')}</h2>
           <p className="text-xs text-slate-500">Reviewers’ words: {m.words.join(', ')}</p>
         </div>
-        <button onClick={onPost} disabled={busy || !m.titles.length} className="flex items-center gap-1.5 rounded-md bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-violet-500 disabled:opacity-40">
+        <button onClick={onPost} disabled={busy} className="flex items-center gap-1.5 rounded-md bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-violet-500 disabled:opacity-40">
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />} Make post
         </button>
       </div>
-      {m.titles.length ? <ol className="mt-2">{titles.map((t, i) => <TitleRow key={t.id} t={t} n={i + 1} />)}</ol>
-        : <p className="mt-3 text-sm text-slate-500">No title here has enough reviewers saying the same thing yet.</p>}
+      <ol className="mt-2">{titles.map((t, i) => <TitleRow key={t.id} t={t} n={i + 1} />)}</ol>
       {m.titles.length > 5 && <button onClick={() => setAll(v => !v)} className="text-xs text-slate-400 underline hover:text-white">{all ? 'Show fewer' : `Show ${m.titles.length - 5} more`}</button>}
     </section>
   );
@@ -62,6 +62,7 @@ function MoodCard({ m, busy, focus, onPost }: { m: MoodList; busy: boolean; focu
 export default function MoodsPage() {
   const [section, setSection] = useState<MoodSection | null>(null);
   const [day, setDay] = useState<number | null>(null);
+  const [kindPick, setKindPick] = useState<'movie' | 'tv' | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const [language, setLanguage] = useState('');
   const [data, setData] = useState<MoodData | null>(null);
@@ -73,12 +74,13 @@ export default function MoodsPage() {
   const [brand, setBrand] = usePersistentState<SlideBrand>('ott.brand', { handle: '@yourhandle', accent: '#FACC15' });
   const [extraTags, setExtraTags] = usePersistentState<string>('moods.extraTags', '');
 
-  // opened from a section's strip: ?section=cinema&mood=friday-fright
+  // opened from a section's strip: ?section=cinema&mood=friday-fright, or ?section=world&kind=tv
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
     const s = p.get('section') as MoodSection | null;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- once, from the link that opened the page
     setFocus(p.get('mood'));
+    const k = p.get('kind'); if (k === 'movie' || k === 'tv') setKindPick(k);
     setSection(s && SECTIONS.includes(s) ? s : 'world');
   }, []);
 
@@ -96,7 +98,13 @@ export default function MoodsPage() {
   }, [load]);
 
   const shownDay = day ?? data?.moods.find(m => m.id === focus)?.day ?? data?.day ?? 1;
-  const moods = useMemo(() => (data?.moods || []).filter(m => m.day === shownDay), [data, shownDay]);
+  // a mood opened from a section's strip decides films or series, until you press the switch
+  const kind = section === 'cinema' ? 'movie' : kindPick ?? data?.moods.find(m => m.id === focus)?.kind ?? 'movie';
+  // only moods that have titles are shown
+  const filled = useMemo(() => (data?.moods || []).filter(m => m.titles.length && m.kind === kind), [data, kind]);
+  const moods = filled.filter(m => m.day === shownDay);
+  const otherDays = WEEK.filter(w => filled.some(m => m.day === w.day));
+  const titlesOf = (k: 'movie' | 'tv') => new Set((data?.moods || []).filter(m => m.kind === k).flatMap(m => m.titles.map(t => t.id))).size;
   const desk = SECTION_INFO[section || 'world'].desk;
 
   const makePost = async (m: MoodList) => {
@@ -137,11 +145,21 @@ export default function MoodsPage() {
         <p className="text-sm text-slate-400">What to watch on each day of the week. A title gets in only when its ratings are good and several reviewers describe it the same way.</p>
       </div>
       <div className="flex flex-wrap gap-1.5">
-        {SECTIONS.map(s => <button key={s} onClick={() => { setSection(s); setData(null); }} className={`rounded-lg px-3 py-1.5 text-sm ${section === s ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}>{SECTION_INFO[s].label}</button>)}
+        {SECTIONS.map(s => <button key={s} onClick={() => { if (s === section) return; setSection(s); setData(null); setFocus(null); }} className={`rounded-lg px-3 py-1.5 text-sm ${section === s ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}>{SECTION_INFO[s].label}</button>)}
       </div>
+      {section && <SpecialsStrip key={section} section={section} />}
+      {section && section !== 'cinema' && (
+        <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5" role="group" aria-label="Films or series">
+          {([['movie', 'Films', Film], ['tv', 'Series', Tv]] as const).map(([k, label, Icon]) => (
+            <button key={k} onClick={() => setKindPick(k)} aria-pressed={kind === k} className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-sm ${kind === k ? 'bg-violet-600 font-semibold text-white' : 'text-slate-300 hover:text-white'}`}>
+              <Icon className="h-4 w-4" /> {label}{data ? <span className="text-xs opacity-70">{titlesOf(k)}</span> : null}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-1.5">
         {WEEK.map(w => (
-          <button key={w.day} onClick={() => { setDay(w.day); setFocus(null); }} className={`rounded-full px-3 py-1 text-sm ${shownDay === w.day ? 'bg-violet-500 font-semibold text-white' : 'bg-slate-800 text-slate-300 hover:text-white'}`}>
+          <button key={w.day} onClick={() => { setDay(w.day); setFocus(null); }} className={`rounded-full px-3 py-1 text-sm ${shownDay === w.day ? 'bg-violet-500 font-semibold text-white' : 'bg-slate-800 text-slate-300 hover:text-white'} ${data && !otherDays.includes(w) ? 'opacity-50' : ''}`}>
             {w.label}{data?.day === w.day ? ' (today)' : ''}
           </button>
         ))}
@@ -154,7 +172,12 @@ export default function MoodsPage() {
       {st?.running && st.total > 0 && <p className="flex items-center gap-2 text-xs text-violet-200"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Reading reviews: {st.done} of {st.total} titles. Lists fill up as it goes.</p>}
       {err && <p className="text-sm text-amber-400">{err}</p>}
       {!data && !err ? <p className="flex items-center gap-2 text-sm text-slate-400"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
-        : <div className="grid items-start gap-4 xl:grid-cols-3">{moods.map(m => <MoodCard key={`${section}${m.id}`} m={m} busy={busy === m.id} focus={focus === m.id} onPost={() => makePost(m)} />)}</div>}
+        : data && !moods.length ? (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-sm text-slate-300">
+            <p>No {kind === 'tv' ? 'series' : 'film'} here has enough reviewers saying the same thing for {WEEK.find(w => w.day === shownDay)?.label} yet{st?.running ? ' — reviews are still being read' : ''}.</p>
+            {otherDays.length > 0 && <p className="mt-2 flex flex-wrap items-center gap-1.5">Days with a list: {otherDays.map(w => <button key={w.day} onClick={() => { setDay(w.day); setFocus(null); }} className="rounded-full bg-violet-600 px-2.5 py-0.5 text-xs font-semibold text-white hover:bg-violet-500">{w.label}</button>)}</p>}
+          </div>
+        ) : <div className="grid items-start gap-4 xl:grid-cols-3">{moods.map(m => <MoodCard key={`${section}${m.id}`} m={m} busy={busy === m.id} focus={focus === m.id} onPost={() => makePost(m)} />)}</div>}
     </div>
   );
 }

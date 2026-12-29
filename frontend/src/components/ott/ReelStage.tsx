@@ -2,11 +2,11 @@
 /* eslint-disable @next/next/no-img-element -- local pictures */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BLENDS, shapeCss, sourceAt, type Fx, type Join } from '@/lib/pro-core';
-import { boxOf, itemThumb, layerSource, mediaUrl, textStates, useClock, type Clock, type Layer, type TextState } from '@/lib/reelTimeline';
+import { boxOf, itemThumb, layerSource, mediaUrl, textStates, useClock, type Clock, type Layer, type TextState, room } from '@/lib/reelTimeline';
 import { busyParts, cineArea, cineBounds, cineFonts, cineReady, drawCine, isLight } from '@/lib/cine';
 import { FxWrap, transitionView } from './ProView';
 import { opened, partAt, type Art, type OpenSlide, type Part } from '@/lib/slideArt';
-import { Scaled, Shot, type FrameSize, type PreviewFrame } from './ReelPreview';
+import { Scaled, Shot, StillPicture, type FrameSize, type PreviewFrame } from './ReelPreview';
 
 /** A piece of the main track with the time it starts, its looks and the transition after it. */
 /** sel = what a click selects (slides, shots, your clips, covers, the finale's title) */
@@ -191,7 +191,7 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
             : (
               <div style={{ position: 'absolute', inset: bd, clipPath: bd ? clip : undefined, overflow: 'hidden' }}>
                 {l.kind === 'video' ? <LayerVideo l={l} clock={clock} n={n} playing={playing} />
-                  : l.kind === 'gif' ? <Gif l={l} /> : <img src={mediaUrl(l.ref!)} alt="" draggable={false} className="h-full w-full object-contain" />}
+                  : l.kind === 'gif' ? <Gif l={l} /> : <img src={mediaUrl(l.ref!)} alt="" draggable={false} className={`h-full w-full ${l.fill ? 'object-cover' : 'object-contain'}`} />}
               </div>
             )}
         </FxWrap>
@@ -214,7 +214,7 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
             ? <Shot v={f.fx?.still ? { ...v, still: true } : v} width={w} size={size} blurred playing={now && playing} sync={timed
               ? { n: now ? n + 1 : 0, pos: () => (now ? at().pos : f.fx!.reverse ? v.end : v.start), speed: () => at().speed || 1, back: !!f.fx!.reverse }
               : { n: now ? n + 1 : 0, pos: () => (now ? v.start + Math.max(0, clock.t - f.at) * (v.rate || 1) : v.start) }} />
-            : <Scaled width={w} size={size}>{f.node}</Scaled>}
+            : f.pic ? <div style={{ width: w, height: (w * size.h) / size.w }}><StillPicture pic={f.pic} /></div> : <Scaled width={w} size={size}>{f.node}</Scaled>}
         </FxWrap>
       </Joining>
     );
@@ -272,7 +272,7 @@ export function ReelStage({ clock, frames, overs, layers, master, luts, size, ac
         {pieceOn && <Handles key={part || 'piece'} box={screen} find={() => (part ? slideNow()?.el(part) : nowEl()?.firstElementChild)} onHold={() => onHold(part ? 'part' : 'piece', part || undefined)} onPull={onPull} />}
         {ring && <div className="pointer-events-none absolute inset-0 z-[5] rounded-lg ring-2 ring-inset ring-pink-500" />}
         {layers.filter(l => live.includes(l.id) && l.kind === 'sound').map(l => <LayerSound key={l.id} l={l} clock={clock} n={n} playing={playing} />)}
-        {music && musicOn && <MusicSound {...music} clock={clock} n={n} playing={playing} />}
+        {music && musicOn && <MusicSound {...music} low={JSON.stringify(layers.filter(l => l.duck && !l.off && l.hasAudio && l.volume > 0).map(l => [l.at, l.at + l.len]))} clock={clock} n={n} playing={playing} />}
         {guide && size.h > size.w && (
           <div className="pointer-events-none absolute inset-0 text-[9px] text-white/80">
             <div className="absolute inset-x-0 top-0 border-b border-dashed border-amber-300/80 bg-amber-500/20" style={{ height: '11%' }} />
@@ -352,7 +352,7 @@ function useSynced<T extends HTMLMediaElement>(n: number, playing: boolean, at: 
     const go = () => {
       const a = at();
       m.currentTime = Math.max(0, a.pos);
-      m.volume = Math.min(1, Math.max(0, volume));
+      m.volume = room.quiet ? 0 : Math.min(1, Math.max(0, volume));
       if (a.speed) m.playbackRate = Math.min(16, Math.max(0.0625, a.speed));
       if (playing && a.speed && !o.back) m.play().catch(() => null); else m.pause();
     };
@@ -379,7 +379,7 @@ function LayerVideo({ l, clock, n, playing }: { l: Layer; clock: Clock; n: numbe
   const key = l.fx?.chroma;
   return (
     <>
-      <video key={key ? 'key' : 'plain'} ref={ref} src={mediaUrl(l.ref!)} crossOrigin={key ? 'anonymous' : undefined} playsInline preload="auto" muted={!playing || !l.volume} className="pointer-events-none h-full w-full object-cover" style={{ objectPosition: l.pan === undefined ? undefined : `${l.pan * 100}% 50%`, transform: l.mirror ? 'scaleX(-1)' : undefined, opacity: key ? 0 : 1 }} />
+      <video key={key ? 'key' : 'plain'} ref={ref} src={mediaUrl(l.ref!)} crossOrigin={key ? 'anonymous' : undefined} playsInline preload="auto" muted={!playing || !l.volume} className="pointer-events-none h-full w-full object-cover" style={{ objectPosition: l.pan === undefined ? undefined : `${l.pan * 100}% 50%`, transform: `${l.mirror ? 'scaleX(-1)' : ''}${l.near ? ` scale(${l.near})` : ''}`.trim() || undefined, transformOrigin: l.near ? `${(l.pan ?? 0.5) * 100}% 50%` : undefined, opacity: key ? 0 : 1 }} />
       {key && <KeyCanvas video={ref} color={key} sim={(l.fx?.chromaSim ?? 16) / 100} soft={(l.fx?.chromaSoft ?? 8) / 100} mirror={l.mirror} />}
     </>
   );
@@ -433,9 +433,11 @@ function LayerSound({ l, clock, n, playing }: { l: Layer; clock: Clock; n: numbe
   const ref = useSynced<HTMLAudioElement>(n, playing, () => ({ pos: l.start + clock.t - l.at, speed: 1 }), l.volume);
   return <audio ref={ref} src={mediaUrl(l.ref!)} preload="auto" />;
 }
-function MusicSound({ src, start, volume, at, hush, clock, n, playing }: { src: string; start: number; volume: number; at: number; hush?: string; clock: Clock; n: number; playing: boolean }) {
+function MusicSound({ src, start, volume, at, hush, low, clock, n, playing }: { src: string; start: number; volume: number; at: number; hush?: string; /** quieter between these seconds, as in the finished Reel */ low: string; clock: Clock; n: number; playing: boolean }) {
   const quiet = useMemo(() => JSON.parse(hush || '[]') as Array<[number, number]>, [hush]);
   const silent = useClock(clock, c => quiet.some(([a, b]) => c.t >= a && c.t < b));
-  const ref = useSynced<HTMLAudioElement>(n, playing, () => ({ pos: start + clock.t - at, speed: 1 }), silent ? 0 : volume);
+  const lows = useMemo(() => JSON.parse(low) as Array<[number, number]>, [low]);
+  const under = useClock(clock, c => lows.some(([a, b]) => c.t >= a && c.t < b));
+  const ref = useSynced<HTMLAudioElement>(n, playing, () => ({ pos: start + clock.t - at, speed: 1 }), silent ? 0 : under ? volume * 0.3 : volume);
   return <audio ref={ref} src={src} preload="metadata" loop />;
 }

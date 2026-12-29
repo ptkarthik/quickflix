@@ -1,10 +1,11 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Settings, Palette, Inbox, Clapperboard, Globe, MonitorPlay, CalendarHeart, TrendingUp, Flame, Library, Drama, Sparkles } from 'lucide-react';
+import { Settings, Palette, Inbox, Clapperboard, Globe, MonitorPlay, CalendarHeart, TrendingUp, Flame, Library, Drama, Sparkles, PartyPopper, Trophy } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useEffect } from 'react';
 import { apiFetch } from '@/lib/api';
+import { BackBar } from '@/components/layout/BackBar';
 import { ReelQueue } from '@/components/share/ReelQueue';
 
 /** First visit in a browser: put your connected Instagram username on the slides instead of the "@yourhandle" placeholder. */
@@ -56,6 +57,20 @@ export function SidebarLayout({ children }: { children: React.ReactNode }) {
           )}>
             <Globe className={cn("w-5 h-5", pathname === '/world' ? "text-indigo-400" : "")} />
             <span>World Movies & Series</span>
+          </Link>
+          <Link href="/top-lists" className={cn(
+            "flex items-center space-x-3 px-3 py-2 rounded-md transition-colors",
+            pathname === '/top-lists' ? "bg-slate-900 text-white font-medium" : "text-slate-300 hover:bg-slate-900 hover:text-white"
+          )}>
+            <Trophy className={cn("w-5 h-5", pathname === '/top-lists' ? "text-indigo-400" : "")} />
+            <span>Top Lists</span>
+          </Link>
+          <Link href="/specials" className={cn(
+            "flex items-center space-x-3 px-3 py-2 rounded-md transition-colors",
+            pathname === '/specials' ? "bg-slate-900 text-white font-medium" : "text-slate-300 hover:bg-slate-900 hover:text-white"
+          )}>
+            <PartyPopper className={cn("w-5 h-5", pathname === '/specials' ? "text-indigo-400" : "")} />
+            <span>Specials</span>
           </Link>
           <Link href="/moods" className={cn(
             "flex items-center space-x-3 px-3 py-2 rounded-md transition-colors",
@@ -130,9 +145,12 @@ export function SidebarLayout({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 overflow-y-auto bg-[#0a0a0c]">
-        {children}
-        <ReelQueue />
+      <main className="flex min-w-0 flex-1 flex-col bg-[#0a0a0c]">
+        <BackBar />
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {children}
+          <ReelQueue />
+        </div>
       </main>
     </div>
   );

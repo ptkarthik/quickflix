@@ -434,7 +434,7 @@ export function ReelTimeline({ onClean, cleaning, clock, frames, overs, layers, 
                         {px > 38 && <span className="shrink-0 tabular-nums text-white/80">{short(f.secs)} s</span>}
                       </span>
                       <span className={`relative flex min-h-0 w-full flex-1 overflow-hidden ${i && px > 70 ? 'pl-4' : ''}`}>
-                        {px > 18 && (f.video
+                        {px > 18 && (f.video || f.pic
                           ? f.thumb && <img src={f.thumb} alt="" draggable={false} className="h-full w-auto max-w-[70%] object-cover" />
                           : <span className="pointer-events-none block w-max"><Scaled width={Math.round(((MAIN_H - 10 - NAME_H) * size.w) / size.h)} size={size}>{f.node}</Scaled></span>)}
                         {kind && px > 90 && <span className="self-center pl-1.5 text-[10px] text-white/70">{kind.split(' ')[0]}</span>}

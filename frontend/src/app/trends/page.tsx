@@ -1,5 +1,7 @@
 'use client';
 import { MoodStrip } from '@/components/moods/MoodStrip';
+import { SpecialsStrip } from '@/components/specials/SpecialsStrip';
+import { TopStrip } from '@/components/toplists/TopStrip';
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Bookmark, BookmarkCheck, ChevronDown, ChevronUp, ClipboardCopy, Flame, Loader2, Newspaper, RefreshCw, Search } from 'lucide-react';
 import { Story, TrendsData, ago, trendsApi } from '@/lib/trends';
@@ -109,6 +111,8 @@ export default function TrendsPage() {
           <input type="checkbox" checked={sensitive} onChange={e => setSensitive(e.target.checked)} /> Show sensitive stories{data?.hiddenSensitive ? ` (${data.hiddenSensitive} hidden)` : ''}
         </label>
       </div>
+      <TopStrip section="trends" />
+      <SpecialsStrip section="trends" />
       <MoodStrip section="trends" />
       {err && <p className="text-sm text-amber-400">{err}</p>}
       {data?.errors.length ? <p className="text-xs text-amber-400">Some feeds didn’t load: {data.errors.join('; ')}</p> : null}

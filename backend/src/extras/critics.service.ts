@@ -39,6 +39,8 @@ export class CriticsService {
       return null;
     }
   }
+  /** which titles have saved reviews ("lines-movie-123"): one look at the folder instead of one per title */
+  known(): Set<string> { try { return new Set(fs.readdirSync(DIR).map(f => f.replace(/\.json$/, ''))); } catch { return new Set(); } }
   private write(domain: string, id: string, f: CriticsFile) {
     fs.mkdirSync(DIR, { recursive: true });
     fs.writeFileSync(this.file(domain, id), JSON.stringify(f));

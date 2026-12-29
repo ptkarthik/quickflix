@@ -2,8 +2,11 @@
 import { Overlay } from '@/components/ott/Overlay';
 /* eslint-disable @next/next/no-img-element */
 import { MoodStrip } from '@/components/moods/MoodStrip';
+import { SpecialsStrip } from '@/components/specials/SpecialsStrip';
+import { TopStrip } from '@/components/toplists/TopStrip';
 import React, { useEffect, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Film, ImagePlus, Loader2, Plus, Radar, Search, ShieldCheck, Tv, X } from 'lucide-react';
+import { useBack } from '@/components/layout/BackBar';
 import { posterUrl } from '@/lib/ott';
 import { ScanStatus, TmdbHit, WorldFacets, WorldFilter, WorldKind, WorldLanguage, WorldTitle, countryName, fmtVotes, langName, registerLanguageNames, scoreLabel, worldApi } from '@/lib/world';
 import { DataCheck } from '@/components/world/DataCheck';
@@ -153,6 +156,7 @@ export default function WorldPage() {
     setReload(x => x + 1);
   };
   const onDataChanged = React.useCallback(() => setReload(x => x + 1), []);
+  useBack(section === 'posts', () => { setSection('titles'); setPostTarget(null); });
   const makePost = (t: WorldTitle) => { setDetail(null); setPostTarget(t); setTab(t.kind === 'tv' ? 'tv' : 'movie'); setSection('posts'); };
 
   const tabs: Array<{ key: Tab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -194,7 +198,7 @@ export default function WorldPage() {
           </div>
           <p className="text-xs text-slate-400">{section === 'posts' ? `Ready-made lists, your own lists and one-title posts — ${kind === 'tv' ? 'series' : 'movies'} first (mixed lists show in both).` : 'Press “Post” on any title for a post about it.'}</p>
         </div>
-        {section !== 'posts' && <MoodStrip section="world" className="mb-4" />}
+        {section !== 'posts' && <><TopStrip section="world" className="mb-4" /><SpecialsStrip section="world" kind={kind} className="mb-4" /><MoodStrip section="world" kind={kind} className="mb-4" /></>}
         {section === 'posts' ? (
           <WorldPostBuilder key={`${kind}-${postTarget?.id || 'none'}`} kind={kind} initialSingle={postTarget} facets={facets} />
         ) : (

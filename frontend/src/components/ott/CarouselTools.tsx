@@ -1,7 +1,7 @@
 'use client';
 import { Overlay } from './Overlay';
 import React, { useEffect, useRef, useState } from 'react';
-import { Bookmark, ChevronLeft, ChevronRight, GripVertical, Heart, ImagePlus, MessageCircle, MoreHorizontal, Plus, Send, X } from 'lucide-react';
+import { Bookmark, ChevronLeft, ChevronRight, Copy, GripVertical, Heart, ImagePlus, MessageCircle, MoreHorizontal, Plus, Send, X } from 'lucide-react';
 import { OttRelease, displayTitle } from '@/lib/ott';
 import { SLIDE_H, SLIDE_W } from './OttSlides';
 import { ImageFinder } from './SinglePostEditor';
@@ -28,7 +28,7 @@ export function Scaled({ node, scale, innerRef }: { node: React.ReactNode; scale
 // ───────────────────────── reorderable strip ─────────────────────────
 
 export function SlideStrip({
-  slides, scale, onMove, onRemove, onPicture, onAdd, slideRef, extra, restore = [],
+  slides, scale, onMove, onRemove, onCopy, onPicture, onAdd, slideRef, extra, restore = [],
 }: {
   /** Removed standard slides (cover / end slide) you can bring back in one click. */
   restore?: Array<{ label: string; onClick: () => void }>;
@@ -36,6 +36,8 @@ export function SlideStrip({
   scale: number;
   onMove: (from: number, to: number) => void;
   onRemove?: (key: string) => void;
+  /** your own slides can be copied */
+  onCopy?: (key: string) => void;
   onPicture?: (key: string) => void;
   onAdd?: () => void;
   /** Export refs (only the main strip renders the nodes that get exported). */
@@ -71,6 +73,7 @@ export function SlideStrip({
               <button disabled={i === 0} onClick={() => onMove(i, i - 1)} title="Move left" className="rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 p-1"><ChevronLeft className="w-3 h-3" /></button>
               <button disabled={i === slides.length - 1} onClick={() => onMove(i, i + 1)} title="Move right" className="rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 p-1"><ChevronRight className="w-3 h-3" /></button>
               <span className="flex-1 truncate text-slate-400 px-1" title={s.label}>{s.label}</span>
+              {onCopy && s.kind === 'custom' && <button onClick={() => onCopy(s.key)} title="Make a copy of this slide" aria-label="Make a copy of this slide" className="rounded bg-slate-800 hover:bg-slate-700 p-1 text-slate-300"><Copy className="w-3 h-3" /></button>}
               {onPicture && (s.kind === 'title' || s.kind === 'custom') && (
                 <button onClick={() => onPicture(s.key)} className="rounded bg-slate-800 hover:bg-slate-700 px-1.5 py-1 text-slate-300">Picture</button>
               )}

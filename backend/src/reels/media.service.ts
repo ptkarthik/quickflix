@@ -8,13 +8,15 @@ import { inboxFile, inboxList } from '../handoff/inbox.store';
 import { commonsHits } from '../library/finder.util';
 import { FilmTrailersService, MediaFile } from './film-trailers.service';
 import { FunService } from './fun.service';
-import { FreeTrailer, MediaItem, filmFromFile, licenceFromUrl, openLicence, parseRef, sameFilm } from './media.util';
+import { FreeTrailer, MediaItem, filmFromFile, licenceFromUrl, openLicence, parseRef, pictureType, sameFilm } from './media.util';
 import { probeFromStderr } from './trailer-reel.util';
 import type { Upload } from './upload.util';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const FFMPEG: string | null = (() => { try { return require('ffmpeg-static'); } catch { return null; } })();
 const CUTS = path.join(process.cwd(), 'data', 'library', 'cuts');
+/** pictures put on a timeline: kept, so an edit still has them tomorrow */
+const PICTURES = path.join(process.cwd(), 'data', 'library', 'pictures');
 const THUMBS = path.join(process.cwd(), 'data', 'library', 'thumbs');
 /** trailers you save in this folder are added by themselves */
 const WATCHED = process.env.CINEAI_TRAILERS_DIR || path.join(os.homedir(), 'Videos', 'CineAI Trailers');
@@ -85,6 +87,13 @@ export class MediaService {
     if (!r) return null;
     if (r.kind === 'trl') { const s = this.trailers.get(r.id); return s ? { path: s.file, watch: this.trailers.watch(r.id)!, name: s.name, credit: s.credit, license: s.license, trailer: s } : null; }
     if (r.kind === 'lib') { const f = await this.fun.forRender(r.id); return f ? { path: f.path, watch: f.path, name: f.item.name, credit: f.item.credit, license: f.item.license } : null; }
+    if (r.kind === 'pic') {
+      const p = path.join(PICTURES, r.id);
+      if (!fs.existsSync(p)) return null;
+      let about: { name?: string; credit?: string } = {};
+      try { about = JSON.parse(fs.readFileSync(`${p}.json`, 'utf8')); } catch { /* no name */ }
+      return { path: p, watch: p, name: about.name || 'Picture', credit: about.credit };
+    }
     if (r.kind === 'phone') { try { const f = inboxFile(r.id); return { path: f.path, watch: f.path, name: f.label }; } catch { return null; } }
     const m = this.cutMeta(r.id);
     if (!('file' in r)) return null;
@@ -140,7 +149,8 @@ export class MediaService {
     const out = path.join(THUMBS, `${crypto.createHash('sha1').update(`${f.path}|${st.size}|${st.mtimeMs}|${at.toFixed(1)}`).digest('hex')}.jpg`);
     if (!fs.existsSync(out)) {
       const tmp = out.replace('.jpg', `.${crypto.randomBytes(3).toString('hex')}.part.jpg`);
-      const make = (from: number) => this.run(['-hide_banner', '-loglevel', 'error', '-y', '-ss', from.toFixed(2), '-i', f.path, '-frames:v', '1', '-vf', 'scale=240:-2', '-q:v', '5', tmp], 30000).catch(() => '');
+      const still = /\.(jpe?g|png|webp)$/i.test(f.path); // seeking in a picture gives nothing
+      const make = (from: number) => this.run(['-hide_banner', '-loglevel', 'error', '-y', ...(still ? [] : ['-ss', from.toFixed(2)]), '-i', f.path, '-frames:v', '1', '-vf', 'scale=240:-2', '-q:v', '5', tmp], 30000).catch(() => '');
       await make(at);
       if (!fs.existsSync(tmp) && at > 0) await make(0); // past its end
       if (!fs.existsSync(tmp)) throw new NotFoundException('No picture in that file.');
@@ -230,7 +240,19 @@ export class MediaService {
     const still = ['.jpg', '.jpeg', '.webp'].includes(ext) || (ext === '.png' && r.kind !== 'lib');
     const gif = ext === '.gif' || (r.kind === 'lib' && (ext === '.webm' || ext === '.png'));
     const kind = still ? 'image' : gif ? 'gif' : p.hasVideo && VIDEO.test(f.path) ? 'video' : 'sound';
-    return { ref: String(ref), from: r.kind === 'lib' ? 'library' : r.kind === 'trl' ? (f.trailer?.keep || 'trailer') : r.kind, kind, name: f.name, group: '', secs: still ? 0 : p.duration || 0, hasAudio: p.hasAudio, credit: f.credit, license: f.license, clips: f.trailer?.clips, film: f.trailer?.film };
+    return { ref: String(ref), from: r.kind === 'lib' ? 'library' : r.kind === 'trl' ? (f.trailer?.keep || 'trailer') : r.kind === 'pic' ? 'mine' : r.kind, kind, name: f.name, group: '', secs: still ? 0 : p.duration || 0, hasAudio: p.hasAudio, credit: f.credit, license: f.license, clips: f.trailer?.clips, film: f.trailer?.film };
+  }
+
+  /** A picture for the timeline, kept once (the same picture has the same name). */
+  addPicture(b: Buffer, name?: string, credit?: string) {
+    const type = pictureType(b);
+    if (!type) throw new BadRequestException('That isn’t a JPG, PNG or WebP picture.');
+    const id = `${crypto.createHash('sha1').update(b).digest('hex').slice(0, 20)}.${type}`, p = path.join(PICTURES, id);
+    fs.mkdirSync(PICTURES, { recursive: true });
+    if (!fs.existsSync(p)) fs.writeFileSync(p, b);
+    const about = { name: String(name || 'Picture').slice(0, 100), credit: credit ? String(credit).slice(0, 200) : undefined };
+    fs.writeFileSync(`${p}.json`, JSON.stringify(about));
+    return { ref: `pic:${id}`, ...about };
   }
 
   async addMine(file: Upload, name?: string, film?: string): Promise<MediaItem> {

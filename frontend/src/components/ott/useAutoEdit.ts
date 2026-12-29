@@ -13,8 +13,11 @@ import { ALL_WANTS, arrange, bringForward, carry, editTimeline, fitPlan, hushed,
 
 export interface EditorModel { id: string; name: string; paid: boolean; note: string; env: string[]; signup: string; ready: boolean; via: string; price: [number, number] | null }
 export type Letters = 'tanglish' | 'native' | 'english';
-export interface EditorPrefs { /** the ticked AIs (null = the free ones that are set up, and Claude) */ models: string[] | null; want: Wants; letters: Letters; /** the list of decisions first, nothing is changed before you say so */ listFirst: boolean }
-const PREFS: EditorPrefs = { models: null, want: ALL_WANTS, letters: 'tanglish', listFirst: false };
+/** full = the whole screen, half = the lower half, window = a small picture; you stay in view in the last two. mix = they take turns */
+export type ShotLayout = 'full' | 'half' | 'window' | 'mix';
+export const LAYOUTS: Array<{ id: ShotLayout; label: string }> = [{ id: 'full', label: 'Full screen, you are heard' }, { id: 'half', label: 'Split: you above, the film below' }, { id: 'window', label: 'In a window, you stay full screen' }, { id: 'mix', label: 'Take turns' }];
+export interface EditorPrefs { /** the ticked AIs (null = the free ones that are set up, and Claude) */ models: string[] | null; want: Wants; letters: Letters; /** the list of decisions first, nothing is changed before you say so */ listFirst: boolean; /** how much of the talk is covered by trailer shots, 0–1 */ away: number; /** how a shot is shown while you talk */ layout: ShotLayout }
+const PREFS: EditorPrefs = { models: null, want: ALL_WANTS, letters: 'tanglish', listFirst: false, away: 0.5, layout: 'full' };
 export const tickedModels = (p: EditorPrefs, list: EditorModel[] | null) => p.models || (list || []).filter(m => (m.ready && !m.paid) || m.id === 'claude-opus').map(m => m.id);
 
 export interface EditReport {
@@ -32,6 +35,7 @@ export interface EditorHost {
   tl: Tracks; pieces: Piece[]; title: string; total: number; moods: string[];
   /** which post this is */ post: string; /** the longest this shape may be (seconds) */ limit: number;
   music: { name: string; volume: number } | null; setMusicVolume: (v: number) => void;
+  /** pictures you collected, for the chat */ pictures?: () => Array<{ ref: string; label: string; what: string }>;
   films: string[]; /** the trailers that are loaded: their best moments */ shots: FilmShots[]; /** the films' saved trailers are put in, when they aren't yet */ needTrailers: () => Promise<void>;
   /** what critics and viewers wrote about the films */ critics: () => Promise<Array<{ by: string; text: string; rating?: string }>>;
   hasMusic: boolean;
@@ -52,8 +56,15 @@ const big = (text: string, at: number, len: number, cine: string, y: number, siz
 
 /** a trailer shot over you, a little slow push on it */
 export const shotLayer = (lay: NonNullable<Visual['lay']>, at: number, len: number): Layer => ({ ...textLayer(at), id: `${SHOWN}${newKey()}`, row: 'over', kind: 'video', name: lay.name, text: undefined, look: undefined, textSize: undefined, ref: lay.ref, start: lay.start, dur: lay.dur, pan: lay.pan, len, volume: 0, box: { x: 0, y: 0, w: 1, h: 1 }, fx: { keys: [{ t: 0, x: 0, y: 0, s: lay.zoom, r: 0, o: 1 }, { t: len, x: 0, y: 0, s: Math.round(lay.zoom * 106) / 100, r: 0, o: 1 }] } });
+/** the same shot in the lower half or in a window: your face stays in view */
+export function placedShot(lay: NonNullable<Visual['lay']>, at: number, len: number, how: ShotLayout, i: number, wide: boolean): Layer {
+  const l = shotLayer(lay, at, len), as = how === 'mix' ? (['full', 'window', 'half'] as const)[i % 3] : how;
+  if (as === 'full') return l;
+  const box = as === 'half' ? (wide ? { x: 0.5, y: 0, w: 0.5, h: 1 } : { x: 0, y: 0.5, w: 1, h: 0.5 }) : wide ? { x: 0.62, y: 0.08, w: 0.34, h: 0.34 } : { x: 0.06, y: 0.55, w: 0.88, h: 0.28 };
+  return { ...l, box, near: lay.zoom > 1.01 ? lay.zoom : undefined, fx: { enter: 'fade', leave: 'fade' } };
+}
 /** library things by their id; what isn't there is left out */
-async function fromLibrary(ids: string[]): Promise<Map<string, MediaItem>> {
+export async function fromLibrary(ids: string[]): Promise<Map<string, MediaItem>> {
   const all = await Promise.all([...new Set(ids.filter(Boolean))].map(async id => [id, await call<MediaItem>('/reel-media/use', { body: { ref: `lib:${id}` } }).catch(() => null)] as const));
   return new Map(all.filter((x): x is readonly [string, MediaItem] => !!x[1]));
 }
@@ -125,10 +136,10 @@ export function useAutoEdit(host: EditorHost) {
       ...subs,
       ...(top.hook ? [big(top.hook.text, top.hook.at, top.hook.len, styles.hook, 0.09, 92)] : []),
       ...top.texts.map((t, i) => big(t.text, t.at, t.len, styles.texts[i % 2], 0.1, 76)),
-      ...top.show.flatMap((q): Layer[] => {
+      ...top.show.flatMap((q, i): Layer[] => {
         const v = l.visuals.find(w => w.v === q.v);
         if (!v?.lay) return [];
-        return [shotLayer(v.lay, q.at, q.len)];
+        return [placedShot(v.lay, q.at, q.len, prefs.layout || 'full', i, h.size.w > h.size.h)];
       }),
       // your voice goes on under the slides
       ...p.flatMap((x): Layer[] => { const c = r.under[x.id]; return c ? [{ ...textLayer(x.at), id: `${VOICE}${newKey()}`, row: 'sound', kind: 'sound', name: 'Your voice', text: undefined, look: undefined, textSize: undefined, ref: c.ref, start: c.start, dur: c.dur, len: Math.round((c.end - c.start) * 100) / 100, hasAudio: true, volume: c.volume, duck: true, fx: { part: [1, 1], ...(l.want.voice ? { voice: 'studio' } : {}) } }] : []; }),
@@ -274,11 +285,11 @@ export function useAutoEdit(host: EditorHost) {
         return v.lay && f ? { ...v, lay: { ...v.lay, pan: panTo(f.x ?? matched?.spots.find(q => q.v === v.v)?.x ?? 0.5, f.size, h.size.w / h.size.h) } } : v;
       });
       const planned = withBrief(r.plan, brief, lines);
-      const thought = prefs.want.show ? arrange(planned, lines, seen, pairs) : { ...planned, show: [] };
+      const thought = prefs.want.show ? arrange(planned, lines, seen, pairs, prefs.away) : { ...planned, show: [] };
       const shotIds = new Set(prefs.want.show && lines.length ? h.pieces.filter(p => p.kind === 'shot').map(p => p.id) : []);
       const fitted = fitPlan({ visuals: seen, tl: h.tl, pieces: h.pieces.filter(p => !shotIds.has(p.id)), heard, plan: thought, want: prefs.want, back: [], must: brief.must, limit: h.limit - 1 - h.extra, key: newKey, clean: tidy });
       // lines that went to make it fit took their pictures with them: those find another line
-      const plan = prefs.want.show ? arrange(fitted, lines, seen, pairs) : fitted;
+      const plan = prefs.want.show ? arrange(fitted, lines, seen, pairs, prefs.away) : fitted;
       // the studied shots that are used: the person in them has to be in a tall frame
       const sizes = new Map<string, { w: number; h: number }>();
       const inPlan = seen.filter(v => v.seen && v.lay && plan.show.some(s => s.v === v.v));

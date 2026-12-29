@@ -92,12 +92,12 @@ export function useReview(host: EditorHost, auto: AutoEdit) {
   };
 
   /** trailer shots that can be shown while you talk */
-  const shots = (): Visual[] => { const all = now.current.shots; return all.flatMap(f => f.clips.slice(0, Math.max(6, Math.floor(40 / all.length))).map((c, i) => ({ v: 0, kind: 'shot' as const, label: `${f.title}, trailer shot ${i + 1} (${Math.round(c.start)} s)`, lay: { ref: f.ref, name: f.title, start: c.start, end: c.end, dur: f.secs, zoom: f.zoom } }))).map((x, i) => { const what = sceneOf(x.lay); return { ...x, v: i + 1, what, label: what ? `${x.label.replace(/ \(\d+ s\)$/, '')}: ${what}` : x.label }; }); };
+  const shots = (): Visual[] => { const all = now.current.shots; return all.flatMap(f => f.clips.slice(0, Math.max(6, Math.floor(40 / all.length))).map((c, i) => ({ v: 0, kind: 'shot' as const, label: `${f.title}, trailer shot ${i + 1} (${Math.round(c.start)} s)`, lay: { ref: f.ref, name: f.title, start: c.start, end: c.end, dur: f.secs, zoom: f.zoom } }))).map((x, i) => { const what = sceneOf(x.lay); return { ...x, v: i + 1, what, label: what ? `${x.label.replace(/ \(\d+ s\)$/, '')}: ${what}` : x.label }; }).concat((now.current.pictures?.() || []).slice(0, 40).map((p, i) => ({ v: 50 + i, kind: 'picture' as const, label: p.label, what: p.what, lay: { ref: p.ref, name: p.label, start: 0, end: 15, dur: 15, zoom: 1 } })) as never); };
   /** does the changes; one Undo takes them back */
   const run = async (ops: EditOp[], what: string, by = 'You'): Promise<{ done: number; notes: string[] }> => {
     const h = now.current, said = talk ? await listen() : [];
     const visuals = await Promise.all(shots().map(async v => {
-      if (!ops.some(o => o.do === 'show' && o.v === v.v) || !v.lay) return v;
+      if (!ops.some(o => ['show', 'swap', 'add'].includes(o.do) && o.v === v.v) || !v.lay || v.kind === 'picture') return v;
       const f = await call<{ face: number | null; size: { w: number; h: number } | null }>('/reel-pro/follow', { body: { ref: v.lay.ref, start: v.lay.start, end: Math.min(v.lay.end, v.lay.start + 4) } }).catch(() => null);
       return f?.size ? { ...v, lay: { ...v.lay, pan: panTo(f.face ?? 0.5, f.size, h.size.w / h.size.h) } } : v;
     }));
@@ -113,7 +113,7 @@ export function useReview(host: EditorHost, auto: AutoEdit) {
       if (p.mood) h.addMusic(p.mood);
       await settle(250);
       const layers = p.layers(now.current.pieces, {
-        key: newKey, shot: (v, at, len) => (v.lay ? shotLayer(v.lay, at, len) : null), text: bigText,
+        key: newKey, shot: (v, at, len) => (!v.lay ? null : v.kind === 'picture' ? { ...shotLayer(v.lay, at, len), kind: 'image' as const, dur: 0, fill: true } : shotLayer(v.lay, at, len)), text: bigText,
         subs: (l, at) => (subtitled ? now.current.captions(l.words.flatMap(w => { const t = at(w.start); return t === null ? [] : [{ word: w.word, start: t, end: t + w.end - w.start }]; })) : []),
       });
       now.current.setTl(t => ({ ...t, layers }));
@@ -131,7 +131,7 @@ export function useReview(host: EditorHost, auto: AutoEdit) {
     setChat(c => [...c, { id: nr.current++, who: 'you', text: say, ops: [], says: [], off: [], state: 'done', notes: [] }]);
     const said = await listen();
     // what is in the shots: looked at once
-    const blind = shots().filter(v => !v.what).slice(0, 24);
+    const blind = shots().filter(v => v.kind === 'shot' && !v.what).slice(0, 24);
     if (blind.length && said.length) {
       setBusy('Looking at the trailer shots');
       const m = await call<{ sees?: Array<{ v: number; what: string }> }>('/reel-editor/match', { body: { models: await models(), title: now.current.title, films: now.current.films.map(title => ({ title })), lines: said.map(l => ({ n: l.n, text: l.text, secs: l.end - l.start, pause: 0 })), visuals: blind.map(v => ({ v: v.v, kind: v.kind, label: v.label })), look: blind.map(v => ({ ref: v.lay!.ref, t: (v.lay!.start + v.lay!.end) / 2, at: `v${v.v}` })) } }).catch(() => null);
@@ -147,7 +147,7 @@ export function useReview(host: EditorHost, auto: AutoEdit) {
       lines: said.map(l => { const at = lineSpan(l, h.pieces, h.tl.layers); return { n: l.n, text: l.text, secs: l.end - l.start, at: at ? at[0] : -1, section: review?.lines.find(x => x.n === l.n)?.section || '', must: must.includes(l.n), over: over(at) }; }),
       blocks: h.pieces.map(p => ({ id: p.id, kind: p.clip?.title ? 'title' : mine(p.clip?.ref) ? 'talk' : p.clip ? 'clip' : p.kind || 'picture', label: p.label, at: p.at, secs: p.secs, now: [p.fx?.look && `look ${p.fx.look}`, p.fx?.move, h.tl.joins?.[p.id]?.d ? `then ${h.tl.joins[p.id].type}` : ''].filter(Boolean).join(', ') })),
       tops: h.tl.layers.filter(l => !l.off && !(l.kind === 'text' && l.words === 'karaoke') && l.kind !== 'adjust').map(l => ({ id: l.id, kind: l.kind, label: l.text || l.name, at: l.at, secs: l.len, volume: l.hasAudio ? l.volume : 0 })),
-      visuals: visuals.filter(v => !/^title card/i.test(v.what || '') && !(sheet.noSpoilers && /^spoiler/i.test(v.what || ''))).map(v => ({ v: v.v, label: v.label.split(': ')[0], what: `${v.what || ''}${h.tl.layers.some(l => !l.off && l.ref === v.lay!.ref && Math.min(l.start + l.len, v.lay!.end) - Math.max(l.start, v.lay!.start) > 0.5) ? ' (already in the video: take another one if you can)' : ''}` })),
+      visuals: visuals.filter(v => !/^title card/i.test(v.what || '') && !(sheet.noSpoilers && /^spoiler/i.test(v.what || ''))).map(v => ({ v: v.v, label: v.label.split(': ')[0], what: `${v.kind === 'picture' ? 'picture ' : ''}${v.what || ''}${h.tl.layers.some(l => !l.off && l.ref === v.lay!.ref && Math.min(l.start + l.len, v.lay!.end) - Math.max(l.start, v.lay!.start) > 0.5) ? ' (already in the video: take another one if you can)' : ''}` })),
     } });
     setChat(c => [...c, { id: nr.current++, who: 'editor', text: r.say, ops: r.ops, says: r.ops.map(o => opText(o, said, h.pieces, h.tl.layers, visuals)), off: [], state: r.ops.length ? 'open' : 'done', notes: r.refused || [], by: r.by }]);
   });

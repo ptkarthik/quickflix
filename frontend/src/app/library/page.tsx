@@ -1,6 +1,7 @@
 'use client';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Clapperboard, Globe, Library, Scissors, Smartphone } from 'lucide-react';
+import { useBack } from '@/components/layout/BackBar';
 import { FunCatalog, MOODS, isOwn, loadFun } from '@/lib/fun';
 import { CutView, call, errorText } from '@/lib/library';
 import { FunLibrary } from '@/components/ott/FunLibrary';
@@ -47,6 +48,7 @@ export default function LibraryPage() {
   }, [keepCut]);
   const cutOrSay = (body: { item?: string; phone?: string }) => { setErr(null); cutFrom(body).catch(e => setErr(errorText(e))); };
 
+  useBack(view !== 'mine', () => setView('mine'));
   const mine = (cat?.items || []).filter(isOwn);
   const count = (k: string) => mine.filter(i => i.kind === k).length;
   const unsorted = mine.filter(i => !MOODS.some(m => i.tags.includes(m.id))).length;

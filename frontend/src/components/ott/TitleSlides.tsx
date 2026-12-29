@@ -1,7 +1,7 @@
 'use client';
 /* eslint-disable @next/next/no-img-element -- rasterised by html-to-image */
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Eye, EyeOff, ImagePlus, Loader2, Mic, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Copy, Eye, EyeOff, ImagePlus, Loader2, Mic, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
 import { toJpeg } from '@/lib/snapshot';
 import type { ImageResults, PostItem } from '@/lib/postDomain';
 import { PhotoPicker } from './PhotoPicker';
@@ -18,6 +18,8 @@ import { SignatureCard, SignatureFields, useSignature } from './ReelSignature';
 import { hookIdeas, mysteryHooks, reelFilmOf } from '@/lib/reelHooks';
 import { appStory } from '@/lib/reelStory';
 import { useFilmLines } from '@/lib/filmLines';
+import { Insight, useInsight } from '@/lib/insights';
+import { useStored } from '@/lib/useStored';
 
 /* 'why' | 'ratings' | 'review' are older kinds — still drawn if saved, no longer offered. */
 export type InfoKind = 'story' | 'highlights' | 'take' | 'where' | 'text' | 'end' | 'photo' | 'why' | 'ratings' | 'review'
@@ -25,8 +27,13 @@ export type InfoKind = 'story' | 'highlights' | 'take' | 'where' | 'text' | 'end
   | 'hook' | 'audience' | 'feel' | 'verdict' | 'poll' | 'signature'
   /* stage slides: when & where (countdown for upcoming titles) · if you liked it, try these */
   | 'date' | 'similar'
+  /* from critics' and viewers' reviews: what to look for · what stays with you · loved / not accepted / takeaway on one slide */
+  | 'lookfor' | 'takeaway' | 'glance'
   /* cinema: certificate · runtime · languages; family friendly (from the certificate); theatre or OTT (your call) */
-  | 'details' | 'family' | 'bigscreen';
+  | 'details' | 'family' | 'bigscreen'
+  /* the parts of a review: your own points, empty until you add one */
+  | ReviewPart;
+type ReviewPart = 'cast' | 'direction' | 'camera' | 'score' | 'technical' | 'strengths' | 'weaknesses';
 export interface SlideStyle {
   /** % of normal size */
   headSize: number;
@@ -45,7 +52,7 @@ export interface SlideStyle {
   shade: number;
 }
 export interface InfoSlide { id: string; kind: InfoKind; on: boolean; heading: string; body: string; bullets: string[]; style?: Partial<SlideStyle>; auto?: boolean; /** picture slides */ image?: string; imageLabel?: string; /** end slide: design / pattern / second line ('auto' = varies per title) */ design?: string; backdrop?: string; sub?: string; /** hook slide: hide the title and poster (guess the film) */ mystery?: boolean }
-export interface TitleSlidesState { order: string[]; slides: InfoSlide[]; swipeHint: boolean; pages: boolean }
+export interface TitleSlidesState { order: string[]; slides: InfoSlide[]; swipeHint: boolean; pages: boolean; /** the slides came in by themselves once: what you remove stays removed */ filled?: boolean }
 type Saved = TitleSlidesState;
 
 const DEFAULT_STYLE: SlideStyle = { headSize: 100, bodySize: 100, valign: 'top', align: 'left', y: 0, header: true, bg: 'blur', bullet: '▸', stars: true, fit: 'fill', shade: 0 };
@@ -56,6 +63,8 @@ export const KIND_LABEL: Record<InfoKind, string> = {
   why: 'Why watch', ratings: 'Ratings', review: 'My review',
   hook: 'Hook / question', audience: 'Who it’s for', feel: 'What you’ll feel', verdict: 'Verdict', poll: 'Comment poll', signature: 'My signature',
   date: 'When & where', similar: 'If you liked it…',
+  cast: 'Performances', direction: 'Direction', camera: 'Cinematography', score: 'Music & score', technical: 'Technical side', strengths: 'What people loved', weaknesses: 'What people didn’t accept',
+  lookfor: 'What to look for', takeaway: 'The takeaway', glance: 'In short',
   details: 'Certificate & runtime', family: 'Family friendly?', bigscreen: 'Theatre or OTT?',
 };
 export const OFFERED: InfoKind[] = ['hook', 'story', 'highlights', 'why', 'audience', 'feel', 'take', 'verdict', 'where', 'poll', 'text', 'signature', 'end'];
@@ -66,7 +75,7 @@ export const OFFERED: InfoKind[] = ['hook', 'story', 'highlights', 'why', 'audie
  */
 const CINEMA_OFFERED: Record<Stage, InfoKind[]> = {
   upcoming: ['hook', 'date', 'story', 'why', 'audience', 'details', 'feel', 'poll', 'text', 'signature', 'end'],
-  released: ['hook', 'verdict', 'bigscreen', 'family', 'ratings', 'highlights', 'details', 'story', 'audience', 'feel', 'take', 'poll', 'text', 'signature', 'end'],
+  released: ['hook', 'glance', 'lookfor', 'why', 'takeaway', 'verdict', 'bigscreen', 'family', 'ratings', 'highlights', 'details', 'story', 'audience', 'feel', 'take', 'poll', 'text', 'signature', 'end'],
 };
 const CINEMA_RECOMMENDED: Record<Stage, InfoKind[]> = {
   upcoming: ['date', 'story', 'why', 'poll'],
@@ -74,7 +83,7 @@ const CINEMA_RECOMMENDED: Record<Stage, InfoKind[]> = {
 };
 const OFFERED_BY_STAGE: Record<Stage, InfoKind[]> = {
   upcoming: ['hook', 'date', 'story', 'why', 'audience', 'feel', 'highlights', 'poll', 'text', 'signature', 'end'],
-  released: ['hook', 'verdict', 'ratings', 'highlights', 'story', 'audience', 'feel', 'take', 'similar', 'where', 'poll', 'text', 'signature', 'end'],
+  released: ['hook', 'glance', 'lookfor', 'why', 'takeaway', 'verdict', 'ratings', 'highlights', 'story', 'audience', 'feel', 'take', 'similar', 'where', 'poll', 'text', 'signature', 'end'],
 };
 /** The few slides to start with, per stage. */
 const RECOMMENDED_BY_STAGE: Record<Stage, InfoKind[]> = {
@@ -83,7 +92,22 @@ const RECOMMENDED_BY_STAGE: Record<Stage, InfoKind[]> = {
 };
 /** World's catalogue titles are always "already out"; OTT / cinema go by their date. */
 export const slideStage = (r: PostItem): Stage => (r.world ? 'released' : stageOf(r));
-export const offeredFor = (r: PostItem) => (r.cinema ? CINEMA_OFFERED : OFFERED_BY_STAGE)[slideStage(r)];
+/** Wordings to tick on a review slide; none is added by itself. */
+const REVIEW_IDEAS: Record<ReviewPart, string[]> = {
+  cast: ['The lead carries the film', 'Strong supporting cast', 'Great chemistry', 'Performances feel natural', 'Some roles are underwritten'],
+  direction: ['Confident direction', 'Keeps you hooked', 'Good control of tone', 'Loses grip in places'],
+  camera: ['Beautiful frames', 'Great use of light', 'Camera work adds tension', 'Looks ordinary'],
+  score: ['Songs stay with you', 'The score lifts the scenes', 'Music fits the mood', 'Score is too loud in places'],
+  technical: ['Crisp editing', 'Sound design stands out', 'Good production design', 'Convincing VFX', 'VFX could be better'],
+  strengths: ['Story', 'Performances', 'Music', 'Visuals', 'Climax', 'Humour'],
+  weaknesses: ['Slow in places', 'A little long', 'Predictable', 'Second half dips', 'Weak ending'],
+};
+const isReviewPart = (k: InfoKind): k is ReviewPart => k in REVIEW_IDEAS;
+export const offeredFor = (r: PostItem): InfoKind[] => {
+  const list = (r.cinema ? CINEMA_OFFERED : OFFERED_BY_STAGE)[slideStage(r)];
+  // opinions about a film make sense once it is out
+  return slideStage(r) === 'released' ? list.flatMap(k => (k === 'poll' ? [...(Object.keys(REVIEW_IDEAS) as ReviewPart[]), k] : [k])) : list;
+};
 const recommendedFor = (r: PostItem) => (r.cinema ? CINEMA_RECOMMENDED : RECOMMENDED_BY_STAGE)[slideStage(r)];
 /** A kind's name for this title ("Why wait for it" before it's out). */
 export const kindLabel = (k: InfoKind, r: PostItem) => (k === 'why' && slideStage(r) === 'upcoming' ? 'Why wait for it' : KIND_LABEL[k]);
@@ -145,13 +169,51 @@ function factsOf(r: PostItem): string[] {
 
 /** A Highlights slide you haven't filled in yet — shown as a reminder in the preview, left out of the post. */
 export const isEmptyInfo = (s: InfoSlide) =>
-  ((s.kind === 'highlights' || s.kind === 'ratings' || s.kind === 'similar' || s.kind === 'details') && !s.bullets.some(b => b.trim()) && !s.body.trim())
+  ((isReviewPart(s.kind) || s.kind === 'highlights' || s.kind === 'ratings' || s.kind === 'similar' || s.kind === 'details' || s.kind === 'lookfor' || s.kind === 'takeaway' || s.kind === 'glance') && !s.bullets.some(b => b.trim()) && !s.body.trim())
   || ((s.kind === 'verdict' || s.kind === 'family' || s.kind === 'bigscreen') && !s.body.trim());
 /** What an empty slide asks you for. */
 export const EMPTY_ASK: Partial<Record<InfoKind, string>> = {
   highlights: 'Pick your highlights', ratings: 'Add the ratings', similar: 'Add titles like it', verdict: 'Pick your verdict',
   details: 'Add the details', family: 'Add the certificate', bigscreen: 'Pick: theatre or OTT',
 };
+
+// ───────────────────────── what people really think (from reviews) ─────────────────────────
+export const INSIGHT_KINDS: InfoKind[] = ['strengths', 'lookfor', 'weaknesses', 'why', 'audience', 'takeaway', 'glance', 'feel'];
+const INSIGHT_HEADING: Partial<Record<InfoKind, string>> = {
+  strengths: 'WHAT PEOPLE LOVED', weaknesses: 'WHAT PEOPLE DIDN’T ACCEPT', lookfor: 'WHAT TO LOOK FOR', why: 'WHY WATCH IT', audience: 'IS IT FOR YOU?', takeaway: 'WHAT STAYS WITH YOU', feel: 'YOU’LL FEEL',
+};
+const asPoint = (icon: string) => (x: string) => `${icon} ${x.replace(/\.$/, '')}`;
+/** every line there is for a kind of slide, best first (the slide starts with a few, the rest are offered) */
+export function insightPoints(kind: InfoKind, i: Insight): string[] {
+  const plain = (xs: string[]) => xs.map(x => x.replace(/\.$/, ''));
+  if (kind === 'strengths' || kind === 'weaknesses' || kind === 'lookfor' || kind === 'why' || kind === 'takeaway') return plain(i[kind]);
+  if (kind === 'feel') return i.feel;
+  if (kind === 'audience') return [...i.fit.map(asPoint('✅')), ...i.skip.map(asPoint('⛔'))];
+  if (kind === 'glance') return [...i.strengths.map(asPoint('❤️')), ...i.weaknesses.map(asPoint('👎')), ...i.lookfor.map(asPoint('👀')), ...i.takeaway.map(asPoint('💭'))];
+  if (kind === 'highlights') return plain([...i.strengths, ...i.lookfor]);
+  const about: Partial<Record<InfoKind, RegExp>> = {
+    cast: /\b(?:perform|acting|actor|actress|cast|chemistry|role|plays|as the)/i, direction: /\b(?:direct|staging|staged|pace|pacing|tone|build)/i, camera: /\b(?:camera|frame|shot|light|visual|look of|colou?r)/i,
+    score: /\b(?:music|score|song|sound|theme tune)/i, technical: /\b(?:edit|sound|effects|vfx|cgi|design|sets?\b|costume)/i,
+  };
+  return about[kind] ? plain([...i.strengths, ...i.weaknesses, ...i.lookfor].filter(x => about[kind]!.test(x))) : [];
+}
+/** a slide filled from the reviews; null when they say nothing for it */
+export function insightSlide(kind: InfoKind, i: Insight, image?: string): InfoSlide | null {
+  const all = insightPoints(kind, i);
+  const of = (xs: string[], icon: string, n: number) => xs.slice(0, n).map(asPoint(icon));
+  const bullets = kind === 'glance' ? [...of(i.strengths, '❤️', 2), ...of(i.weaknesses, '👎', 1), ...of(i.takeaway.length ? i.takeaway : i.lookfor, i.takeaway.length ? '💭' : '👀', 1)]
+    : kind === 'audience' ? [...of(i.fit, '✅', 3), ...of(i.skip, '⛔', 2)] : all.slice(0, kind === 'takeaway' ? 2 : kind === 'feel' ? 3 : 4);
+  if (!bullets.length || (kind === 'glance' && !i.strengths.length)) return null;
+  const heading = kind === 'glance' ? (i.tag && i.tag.length <= 40 ? i.tag : 'In short').toUpperCase() : INSIGHT_HEADING[kind] || KIND_LABEL[kind].toUpperCase();
+  const look: Partial<SlideStyle> = kind === 'takeaway' ? { bodySize: 125, bullet: 'none' } : kind === 'feel' ? { align: 'center', bullet: 'none', bodySize: 130 }
+    : kind === 'glance' || kind === 'audience' ? { bullet: 'none' } : { bullet: kind === 'strengths' || kind === 'why' ? '✓' : '▸' };
+  return { id: uid(), kind, on: true, heading, body: '', bullets, style: { valign: 'middle', ...(image ? { bg: 'clear' as const } : {}), ...look }, ...(image ? { image } : {}) };
+}
+/** wide scenes of the title, all different: one behind each slide */
+export async function scenesOf(load?: (q?: string) => Promise<ImageResults>): Promise<string[]> {
+  const r = await load?.().catch(() => null);
+  return r ? [...new Set([...r.tmdb.filter(x => x.kind === 'backdrop'), ...r.official].map(x => x.url))] : [];
+}
 
 /** A slide that is just a picture of the title (still / poster / your own upload) — text on it is optional. */
 export function newPhotoSlide(url: string, label = ''): InfoSlide {
@@ -224,6 +286,7 @@ function defaults(kind: InfoKind, r: PostItem, extra: TitleExtra | null, review:
     : { ...base, heading: 'WATCHED IT?', body: 'Comment your verdict 👇', bullets: CINEMA_POLL.released, style: { valign: 'middle', align: 'center' } };
   if (kind === 'poll') return { ...base, heading: w ? 'YOUR PICK?' : copy.pollHeading, body: w ? 'Comment your answer 👇' : copy.pollBody, bullets: w ? POLL_ONE : copy.pollAnswers, style: { valign: 'middle', align: 'center' } };
   if (kind === 'signature') return { ...base, heading: '', body: '' };
+  if (isReviewPart(kind)) return { ...base, style: { valign: 'middle', bodySize: 115, bullet: kind === 'strengths' ? '✓' : '•' } };
   return { ...base, heading: 'YOUR HEADING', body: '' };
 }
 
@@ -297,6 +360,32 @@ export function TitleSlides({ domainKind, release, extra, rating, review, image,
   apiRef: React.MutableRefObject<TitleSlidesApi | null>;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
+  // a released title brings its slides by itself: what people loved, didn't accept, what to look for, why, for whom, the takeaway
+  const [auto, setAuto] = useStored<boolean>('titleSlides.fromReviews', true);
+  const released = slideStage(release) === 'released';
+  const [wanted, setWanted] = useState(false);
+  const fillNow = released && ((auto && !state.filled && state.slides.length === 0) || wanted);
+  const { insight, message, busy, ask } = useInsight(release, fillNow || (released && state.slides.some(s => INSIGHT_KINDS.includes(s.kind))));
+  const scenes = useRef<string[] | null>(null);
+  const loadScenes = async () => (scenes.current ||= await scenesOf(loadImages));
+  useEffect(() => {
+    if (!fillNow || !insight) return;
+    let alive = true;
+    void loadScenes().then(pics => {
+      if (!alive) return;
+      const story = defaults('story', release, extra, review);
+      const made = [...(story.body ? [story] : []), ...(['strengths', 'lookfor', 'weaknesses', 'why', 'audience', 'takeaway'] as InfoKind[]).map(k => insightSlide(k, insight)).filter((x): x is InfoSlide => !!x)]
+        .map((s, n) => (pics.length ? { ...s, image: pics[n % pics.length], style: { ...s.style, bg: 'clear' as const } } : s));
+      setWanted(false);
+      setState(s => {
+        // pressed by hand: only the kinds that are not there yet
+        const fresh = made.filter(m => !s.slides.some(x => x.kind === m.kind));
+        return { ...s, filled: true, slides: [...s.slides, ...fresh], order: [...s.order, ...fresh.map(m => m.id)] };
+      });
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the reviews have been read
+  }, [fillNow, insight]);
   const [picking, setPicking] = useState(false);
   const [reel, setReel] = useState(false);
   const [reviewLines, setReviewLines] = useState<string[] | null>(null);
@@ -320,7 +409,8 @@ export function TitleSlides({ domainKind, release, extra, rating, review, image,
   };
 
   const add = (kinds: InfoKind[]) => {
-    const made = kinds.map(k => defaults(k, release, extra, review));
+    const pics = scenes.current || [];
+    const made = kinds.map((k, n) => (insight && released && INSIGHT_KINDS.includes(k) && insightSlide(k, insight, pics.length ? pics[(state.slides.length + n) % pics.length] : undefined)) || defaults(k, release, extra, review));
     setState(s => ({ ...s, slides: [...s.slides, ...made], order: [...s.order, ...made.map(m => m.id)] }));
     if (kinds.includes('highlights') && reviewLines == null) void findHighlights();
   };
@@ -332,6 +422,13 @@ export function TitleSlides({ domainKind, release, extra, rating, review, image,
     <PhotoPicker title={displayTitle(release)} load={loadImages} onSlides={state.slides.filter(x => x.kind === 'photo').map(x => x.image || '')}
       slotsLeft={Math.max(0, 10 - active.length)} onAdd={addPhotos} onClose={() => setPicking(false)} />
   );
+  const copySlide = (id: string) => {
+    const fresh = uid();
+    setState(s => {
+      const one = s.slides.find(x => x.id === id);
+      return one ? { ...s, slides: [...s.slides, { ...one, id: fresh, bullets: [...one.bullets], style: { ...one.style } }], order: s.order.flatMap(x => (x === id ? [x, fresh] : [x])) } : s;
+    });
+  };
   const remove = (id: string) => setState(s => ({ ...s, slides: s.slides.filter(x => x.id !== id), order: s.order.filter(x => x !== id) }));
   const move = (id: string, d: -1 | 1) => setState(s => {
     const o = [...s.order];
@@ -374,8 +471,21 @@ export function TitleSlides({ domainKind, release, extra, rating, review, image,
   const pageOf = (id: string) => (state.pages && !reel ? `${active.indexOf(id) + 1}/${active.length}` : '');
   const S = 0.13;
 
+  const fromReviews = released && (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-2 text-xs text-slate-300">
+      <button disabled={busy} onClick={() => setWanted(true)} className="flex items-center gap-1.5 rounded-md bg-emerald-700 hover:bg-emerald-600 disabled:opacity-60 px-3 py-1.5 font-semibold text-white">
+        {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />} {busy ? 'Reading critics and viewers… (up to a minute)' : 'Add what people think'}
+      </button>
+      {insight && !busy && <button onClick={() => void ask(true)} className="rounded-md bg-slate-800 hover:bg-slate-700 px-2 py-1.5 text-slate-200" title="Reads the reviews again; new points show up as ideas when you click a slide">Find more points</button>}
+      {insight && !busy && <span className="text-slate-500" title="Only shown here, never on the slides">{insight.critics} critics and {insight.viewers} viewers read</span>}
+      {message && !busy && <span className="text-amber-300">{message}</span>}
+      <label className="ml-auto flex items-center gap-1.5 text-slate-400"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} /> Add them by itself for every title</label>
+    </div>
+  );
+
   return (
     <div className="space-y-3">
+      {fromReviews}
       {state.slides.length === 0 ? (
         <div className="space-y-2 rounded-lg border border-dashed border-slate-700 p-3 text-xs text-slate-400">
           <p>{slideStage(release) === 'upcoming'
@@ -393,7 +503,7 @@ export function TitleSlides({ domainKind, release, extra, rating, review, image,
           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={state.swipeHint} onChange={e => setState(s => ({ ...s, swipeHint: e.target.checked }))} /> “Swipe to know more →” on the title picture</label>
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={state.pages} onChange={e => setState(s => ({ ...s, pages: e.target.checked }))} /> Page numbers</label>
-            <button onClick={() => { if (window.confirm('Remove all extra slides for this title?')) setState({ order: [MAIN], slides: [], swipeHint: true, pages: false }); }} className="ml-auto flex items-center gap-1 text-slate-500 hover:text-red-400"><RotateCcw className="w-3 h-3" /> Remove all</button>
+            <button onClick={() => { if (window.confirm('Remove all extra slides for this title?')) setState({ order: [MAIN], slides: [], swipeHint: true, pages: false, filled: true }); }} className="ml-auto flex items-center gap-1 text-slate-500 hover:text-red-400"><RotateCcw className="w-3 h-3" /> Remove all</button>
           </div>
           <div className="flex gap-2 overflow-x-auto pb-2">
             {state.order.map((id, i) => {
@@ -419,6 +529,7 @@ export function TitleSlides({ domainKind, release, extra, rating, review, image,
                     <button onClick={() => move(id, -1)} disabled={i === 0} className="p-0.5 text-slate-400 disabled:opacity-30" title="Move left"><ArrowLeft className="w-3 h-3" /></button>
                     <button onClick={() => move(id, 1)} disabled={i === state.order.length - 1} className="p-0.5 text-slate-400 disabled:opacity-30" title="Move right"><ArrowRight className="w-3 h-3" /></button>
                     {s && <button onClick={() => update(id, { on: !s.on })} className="p-0.5 text-slate-400" title={s.on ? 'Hide this slide' : 'Show this slide'}>{s.on ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}</button>}
+                    {s && <button onClick={() => copySlide(id)} className="p-0.5 text-slate-400 hover:text-white" title="Make a copy"><Copy className="w-3 h-3" /></button>}
                     {s && <button onClick={() => { remove(id); if (editing === id) setEditing(null); }} className="ml-auto p-0.5 text-slate-500 hover:text-red-400" title="Delete"><Trash2 className="w-3 h-3" /></button>}
                   </div>
                   <div className="truncate text-[10px] text-slate-500">{id === MAIN ? 'Title picture' : KIND_LABEL[s!.kind]}</div>
@@ -499,21 +610,26 @@ export function InfoSlideEditor({ slide: s, release, list, rating, domainKind, o
   const facts = factsOf(release);
   const genreIdeas = genreLines(release.world?.genres || release.genres);
   const st = styleOf(s);
-  const hasBullets = s.kind === 'highlights' || s.kind === 'text' || s.kind === 'feel' || s.kind === 'poll' || s.kind === 'ratings' || s.kind === 'similar' || s.kind === 'date' || s.kind === 'details';
-  const hasBody = s.kind !== 'highlights' && s.kind !== 'feel' && s.kind !== 'ratings' && s.kind !== 'similar' && s.kind !== 'details';
+  const fromReviews = slideStage(release) === 'released' && (INSIGHT_KINDS.includes(s.kind) || isReviewPart(s.kind) || s.kind === 'highlights');
+  const { insight, busy: readingAll, ask } = useInsight(release, fromReviews);
+  const said = insight ? insightPoints(s.kind, insight) : [];
+  const hasBullets = s.bullets.length > 0 || ['lookfor', 'takeaway', 'glance'].includes(s.kind) || (fromReviews && s.kind !== 'feel') || isReviewPart(s.kind) || s.kind === 'highlights' || s.kind === 'text' || s.kind === 'feel' || s.kind === 'poll' || s.kind === 'ratings' || s.kind === 'similar' || s.kind === 'date' || s.kind === 'details';
+  const hasBody = !isReviewPart(s.kind) && !['lookfor', 'takeaway'].includes(s.kind) && (s.kind !== 'glance' || !!s.body) && s.kind !== 'highlights' && s.kind !== 'feel' && s.kind !== 'ratings' && s.kind !== 'similar' && s.kind !== 'details';
   const stage = slideStage(release);
   const ratingIdeas = Object.values(knownRatings(release, extra)).map(x => x?.chip).filter(Boolean) as string[];
   const film = reelFilmOf({ ...release, originalYear: release.originalYear ?? release.world?.year ?? null, overview: release.world?.overview || release.overview, genres: release.world?.genres || release.genres }, displayTitle(release));
   /** what critics and viewers say about this very film */
-  const { lines: critic, busy: reading } = useFilmLines([film], s.kind === 'why' || s.kind === 'audience' || s.kind === 'feel');
+  const { lines: critic, busy: reading } = useFilmLines([film], !fromReviews && (s.kind === 'why' || s.kind === 'audience' || s.kind === 'feel'));
   const own = critic[film.title];
-  const pool = s.kind === 'feel' ? [...(own?.feel || []), ...FEEL_IDEAS] : s.kind === 'poll' ? [...(release.cinema ? [...CINEMA_POLL[stage], ...CINEMA_POLL_IDEAS] : STAGE_COPY[stage].pollAnswers), ...POLL_IDEAS] : s.kind === 'ratings' ? ratingIdeas
-    : s.kind === 'similar' || s.kind === 'date' || s.kind === 'details' ? [] : [...(reviewLines || []), ...genreIdeas, ...facts];
+  const pool = said.length && s.kind !== 'feel' ? said : s.kind === 'feel' ? [...said, ...(own?.feel || []), ...FEEL_IDEAS] : s.kind === 'poll' ? [...(release.cinema ? [...CINEMA_POLL[stage], ...CINEMA_POLL_IDEAS] : STAGE_COPY[stage].pollAnswers), ...POLL_IDEAS] : s.kind === 'ratings' ? ratingIdeas
+    : isReviewPart(s.kind) ? REVIEW_IDEAS[s.kind]
+    : s.kind === 'why' || s.kind === 'audience' || s.kind === 'lookfor' || s.kind === 'takeaway' || s.kind === 'glance' || s.kind === 'similar' || s.kind === 'date' || s.kind === 'details' ? [] : [...(reviewLines || []), ...genreIdeas, ...facts];
   const ideas = pool.filter((f, k, a) => a.indexOf(f) === k && !s.bullets.includes(f));
   const films = list && list.length > 1 ? list.map(x => reelFilmOf(x, displayTitle(x))) : [film];
   const lineIdeas: string[] = s.kind === 'hook' ? [...(s.mystery && films.length === 1 ? mysteryHooks(films) : hookIdeas(films)).map(h => h.text)]
     : s.kind === 'bigscreen' ? BIGSCREEN_IDEAS
     : s.kind === 'verdict' ? (release.cinema ? [ticketVerdict(rating ?? release.myRating), ...TICKET_VERDICTS] : [verdictOf(rating ?? release.myRating), ...VERDICT_CHOICES, ...VERDICTS]).filter((x, i, a) => x && a.indexOf(x) === i)
+      : fromReviews && said.length ? []
       : s.kind === 'why' ? [...(own?.why || []), appStory(film).why]
         : s.kind === 'audience' ? [...(own?.audience || []), appStory(film).audience]
           : s.kind === 'poll' ? [STAGE_COPY[stage].pollBody, 'Comment your answer 👇', 'Comment the number 👇', 'Tell me in the comments 💬'].filter((x, i, a) => a.indexOf(x) === i) : [];
@@ -530,6 +646,15 @@ export function InfoSlideEditor({ slide: s, release, list, rating, domainKind, o
                     <span className="min-w-0 flex-1 truncate text-[11px] text-slate-400">{s.imageLabel || 'Picture'} · text on it is optional</span>
                     {loadImages && <button onClick={() => setChanging(true)} className="rounded-md bg-slate-800 hover:bg-slate-700 px-2 py-1 text-slate-200">Change picture</button>}
                     {changing && loadImages && <PhotoPicker title={displayTitle(release)} load={loadImages} multi={false} onAdd={p => onUpdate({ image: p[0].url, imageLabel: p[0].label })} onClose={() => setChanging(false)} />}
+                  </div>
+                )}
+                {s.kind !== 'photo' && s.image && (
+                  <div className="flex items-center gap-2">
+                    <img src={proxied(s.image) || ''} alt="" className="h-11 w-16 rounded object-cover" />
+                    <span className="flex-1 text-[11px] text-slate-400">The scene behind the text</span>
+                    {loadImages && <button onClick={() => setChanging(true)} className="rounded-md bg-slate-800 hover:bg-slate-700 px-2 py-1 text-slate-200">Change picture</button>}
+                    <button onClick={() => onUpdate({ image: undefined })} className="rounded-md bg-slate-800 hover:bg-slate-700 px-2 py-1 text-slate-300">Use the title’s picture</button>
+                    {changing && loadImages && <PhotoPicker title={displayTitle(release)} load={loadImages} multi={false} onAdd={p => onUpdate({ image: p[0].url })} onClose={() => setChanging(false)} />}
                   </div>
                 )}
                 {s.kind === 'end' && (
@@ -571,17 +696,23 @@ export function InfoSlideEditor({ slide: s, release, list, rating, domainKind, o
                     {s.bullets.map((b, k) => (
                       <div key={k} className="flex items-center gap-1.5">
                         <span className="text-slate-500">•</span>
-                        <input value={b} onChange={e => update(s.id, { bullets: s.bullets.map((x, n) => (n === k ? e.target.value : x)) })} maxLength={120} className={`${sel} flex-1`} />
+                        <input value={b} onChange={e => update(s.id, { bullets: s.bullets.map((x, n) => (n === k ? e.target.value : x)) })} maxLength={140} className={`${sel} flex-1`} />
                         <button onClick={() => update(s.id, { bullets: s.bullets.filter((_, n) => n !== k) })} className="p-0.5 text-slate-500 hover:text-red-400"><X className="w-3 h-3" /></button>
                       </div>
                     ))}
-                    {isEmptyInfo(s) && <p className="text-[11px] text-amber-300">{EMPTY_ASK[s.kind]}: {s.kind === 'similar' ? 'type the titles, one per point' : 'tap an idea below or write your own'}. Until you add one, this slide is left out of the post.</p>}
+                    {isEmptyInfo(s) && <p className="text-[11px] text-amber-300">{EMPTY_ASK[s.kind] || 'Add your points'}: {s.kind === 'similar' ? 'type the titles, one per point' : 'tap an idea below or write your own'}. Until you add one, this slide is left out of the post.</p>}
                     {s.bullets.length < 6 && <button onClick={() => update(s.id, { bullets: [...s.bullets, ''] })} className="flex items-center gap-1 text-indigo-300 hover:text-white"><Plus className="w-3 h-3" /> Add a point</button>}
-                    {s.kind === 'highlights' && (
+                    {s.kind === 'highlights' && !said.length && (
                       <div className="flex items-center gap-2 text-[11px] text-slate-400">
                         {looking ? <span className="flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Reading what reviewers say…</span>
                           : reviewLines == null ? <button onClick={findHighlights} className="text-sky-300 hover:text-white">Find what reviewers say</button>
                             : <span>{reviewLines.length ? `${reviewLines.length} lines reviewers commonly use (no names) — tap one below to add it` : 'No reviews found — genre lines below, or write your own.'}</span>}
+                      </div>
+                    )}
+                    {fromReviews && (
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                        {readingAll ? <span className="flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Reading critics and viewers…</span>
+                          : <button onClick={() => void ask(true)} className="text-sky-300 hover:text-white">Find more points in the reviews</button>}
                       </div>
                     )}
                     {ideas.length > 0 && (
@@ -638,6 +769,17 @@ export function InfoSlideEditor({ slide: s, release, list, rating, domainKind, o
   );
 }
 
+/** light words on a dark theme (a dark shadow would smear dark words) */
+const isDarkBg = (t: PostTheme) => { const h = /^#([0-9a-f]{6})/i.exec(t.bg[0])?.[1]; if (!h) return true; const n = parseInt(h, 16); return ((n >> 16) * 3 + ((n >> 8) & 255) * 6 + (n & 255)) / 10 < 128; };
+/** the points' letters, a little smaller when they would not fit the slide */
+function fitSize(points: string[], start: number, k: number, room: number): number {
+  for (let f = start * k; f > 24; f -= 2) {
+    const high = points.reduce((n, p) => n + Math.ceil(p.length / (870 / (f * 0.6))) * f * 1.3, 0) + (points.length - 1) * 26 * k;
+    if (high <= room) return f;
+  }
+  return 24;
+}
+
 /** One info slide (1080×1350). Everything on it follows the slide's own look settings. */
 function InfoSlideView({ slide, release, rating, image, theme: t, brand, page }: {
   slide: InfoSlide; release: PostItem; rating: number | null; image: string | null; theme: PostTheme; brand: SlideBrand; page: string;
@@ -645,7 +787,7 @@ function InfoSlideView({ slide, release, rating, image, theme: t, brand, page }:
   const st = styleOf(slide);
   const { pad, h: FH } = useTall();
   const photo = slide.kind === 'photo';
-  const pic = proxied((photo && slide.image) || image || posterUrl(release.posterPath, 'w780'));
+  const pic = proxied(slide.image || image || posterUrl(release.posterPath, 'w780'));
   const thumb = proxied(posterUrl(release.posterPath, 'w342') || image);
   const text = slide.body.trim();
   const bullets = slide.bullets.filter(b => b.trim());
@@ -658,8 +800,13 @@ function InfoSlideView({ slide, release, rating, image, theme: t, brand, page }:
   const mystery = slide.kind === 'hook' && !!slide.mystery;
   const big = slide.kind === 'verdict' || slide.kind === 'hook';
   const poll = slide.kind === 'poll';
+  /** the story and what people think on one slide: the story in small letters */
+  const tight = slide.kind === 'glance' && !!text;
+  /** the slide has a scene of its own: it may be seen */
+  const scene = !photo && !!slide.image && st.bg === 'clear';
+  const bulletSize = fitSize(bullets, bullets.length > 4 ? 40 : 48, k, FH - top - 140 - 2 * pad - (slide.heading ? 34 + 30 + Math.ceil(slide.heading.length / (936 / (72 * (st.headSize / 100) * 0.68))) * 74 * (st.headSize / 100) : 0) - (text ? 34 + (tight ? Math.ceil(text.length / 40) * 36 * k * 1.38 : Math.ceil(text.length / 34) * 66) : 0));
   return (
-    <div data-tall={pad ? '' : undefined} style={{ width: SLIDE_W, height: FH, position: 'relative', overflow: 'hidden', background: photo ? '#000' : frameBackground(t), color: photo ? '#fff' : t.text, textShadow: photo ? '0 2px 14px rgba(0,0,0,0.7)' : undefined, fontFamily: `${t.bodyFont}, var(--font-tamil)` }}>
+    <div data-tall={pad ? '' : undefined} style={{ width: SLIDE_W, height: FH, position: 'relative', overflow: 'hidden', background: photo ? '#000' : frameBackground(t), color: photo ? '#fff' : t.text, textShadow: photo ? '0 2px 14px rgba(0,0,0,0.7)' : !!slide.image && st.bg === 'clear' && isDarkBg(t) ? '0 2px 10px rgba(0,0,0,0.75)' : undefined, fontFamily: `${t.bodyFont}, var(--font-tamil)` }}>
       {photo && pic && (
         <>
           {st.fit === 'fit' && <img src={pic} alt="" style={{ position: 'absolute', inset: -60, width: SLIDE_W + 120, height: FH + 120, objectFit: 'cover', filter: 'blur(40px) brightness(0.45)' }} />}
@@ -671,8 +818,8 @@ function InfoSlideView({ slide, release, rating, image, theme: t, brand, page }:
       )}
       {mystery && pic && <img src={pic} alt="" style={{ position: 'absolute', inset: -160, width: SLIDE_W + 320, height: FH + 320, objectFit: 'cover', filter: 'blur(70px) brightness(0.3) saturate(1.3)' }} />}
       {!mystery && !photo && pic && st.bg === 'blur' && <img src={pic} alt="" style={{ position: 'absolute', inset: -60, width: SLIDE_W + 120, height: FH + 120, objectFit: 'cover', filter: 'blur(36px) brightness(0.32) saturate(1.2)' }} />}
-      {!mystery && !photo && pic && st.bg === 'clear' && <img src={pic} alt="" style={{ position: 'absolute', inset: 0, width: SLIDE_W, height: FH, objectFit: 'cover', filter: 'brightness(0.42)' }} />}
-      {!photo && st.bg !== 'plain' && <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, ${t.bg[0]}88, ${t.bg[1]}dd)` }} />}
+      {!mystery && !photo && pic && st.bg === 'clear' && <img src={pic} alt="" style={{ position: 'absolute', inset: 0, width: SLIDE_W, height: FH, objectFit: 'cover', filter: slide.image ? 'brightness(0.6) saturate(1.15)' : 'brightness(0.42)' }} />}
+      {!photo && st.bg !== 'plain' && <div style={{ position: 'absolute', inset: 0, background: scene ? `linear-gradient(180deg, ${t.bg[0]}8c 0%, ${t.bg[0]}80 35%, ${t.bg[1]}c4 100%)` : `linear-gradient(180deg, ${t.bg[0]}88, ${t.bg[1]}dd)` }} />}
       {!photo && textureLayers(t).map((s, i) => <div key={i} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', ...s }} />)}
       {st.header && !mystery && (
         <div style={{ position: 'absolute', left: 72, right: 72, top: 64 + pad, display: 'flex', alignItems: 'center', gap: 24, justifyContent: center ? 'center' : 'flex-start' }}>
@@ -696,7 +843,7 @@ function InfoSlideView({ slide, release, rating, image, theme: t, brand, page }:
         )}
         {showStars && <div style={{ fontSize: 64 * k, color: t.accent, letterSpacing: 6 }}>{'★'.repeat(Math.floor(rating!))}{rating! % 1 ? '½' : ''} <span style={{ fontSize: 44 * k, color: t.text }}>{rating}/5</span></div>}
         {text && slide.kind === 'hook' && <div style={{ fontSize: 40 * k, fontWeight: 800, padding: '14px 36px', borderRadius: 999, background: t.accent, color: '#111', alignSelf: center ? 'center' : 'flex-start' }}>{text}</div>}
-        {text && slide.kind !== 'hook' && <div style={{ fontSize: (slide.kind === 'where' ? 52 : big ? 92 : auto(text.length)) * k, lineHeight: big ? 1.1 : 1.38, fontWeight: slide.kind === 'where' || big ? 800 : 500, color: big ? t.accent : undefined, opacity: 0.95, whiteSpace: 'pre-wrap' }}>{text}</div>}
+        {text && slide.kind !== 'hook' && <div style={{ fontSize: (tight ? 36 : slide.kind === 'where' ? 52 : big ? 92 : auto(text.length)) * k, lineHeight: big ? 1.1 : 1.38, fontWeight: slide.kind === 'where' || big ? 800 : 500, color: big ? t.accent : undefined, opacity: 0.95, whiteSpace: 'pre-wrap' }}>{text}</div>}
         {poll && bullets.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 24 * k, width: '100%', alignItems: 'stretch' }}>
             {bullets.map((b, i) => (
@@ -715,7 +862,7 @@ function InfoSlideView({ slide, release, rating, image, theme: t, brand, page }:
         {!poll && bullets.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 26 * k, alignItems: center ? 'center' : 'stretch' }}>
             {bullets.map((b, i) => (
-              <div key={i} style={{ display: 'flex', gap: 22, fontSize: (bullets.length > 4 ? 40 : 48) * k, lineHeight: 1.3, fontWeight: 600 }}>
+              <div key={i} style={{ display: 'flex', gap: 22, fontSize: bulletSize, lineHeight: 1.3, fontWeight: 600 }}>
                 {st.bullet !== 'none' && <span style={{ color: t.accent, fontWeight: 900 }}>{st.bullet}</span>}<span>{b}</span>
               </div>
             ))}

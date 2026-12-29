@@ -24,10 +24,10 @@ export default function AnalyticsDashboard() {
     return num.toString();
   };
 
-  if (loading) return <div className="flex h-screen bg-[#0a0a0c] text-white items-center justify-center">Loading Analytics...</div>;
+  if (loading) return <div className="flex h-full bg-[#0a0a0c] text-white items-center justify-center">Loading Analytics...</div>;
 
   return (
-    <div className="flex h-screen bg-[#0a0a0c] text-white overflow-hidden">
+    <div className="flex h-full bg-[#0a0a0c] text-white overflow-hidden">
       
       {/* Global Sidebar */}
       <div className="w-64 border-r border-slate-800 bg-slate-900 flex flex-col shrink-0 z-20">

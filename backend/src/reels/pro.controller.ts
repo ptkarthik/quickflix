@@ -15,6 +15,8 @@ import { soundChain } from './pro-ffmpeg';
 import { FaceService } from '../library/face.service';
 import { smoothFollow } from '../library/face.util';
 import { FilmTrailersService } from './film-trailers.service';
+import { cleanVoice } from './my-voice.util';
+import { toDisk } from './upload.util';
 import { SPEAK_VOICES, geminiSpeak, windowsSpeak } from './speak.util';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -53,6 +55,23 @@ export class ProController {
       const s = await this.trailers.addMine({ path: mp4, originalname: 'voice.mp4', size: fs.statSync(mp4).size }, { name: `Voice-over: ${text.slice(0, 40)}${text.length > 40 ? '…' : ''}` });
       return { ref: `trl:${s.id}`, from: 'mine', kind: 'sound', name: s.name, group: 'My videos', secs: s.duration, hasAudio: true, by };
     } finally { fs.rm(dir, { recursive: true, force: true }, () => null); }
+  }
+
+  /** POST /reel-pro/my-voice (multipart: sound; name, whole) → your own recorded line, cleaned, saved with your videos (a sound for the Sounds row) */
+  @Post('my-voice')
+  @UseInterceptors(FileInterceptor('sound', { storage: toDisk, limits: { fileSize: 200 * 1024 * 1024 } }))
+  async myVoice(@UploadedFile() f: Express.Multer.File | undefined, @Body() b: { name?: string; whole?: string }) {
+    if (!f) throw new BadRequestException('The recording didn’t arrive. Try again.');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cineai-myvoice-'));
+    try {
+      if (!FFMPEG) throw new ServiceUnavailableException('ffmpeg is missing.');
+      const v = await cleanVoice(FFMPEG, f.path, dir, b?.whole === '1').catch(() => { throw new BadRequestException('That recording couldn’t be read. Record it again.'); });
+      if (!v) throw new BadRequestException('Nothing was heard. Speak closer to the microphone, or pick another one.');
+      await runFfmpeg(FFMPEG, ['-y', '-f', 'lavfi', '-i', 'color=black:s=64x64:r=5', '-i', 'voice.wav', '-shortest', '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-tune', 'stillimage', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-movflags', '+faststart', 'voice.mp4'], dir);
+      const mp4 = path.join(dir, 'voice.mp4');
+      const s = await this.trailers.addMine({ path: mp4, originalname: 'voice.mp4', size: fs.statSync(mp4).size }, { name: `My voice: ${String(b?.name || 'recording').replace(/\s+/g, ' ').trim().slice(0, 60)}` });
+      return { ref: `trl:${s.id}`, from: 'mine', kind: 'sound', name: s.name, group: 'My videos', secs: Math.min(s.duration, Math.round(v.secs * 100) / 100), hasAudio: true };
+    } finally { fs.rm(f.path, { force: true }, () => null); fs.rm(dir, { recursive: true, force: true }, () => null); }
   }
 
   /** POST /reel-pro/follow {ref, start, end} → where the main face is along that part: points [seconds into it, 0–1 across]. */

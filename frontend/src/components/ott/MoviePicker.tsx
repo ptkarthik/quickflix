@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Clapperboard, CornerDownRight, Trash2, Undo2 } from 'lucide-react';
 import { posterUrl } from '@/lib/ott';
+import { useBrowserBack } from '@/lib/useBrowserBack';
 import { Overlay } from './Overlay';
 
 export interface PickedMovie { id: string; title: string; poster: string | null; sub: string; warn?: string }
@@ -10,17 +11,20 @@ export interface PickedMovie { id: string; title: string; poster: string | null;
 export const MOST = 20;
 
 /** Which movies are on a post: on the left what's on it (order, insert, remove), on the right every title to tick. */
-export function MoviePicker({ heading, movies, word, onMove, onRemove, undo, onDone, finder }: {
+export function MoviePicker({ heading, movies, word, onMove, onRemove, undo, onDone, onBack, doneLabel = 'Done', finder }: {
   heading: string; movies: PickedMovie[];
   /** "movies" / "titles" */
   word: string;
   onMove: (from: number, to: number) => void;
   onRemove: (id: string) => void;
   undo: (() => void) | null;
-  onDone: () => void;
+  onDone: () => void; doneLabel?: string;
+  /** the browser's Back: closes the list and shows the post */
+  onBack: () => void;
   /** the list to choose from; `at` = where the next one goes (null = at the end), `added` = it went in there */
   finder: (at: number | null, added: () => void) => React.ReactNode;
 }) {
+  useBrowserBack(onBack);
   /** the next movie goes in front of this one (null = at the end) */
   const [spot, setSpot] = useState<number | null>(null);
   const at = spot === null || spot >= movies.length ? null : spot;
@@ -44,7 +48,7 @@ export function MoviePicker({ heading, movies, word, onMove, onRemove, undo, onD
             <h3 className="min-w-0 truncate font-bold">{heading}</h3>
             <span className="text-xs text-slate-400">saved by itself</span>
             <button onClick={undo || undefined} disabled={!undo} className="ml-auto flex items-center gap-1 rounded-md bg-slate-800 px-3 py-1.5 text-xs font-semibold hover:bg-slate-700 disabled:opacity-40"><Undo2 className="h-3.5 w-3.5" /> Undo</button>
-            <button onClick={onDone} className="flex items-center gap-1 rounded-md bg-pink-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-pink-500"><Check className="h-3.5 w-3.5" /> Done</button>
+            <button onClick={onDone} className="flex items-center gap-1 rounded-md bg-pink-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-pink-500"><Check className="h-3.5 w-3.5" /> {doneLabel}</button>
           </div>
           <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto md:grid-cols-2 md:overflow-hidden">
             <section aria-label="In this post" className="border-b border-slate-800 p-4 md:min-h-0 md:overflow-y-auto md:border-b-0 md:border-r">

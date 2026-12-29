@@ -26,6 +26,8 @@ export interface LayerSpec {
   fit: 'cover' | 'contain';
   /** which part of a wide picture is seen when it fills: 0 = its left, 0.5 = the middle, 1 = its right */
   pan?: number;
+  /** how much closer inside its box, 1–3 */
+  near?: number;
   round: boolean;
   mirror: boolean;
   /** lower everything else while it plays */
@@ -71,7 +73,7 @@ export function readLayers(raw: unknown): LayerSpec[] {
     return [{
       kind, ref, pic, at: num(x.at, 0, 600, 0), len, start: num(x.start, 0, 36000, 0), volume: num(x.volume, 0, 2, 1),
       box: { w, h, x: num(b.x, 0, 1 - w, 0), y: num(b.y, 0, 1 - h, 0) },
-      fit: x.fit === 'contain' ? 'contain' : 'cover', ...(typeof x.pan === 'number' ? { pan: num(x.pan, 0, 1, 0.5) } : {}), round: x.round === true, mirror: x.mirror === true, duck: x.duck === true, fx: readFx(x.fx), from: num(x.from, 0, 600, 0) || undefined, whole: num(x.whole, 0, 600, 0) || undefined, seq: readSeq(x.seq), under: x.under === true || undefined,
+      fit: x.fit === 'contain' ? 'contain' : 'cover', ...(typeof x.pan === 'number' ? { pan: num(x.pan, 0, 1, 0.5) } : {}), ...(typeof x.near === 'number' && x.near > 1 ? { near: num(x.near, 1, 3, 1) } : {}), round: x.round === true, mirror: x.mirror === true, duck: x.duck === true, fx: readFx(x.fx), from: num(x.from, 0, 600, 0) || undefined, whole: num(x.whole, 0, 600, 0) || undefined, seq: readSeq(x.seq), under: x.under === true || undefined,
     }];
   });
 }
@@ -164,7 +166,7 @@ export function layerArgs(base: string, layers: ReadyLayer[], size: Size, total:
       const iw = even(w - 2 * bd);
       const ih = even(h - 2 * bd);
       const own = l.kind !== 'video'; // has see-through parts of its own
-      const fit = l.fit === 'contain' && !l.round ? `scale=${iw}:${ih}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba,pad=${iw}:${ih}:(ow-iw)/2:(oh-ih)/2:color=black@0` : `scale=${iw}:${ih}:force_original_aspect_ratio=increase,crop=${iw}:${ih}${l.pan === undefined ? '' : `:(iw-ow)*${r3(l.pan)}:(ih-oh)/2`}`;
+      const fit = l.fit === 'contain' && !l.round ? `scale=${iw}:${ih}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba,pad=${iw}:${ih}:(ow-iw)/2:(oh-ih)/2:color=black@0` : `scale=${even(iw * (l.near || 1))}:${even(ih * (l.near || 1))}:force_original_aspect_ratio=increase,crop=${iw}:${ih}${l.pan === undefined ? '' : `:(iw-ow)*${r3(l.pan)}:(ih-oh)/2`}`;
       f.push(`[${n}:v]fps=30,${l.mirror ? 'hflip,' : ''}${fit},setsar=1[i${n}]`);
       // the picture itself (colour, effects) and, apart from it, what is see-through
       const alphas: string[] = [];

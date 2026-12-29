@@ -183,6 +183,11 @@ add('festive', 'fireworks', 'Fireworks', 'full', p => S(N(5, i => { const [x, y,
 add('festive', 'garland', 'Marigold garland', 'full', p => S(N(3, r => N(15, i => { const x = i * 77, y = 330 + r * 74 + Math.sin((i / 14) * Math.PI) * (120 + r * 60); return S(C(x, y, 42, ['#ff9d1f', p.a, '#ff7a1a'][r]), N(8, j => C(x + 30 * Math.cos(j * 0.785), y + 30 * Math.sin(j * 0.785), 15, ['#ffb84d', '#ffe680', '#ff9d4d'][r])), C(x, y, 14, '#c2571a')); })), N(5, i => D(`M${108 + i * 216} 340q-30 70 0 130 30-60 0-130z`, '#3fae5a'))), { z: [80, 830, 920, 640] });
 add('festive', 'pot', 'Pongal pot', 'bottom', p => S(L('M100 20Q170 320 130 650M800 20Q730 320 770 650', '#5fae3a', 26), N(5, i => S(L(`M${120 + i * 6} ${120 + i * 100}q-90-40-120 40`, '#7ccf4d', 14), L(`M${780 - i * 6} ${120 + i * 100}q90-40 120 40`, '#7ccf4d', 14))), D('M330 170q-70 60 20 70M450 140q-10 90 20 110M570 170q70 60-20 70', 'none', { stroke: W, strokeWidth: 34, strokeLinecap: 'round' }), O(450, 215, 190, 44, W), D('M270 220H630Q650 280 600 300Q760 400 640 560Q600 610 450 610T260 560Q140 400 300 300Q250 280 270 220Z', '#d4692a'), D('M300 300H600L590 330H310Z', p.a), N(7, i => D(`M${230 + i * 66} 400l33 50-33 50-33-50z`, i % 2 ? W : p.a)), R(300, 606, 300, 34, '#6b3a1c', 10)));
 
+/** a tribute gets a quiet cover: never a red curtain, balloons or bright lights */
+const QUIET = ['drama-lamp', 'drama-rain', 'history-camera', 'history-hourglass'];
+export const isMemory = (kicker?: string | null) => /^(in memory|remembered today)/i.test(kicker || '');
+export const quietScene = (seed: string) => QUIET[hash(seed) % QUIET.length];
+
 export const SCENES = A;
 export const sceneById = (id?: string | null) => A.find(s => s.id === id) || null;
 export const themeById = (id?: string | null) => SCENE_THEMES.find(t => t.id === id) || null;

@@ -1,7 +1,7 @@
 import { apiFetch } from './api';
 import { AiCaptionCopy, displayTitle, ottCtaOf, splitTags, todayIst, weekStart } from './ott';
 import { ctaOf } from './cinemaCaptions';
-import { ratingLabel, worldCtaOf } from './world';
+import { worldCtaOf } from './world';
 import type { PostItem } from './postDomain';
 import { Desk, MAX_TITLES, ReadyInput, langLabel, readyApi, themeFor } from './readyPosts';
 
@@ -19,7 +19,7 @@ export interface MoodTitle {
 export interface MoodList { id: string; day: number; dayName: string; emoji: string; kicker: string; heading: string; sub: string; kind: 'movie' | 'tv'; words: string[]; titles: MoodTitle[] }
 export interface MoodStatus { running: boolean; done: number; total: number; finishedAt: string | null; error: string | null; titlesRead: number }
 export interface MoodData { section: MoodSection; today: string; week: string; day: number; moods: MoodList[]; status: MoodStatus }
-export type MoodAbout = Record<string, { story: string; why: string; critics: string[] }>;
+export type MoodAbout = Record<string, { story: string; why: string; critics: string[]; /** top lists: the sticker it earned, two short lines ("MUST|WATCH") */ sticker?: string }>;
 
 async function json<T>(res: Response): Promise<T> {
   const body = await res.json().catch(() => ({}));
@@ -41,7 +41,7 @@ export const SECTION_INFO: Record<MoodSection, { label: string; help: string; de
   world: { label: '🌍 World movies & series', help: 'The best-agreed titles from every country. A fresh mix every week.', desk: 'world' },
   ott: { label: '📺 New on OTT', help: 'Verified titles that reached OTT in India in the last 4 months and already have reviews.', desk: 'ott' },
   cinema: { label: '🎟 In cinemas', help: 'Films from the last 2 months, not streaming yet, that already have reviews.', desk: 'cinema' },
-  characters: { label: '🎭 Characters', help: 'Press “Characters” on a title to make a character post from that mood.', desk: 'world' },
+  characters: { label: '🎭 Characters', help: 'Picked by what reviewers praise about the people in them: heroes, villains, duos, performances. Press “Characters” on a title to make a character post from that mood.', desk: 'world' },
   trends: { label: '🔥 Trending', help: 'Titles named in today’s film headlines come first, then the most looked-up ones right now.', desk: 'world' },
   onthisday: { label: '📅 On this day', help: 'Titles first released within 3 days of today’s date, in an earlier year.', desk: 'world' },
 };
@@ -103,17 +103,20 @@ const DESK_TAG: Record<Desk, string> = { ott: '#OTTIndia', cinema: '#NowInCinema
  * that one is left out, on the slide and in the caption.
  */
 export const ownNotes = (notes?: Record<string, string> | null): Record<string, string> =>
-  Object.fromEntries(Object.entries(notes || {}).filter(([, v]) => !/^(\d+ reviewers|Reviewers) found it /.test(v)));
+  Object.fromEntries(Object.entries(notes || {}).filter(([, v]) => !/^(\d+ reviewers|Reviewers) (found it|praised) /.test(v)));
 
-/** the caption of a mood post: each title with its story and your reason; critics' outlets once, at the end, in one line */
+/** the caption of a mood post: each title with its story and your reason. Where a pick came from is never said */
 export function moodCaption(desk: Desk, items: PostItem[], o: {
-  kicker: string; heading: string; sub: string; notes: Record<string, string>; about: MoodAbout; story: boolean; critics: boolean; numbered: boolean; cta: string; handle: string; extraTags: string; ai?: AiCaptionCopy | null;
+  kicker: string; heading: string; sub: string; notes: Record<string, string>; about: MoodAbout; story: boolean; numbered: boolean; cta: string; handle: string; extraTags: string; ai?: AiCaptionCopy | null;
+  /** a daily special: its own closing line and tags */
+  special?: 'special' | 'tribute' | 'top';
 }) {
   // Instagram takes 2,200 characters and the where-to-watch list is added below — the more titles, the shorter each story
   const room = Math.max(62, Math.min(170, Math.floor(600 / Math.max(1, items.length))));
   const lines = items.flatMap((r, i) => {
     const a = o.about[r.id];
-    const rating = r.world ? ratingLabel(r.world) : '';
+    // one score, the same as on the slide; never what critics or other sites gave
+    const rating = r.world?.imdbRating ? `IMDb ${r.world.imdbRating.toFixed(1)}` : '';
     const why = (o.notes[r.id] || '').trim();
     return [
       `${o.numbered ? `${i + 1}.` : '🎬'} ${displayTitle(r)}${r.world?.year ? ` (${r.world.year})` : ''}${rating ? ` — ⭐ ${rating}` : ''}`,
@@ -122,15 +125,13 @@ export function moodCaption(desk: Desk, items: PostItem[], o: {
       '',
     ];
   });
-  const names = [...new Set(items.flatMap(r => o.about[r.id]?.critics || []))].slice(0, 4);
-  const end = desk === 'ott' ? ottCtaOf(o.cta).list : desk === 'cinema' ? ctaOf(o.cta).line : worldCtaOf(o.cta).list;
+  const end = o.special === 'tribute' ? '' : desk === 'ott' ? ottCtaOf(o.cta).list : desk === 'cinema' ? ctaOf(o.cta).line : worldCtaOf(o.cta).list;
   return [
     ...(o.ai?.hook ? [o.ai.hook, ''] : []),
     o.heading, ...(o.sub ? [o.sub] : []), '',
     ...lines,
     ...(o.ai?.closing || end ? [o.ai?.closing || end] : []),
-    ...(o.critics && names.length ? [`(reviews read: ${names.join(', ')})`] : []),
-    ...(o.handle ? ['', `Follow ${o.handle} for a watchlist for every mood`] : []),
-    '', [...new Set([DESK_TAG[desk], '#WhatToWatch', '#MovieMood', ...splitTags(o.extraTags)])].slice(0, 5).join(' '),
+    ...(o.handle ? ['', o.special === 'tribute' ? `Which one stays with you? — ${o.handle}` : `Follow ${o.handle} for ${o.special === 'top' ? 'a new Top list every day' : o.special ? 'a new special every day' : 'a watchlist for every mood'}`] : []),
+    '', [...new Set([DESK_TAG[desk], ...(o.special === 'tribute' ? ['#InMemoriam', '#Cinema'] : o.special ? ['#WhatToWatch', '#FilmLovers'] : ['#WhatToWatch', '#MovieMood']), ...splitTags(o.extraTags)])].slice(0, 5).join(' '),
   ].join('\n').trim();
 }

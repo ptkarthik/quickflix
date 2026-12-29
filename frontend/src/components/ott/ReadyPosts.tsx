@@ -2,6 +2,7 @@
 /* eslint-disable @next/next/no-img-element */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, ArrowUp, Check, CheckCircle2, Clapperboard, Loader2, Pencil, RefreshCw, RotateCcw, ShieldCheck, Trash2, X, Zap } from 'lucide-react';
+import { useBack } from '@/components/layout/BackBar';
 import { AiCaptionCopy, OTT_CTAS, OttRelease, addDays, isVerified, ottApi, ottCtaOf, posterUrl, releasedCaption, todayIst, upcomingCaption, weekStart } from '@/lib/ott';
 import { STAGE_COPY, Stage, comingLine, sinceLine, stageOf, verdictOf } from '@/lib/ottStage';
 import { CinemaRelease, cinemaApi } from '@/lib/cinema';
@@ -12,6 +13,9 @@ import { DEFAULT_CHOICE, ThemeChoice } from '@/lib/themes';
 import { WORLD_LANGS, baseTemplate, buildInLanguages, confirmedCinema, confirmedOtt, officialOtt, readyOrder, dateStatus, deskLanguages, platformKind, platformOf, langLabel, recountText } from '@/lib/readyPosts';
 import { Desk, Dropped, ReadyInput, ReadyPost, ReadyStatus, buildCinema, buildOtt, buildWorld, cinemaMisfit, keepPeriods, ottMisfit, ottNext, readyApi, readyStage, worldScope, usable, worldMisfit, worldPresetOf } from '@/lib/readyPosts';
 import { MoodAbout, buildMoods, moodCaption, moodIdOf, moodsApi, ownNotes } from '@/lib/moods';
+import { isTribute, specialIdOf, specialsApi } from '@/lib/specials';
+import { FindStart, startFrom, startOf, topApi, topIdOf, topKindOf } from '@/lib/topLists';
+import { CornerSticker, STICKER_SHAPES, Sticker, StickerChoice, stickerShape } from './Sticker';
 import { answerOf, checksLoaded, loadChecks, runAll, useChecks } from '@/lib/titleCheck';
 import { useStored } from '@/lib/useStored';
 import { SlideBrand } from './OttSlides';
@@ -255,7 +259,7 @@ export function ReadyPosts({ desk, ott = [], cinema = [], brand, extraTags, cont
   /** an untouched post shows only when every title on it is confirmed; one you edited stays, and says how many aren't */
   const sure = (r: Row) => desk === 'world' || r.edited || (checksLoaded(desk) && doubtful(r) === 0);
   const inStage = (r: Row) => desk === 'world'
-    ? !worldKind || (worldScope(r.templateId, today)?.filter.kind ?? worldKind) === worldKind
+    ? !worldKind || (topKindOf(r.templateId) ?? worldScope(r.templateId, today)?.filter.kind ?? worldKind) === worldKind
     : (!stage || readyStage(desk, r, today, datesOf(r)) === stage) && kindFits(r);
   // the same list made on several days: show the newest, plus any older copy you already edited
   const newest = new Map<string, string>();
@@ -422,6 +426,7 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
   onBack: () => void; onSaved: (r: Row) => void; onDelete: () => void; onApproved?: (ids: string[]) => void;
   onApprovedOtt?: (r: OttRelease) => void; onApprovedCinema?: (r: CinemaRelease) => void;
 }) {
+  useBack(true, onBack);
   /** approved here (before the desk's lists catch up) */
   const [okHere, setOkHere] = useState<Set<string>>(new Set());
   const today = todayIst();
@@ -441,6 +446,8 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
   const [save, setSave] = useState<'saved' | 'saving' | 'error' | null>(null);
   const [world, setWorld] = useState<Map<string, WorldTitle>>(new Map());
   const [picker, setPicker] = useState(picking);
+  /** the list was opened from the video: Done goes back to it */
+  const [backTo, setBackTo] = useState<(() => void) | null>(null);
   /** titles you added by hand */
   const [own, setOwn] = useState<Set<string>>(() => new Set((post.preview || []).filter(x => x.own).map(x => x.id)));
   /** the lists before your last changes (for Undo) */
@@ -470,15 +477,37 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
   const loading = desk === 'world' && items.length < ids.length && ids.some(id => !world.has(id));
 
   // ── weekday mood posts: the poster slide carries only your one-line reason, if you type one; the story is the next slide ──
-  const moodId = moodIdOf(post.templateId);
+  const special = specialIdOf(post.templateId);
+  const top = topIdOf(post.templateId);
+  const moodId = moodIdOf(post.templateId) || special || top;
   const [about, setAbout] = useState<MoodAbout>({});
-  const [moodShow, setMoodShow] = useStored('mood.show', { story: true, critics: true });
+  const [moodShow, setMoodShow] = useStored('mood.show', { story: true });
   useEffect(() => {
     if (!moodId || !idKey) return;
     let stop = false;
-    moodsApi.about(desk, moodId, idKey.split(',')).then(a => { if (!stop) setAbout(a); }, () => null);
+    (top ? topApi.about(idKey.split(','), desk) : special ? specialsApi.about(idKey.split(',')) : moodsApi.about(desk, moodId, idKey.split(','))).then(a => { if (!stop) setAbout(a); }, () => null);
     return () => { stop = true; };
-  }, [desk, moodId, idKey]);
+  }, [desk, moodId, special, top, idKey]);
+  // ── the filters this top list was made from: "add titles" starts with them (undefined = still asking) ──
+  const [madeFrom, setMadeFrom] = useState<FindStart | null | undefined>(undefined);
+  useEffect(() => {
+    let stop = false;
+    if (top) topApi.filterOf(top).then(f => { if (!stop) setMadeFrom(f ? startOf(f) : null); }, () => { if (!stop) setMadeFrom(null); });
+    return () => { stop = true; };
+  }, [top]);
+  const findStart = (): FindStart | undefined => {
+    if (desk !== 'world') return undefined;
+    if (top && madeFrom) return madeFrom;
+    const on = post.itemIds.map(id => world.get(id)).filter((t): t is NonNullable<typeof t> => !!t);
+    if ((top && madeFrom === undefined) || on.length < post.itemIds.length) return undefined;
+    const same = startFrom(on);
+    // other lists have filters of their own (or none): only films or series
+    return top ? same : { ...same, language: '', yearFrom: '', yearTo: '' };
+  };
+  // ── the special sticker of a top list: "TOP 7" on the cover, what each title earned on its slide ──
+  const [stickerPick, setStickerPick] = useStored<StickerChoice>('top.sticker', 'auto');
+  const shape = top ? stickerShape(stickerPick, top) : null;
+  const stickerNode = (text?: string) => (shape && text ? <CornerSticker><Sticker text={text} shape={shape} /></CornerSticker> : undefined);
   /** the app's own line for a title: its award, on award lists. It stands in the box, so it can be changed or taken out */
   const autoNote = (id: string): string => {
     const w = desk === 'world' && worldPresetOf(post.templateId)?.awards ? world.get(id) : null;
@@ -589,7 +618,7 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
   const ottStage: Stage = desk === 'world' ? 'released' : readyStage(desk, post, today, items.map(i => i.releaseDate));
   const ottOf = (r: PostItem) => (r.cinema ? ottNext(r.cinema, allOtt) : null);
   const caption = (ordered: PostItem[], ai: AiCaptionCopy | null) => {
-    if (moodId) return moodCaption(desk, ordered, { kicker, heading, sub, notes, about, ...moodShow, numbered, cta, handle: brand.handle, extraTags, ai });
+    if (moodId) return moodCaption(desk, ordered, { kicker, heading, sub, notes, about, story: moodShow.story, numbered, cta, handle: brand.handle, extraTags, ai, ...(special ? { special: isTribute(post.templateId) ? 'tribute' as const : 'special' as const } : top ? { special: 'top' as const } : {}) });
     if (desk === 'ott') return ottStage === 'upcoming'
       ? upcomingCaption(ordered, heading, sub, notes, brand.handle, extraTags, today, ai, cta)
       : releasedCaption(ordered, heading, notes, brand.handle, extraTags, today, ai, cta, numbered);
@@ -671,7 +700,11 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
         {moodId && (
           <div className="flex flex-wrap items-center gap-3 rounded-md bg-slate-950/60 px-2 py-1.5 text-xs text-slate-300">
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={moodShow.story} onChange={e => setMoodShow({ ...moodShow, story: e.target.checked })} /> Story in the caption</label>
-            <label className="flex items-center gap-1.5"><input type="checkbox" checked={moodShow.critics} onChange={e => setMoodShow({ ...moodShow, critics: e.target.checked })} /> Critics in the caption (small print)</label>
+            {top && <label className="flex items-center gap-1.5">Sticker
+              <select value={stickerPick} onChange={e => setStickerPick(e.target.value as StickerChoice)} className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs">
+                <option value="auto">Different on each post</option>{STICKER_SHAPES.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}<option value="off">None</option>
+              </select>
+            </label>}
           </div>
         )}
         <div className="flex flex-wrap gap-2 text-[11px]">
@@ -721,13 +754,15 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
   const word = desk === 'ott' ? 'titles' : desk === 'cinema' ? 'films' : 'titles';
   const pickDialog = picker && (
     <MoviePicker heading={heading} word={word} onMove={(a, b) => change(movedTo(ids, a, b))} onRemove={remove} undo={past.length ? () => change(past[past.length - 1], true) : null}
-      onDone={() => { setPicker(false); if (picking) onPicked?.(); }}
+      onBack={() => { setPicker(false); setBackTo(null); if (picking) onPicked?.(); }}
+      doneLabel={backTo ? 'Done, back to the video' : 'Done'}
+      onDone={() => { setPicker(false); setBackTo(null); backTo?.(); if (picking) onPicked?.(); }}
       movies={ids.map(id => {
         const it = itemOf(id), old = post.preview?.find(x => x.id === id);
         const day = it && desk !== 'world' && it.releaseDate ? new Date(`${it.releaseDate.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' }) : '';
         return { id, title: it?.title || old?.title || 'Title', poster: it?.posterPath ?? old?.poster ?? null, sub: [desk === 'ott' ? it?.platform : world.get(id)?.year, day].filter(Boolean).join(' · '), warn: !it ? (loading ? undefined : 'Not on the desk any more') : sure && !sure(id) ? 'Not confirmed' : undefined };
       })}
-      finder={(at, added) => <TitleFinder desk={desk} templateId={post.templateId} windowFrom={post.windowFrom} windowTo={post.windowTo} inPost={ids} onAdd={it => { if (ids.length < MOST) { addId(it, at); added(); } }} onRemove={remove} ott={allOtt} cinema={allCinema} wide ready={ready} sure={sure} />} />
+      finder={(at, added) => <TitleFinder start={findStart()} desk={desk} templateId={post.templateId} windowFrom={post.windowFrom} windowTo={post.windowTo} inPost={ids} onAdd={it => { if (ids.length < MOST) { addId(it, at); added(); } }} onRemove={remove} ott={allOtt} cinema={allCinema} wide ready={ready} sure={sure} />} />
   );
 
   return (
@@ -742,7 +777,8 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
       controls={controls}
       cover={{ kicker, heading, subheading: sub }}
       outroLine={outroLine}
-      titleExtras={(r, rank) => ({ ...titleExtras(r, rank), ...moodExtras(r.id) })}
+      titleExtras={(r, rank) => ({ ...titleExtras(r, rank), ...moodExtras(r.id), sticker: stickerNode(numbered && rank === 1 ? 'NO. 1|PICK' : about[r.id]?.sticker) })}
+      coverSticker={shape ? n => (n > 1 ? stickerNode(`TOP|${n}`) : undefined) : undefined}
       includeOutro={includeOutro} setIncludeOutro={setIncludeOutro}
       hideCover={hideCover} setHideCover={setHideCover}
       customSlides={customSlides} setCustomSlides={setCustomSlides}
@@ -757,6 +793,7 @@ export function ReadyEditor({ desk, post, ott, cinema, allOtt, allCinema, brand,
       theme={theme}
       onTheme={setTheme}
       onPosted={markPosted}
+      addTitles={then => { setBackTo(() => then); setPicker(true); }}
       publishBlocked={blocked}
     />
     </>

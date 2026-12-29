@@ -128,7 +128,7 @@ export interface ChatAsk {
   music: { name: string; volume: number } | null; moods: string[];
   thoughts: Thought[]; how: string;
 }
-export type ChatDo = 'cut' | 'keep' | 'move' | 'show' | 'face' | 'text' | 'untext' | 'volume' | 'transition' | 'look' | 'camera' | 'length' | 'remove' | 'place' | 'music';
+export type ChatDo = 'cut' | 'keep' | 'move' | 'show' | 'face' | 'text' | 'untext' | 'volume' | 'transition' | 'look' | 'camera' | 'length' | 'remove' | 'place' | 'music' | 'swap' | 'add' | 'title' | 'erase' | 'fit';
 export interface ChatOp {
   do: ChatDo;
   /** lines of the talk */ lines: number[];
@@ -138,7 +138,7 @@ export interface ChatOp {
   value: string; amount: number; why: string; /** 0–100 */ sure: number;
 }
 export interface ChatAnswer { say: string; ops: ChatOp[] }
-const DOES: ChatDo[] = ['cut', 'keep', 'move', 'show', 'face', 'text', 'untext', 'volume', 'transition', 'look', 'camera', 'length', 'remove', 'place', 'music'];
+const DOES: ChatDo[] = ['cut', 'keep', 'move', 'show', 'face', 'text', 'untext', 'volume', 'transition', 'look', 'camera', 'length', 'remove', 'place', 'music', 'swap', 'add', 'title', 'erase', 'fit'];
 export const CHAT_MOVES = ['pushin', 'pullout', 'punch', 'panleft', 'panright', 'none'].filter(m => m === 'none' || MOVES.some(x => x.id === m));
 
 export function readChatAsk(raw: unknown): ChatAsk {
@@ -150,7 +150,7 @@ export function readChatAsk(raw: unknown): ChatAsk {
     lines: rows(x.lines, 400).map(l => ({ n: whole(l.n), text: str(l.text, 300), secs: num(l.secs, 0, 300, 0), at: num(l.at, -1, 3600, -1), section: str(l.section, 20), must: l.must === true, over: str(l.over, 60) })).filter(l => l.n && l.text),
     blocks: rows(x.blocks, 200).map(b => ({ id: str(b.id, 60), kind: str(b.kind, 20), label: str(b.label, 80), at: num(b.at, 0, 3600, 0), secs: num(b.secs, 0, 3600, 0), now: str(b.now, 80) })).filter(b => b.id),
     tops: rows(x.tops, 80).map(b => ({ id: str(b.id, 60), kind: str(b.kind, 20), label: str(b.label, 80), at: num(b.at, 0, 3600, 0), secs: num(b.secs, 0, 3600, 0), volume: num(b.volume, 0, 2, 1) })).filter(b => b.id),
-    visuals: rows(x.visuals, 60).map(v => ({ v: whole(v.v), label: str(v.label, 90), what: str(v.what, 160) })).filter(v => v.v),
+    visuals: rows(x.visuals, 90).map(v => ({ v: whole(v.v), label: str(v.label, 90), what: str(v.what, 160) })).filter(v => v.v),
     music: m && typeof m === 'object' ? { name: str(m.name, 80), volume: num(m.volume, 0, 2, 1) } : null,
     moods: (Array.isArray(x.moods) ? x.moods : []).map(q => str(q, 40)).filter(Boolean).slice(0, 12),
     thoughts: rows(x.thoughts, 60).map(t => ({ id: whole(t.id), text: str(t.text, 300), section: str(t.section, 20), must: t.must === true })).filter(t => t.text),
@@ -188,15 +188,20 @@ OPERATIONS (fields not named are "" or 0 or []):
 - transition {on: block id, value}: how that block goes over to the next, one of: cut, ${EDITOR_JOINS.join(', ')}. amount = tenths of a second, 3 to 10.
 - look {on: block id or "all", value, amount}: colour, one of: ${EDITOR_LOOKS.join(', ')}; amount 10 to 60.
 - camera {on: block id, value, amount}: one of: ${CHAT_MOVES.join(', ')}; amount 10 to 60.
-- length {on: block id of a picture, amount}: tenths of a second it is shown.
+- length {on: block id of a picture or shot, amount}: tenths of a second it is shown.
 - remove {on: block id}: a picture or clip that isn't the talk.
+- swap {on: block id, v}: another picture or shot in the place of that block (not the talk), same length. For "more pictures, fewer trailer shots" swap or remove the shots.
+- add {v, on: id of the block it goes after ("" = the very start), amount: tenths of a second, value: short text on it or ""}: a picture or shot of its own. A hook before the introduction is add with on "".
+- title {on: block id, value, amount: tenths of a second into the block}: a text on that block, also when nobody talks. A rating only if the creator gave one.
+- erase {amount: from, after: to}: cuts that time out of the video, in tenths of a second. "The first 5 seconds" is amount 0, after 50.
+- fit {amount: seconds}: the pictures and shots get longer or shorter until the video has this length. Also for more or less pace. The talk isn't touched.
 - place {on: block id, value: id of the block it goes after, "" = first}: moves a picture or clip.
 
 Rules: do only what was asked. "Reduce the introduction to 20 seconds" means: add up the seconds of the introduction lines and cut the least needed until it fits. Never write words, opinions or ratings the creator did not say. When the wish can't be done with these operations or it isn't clear, give no operations and say so, or ask, in "say".
 why: up to 12 plain words for the creator, without line numbers or ids. sure: 0 to 100.
 say: one or two short sentences in simple English, no ids. It is a proposal: "I would …", never "I have done …", and name only what is in ops.
 
-They say now${a.history.length ? ` (before: ${a.history.map(h => `${h.who === 'you' ? 'creator' : 'you'}: "${h.text}"`).join('; ')})` : ''}: "${a.say}"
+${a.lines.length ? '' : 'Nobody talks in this video: use only operations that need no line. '}They say now${a.history.length ? ` (before: ${a.history.map(h => `${h.who === 'you' ? 'creator' : 'you'}: "${h.text}"`).join('; ')})` : ''}: "${a.say}"
 
 Answer ONLY with JSON: {"say":"","ops":[{"do":"cut","lines":[3],"on":"","v":0,"after":0,"value":"","amount":0,"why":"","sure":80}]}`;
 }
@@ -210,7 +215,7 @@ export function readChat(raw: unknown, a: ChatAsk): (ChatAnswer & { refused: str
   const refused: string[] = [], ops: ChatOp[] = [];
   /** one step after the other: a line that is brought back can get a picture in the next step */
   const isIn = new Set(a.lines.filter(l => l.at >= 0).map(l => l.n));
-  const NAMES: Record<ChatDo, string> = { cut: 'cutting a sentence', keep: 'bringing a sentence back', move: 'moving a sentence', show: 'showing a picture', face: 'showing your face', text: 'a text', untext: 'taking a text away', volume: 'a loudness', transition: 'a transition', look: 'a colour', camera: 'a camera move', length: 'the length of a picture', remove: 'taking something out', place: 'moving a picture', music: 'music' };
+  const NAMES: Record<ChatDo, string> = { cut: 'cutting a sentence', keep: 'bringing a sentence back', move: 'moving a sentence', show: 'showing a picture', face: 'showing your face', text: 'a text', untext: 'taking a text away', volume: 'a loudness', transition: 'a transition', look: 'a colour', camera: 'a camera move', length: 'the length of a picture', remove: 'taking something out', place: 'moving a picture', music: 'music', swap: 'another picture', add: 'adding a picture', title: 'a text', erase: 'cutting a part', fit: 'the length of the video' };
   for (const r of rows(x.ops, 60)) {
     const o: ChatOp = { do: r.do as ChatDo, lines: nums(r.lines, 200).filter(n => line.has(n)), on: str(r.on, 60), v: Math.round(num(typeof r.v === 'string' ? Number(r.v.replace(/^v/, '')) : r.v, 0, 99, 0)), after: whole(r.after), value: str(r.value, 80), amount: num(r.amount, 0, 1000, 0), why: str(r.why, 120), sure: Math.round(num(r.sure, 0, 100, 60)) };
     if (!DOES.includes(o.do)) continue;
@@ -234,8 +239,13 @@ export function readChat(raw: unknown, a: ChatAsk): (ChatAnswer & { refused: str
       case 'transition': o.amount = Math.min(10, Math.max(3, o.amount || 4)); ok = block.has(o.on) && (o.value === 'cut' || EDITOR_JOINS.includes(o.value)); break;
       case 'look': o.amount = Math.min(60, Math.max(10, o.amount || 30)); ok = (o.on === 'all' || block.has(o.on)) && EDITOR_LOOKS.includes(o.value); break;
       case 'camera': o.amount = Math.min(60, Math.max(10, o.amount || 30)); ok = block.has(o.on) && CHAT_MOVES.includes(o.value); break;
-      case 'length': o.amount = Math.min(150, Math.max(8, o.amount)); ok = !!block.get(o.on) && !['talk', 'clip'].includes(block.get(o.on)!.kind); break;
+      case 'length': o.amount = Math.min(150, Math.max(8, o.amount)); ok = !!block.get(o.on) && !['talk', 'title'].includes(block.get(o.on)!.kind); break;
       case 'remove': ok = !!block.get(o.on) && block.get(o.on)!.kind !== 'talk'; break;
+      case 'swap': ok = !!block.get(o.on) && !['talk', 'title'].includes(block.get(o.on)!.kind) && a.visuals.some(v => v.v === o.v); break;
+      case 'add': o.amount = Math.min(100, Math.max(10, o.amount || 30)); o.value = o.value.slice(0, 50); ok = a.visuals.some(v => v.v === o.v) && (o.on === '' || block.has(o.on)); break;
+      case 'title': o.value = o.value.slice(0, 50); o.amount = Math.min(o.amount, (block.get(o.on)?.secs || 0) * 10); ok = block.has(o.on) && !!o.value; break;
+      case 'erase': ok = o.after - o.amount >= 1 && o.amount < a.total * 10 && o.after - o.amount < a.total * 10 - 5; break;
+      case 'fit': ok = o.amount >= 5 && o.amount <= a.limit; break;
       case 'place': ok = !!block.get(o.on) && block.get(o.on)!.kind !== 'talk' && (o.value === '' || (block.has(o.value) && o.value !== o.on)); break;
     }
     if (ok) ops.push(o); else if (!(o.do === 'volume' && o.on === 'music')) refused.push(`Not possible here, so it is left out: ${NAMES[o.do]}${o.why ? ` (${o.why})` : ''}`);

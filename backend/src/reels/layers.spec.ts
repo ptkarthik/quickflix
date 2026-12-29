@@ -22,6 +22,13 @@ describe('layers over the Reel', () => {
     expect(l).toMatchObject({ at: 0, volume: 2, box: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 } });
   });
 
+  it('comes closer inside its own box, so black bars stay out', () => {
+    const [l] = readLayers([{ kind: 'video', ref: 'trl:a', len: 2, near: 1.33, box: { x: 0, y: 0.5, w: 1, h: 0.5 } }, { kind: 'video', ref: 'trl:a', len: 2, near: 0.2, box: { x: 0, y: 0, w: 1, h: 1 } }]);
+    expect(l.near).toBe(1.33);
+    const args = layerArgs('r.mp4', [you({ box: { x: 0, y: 0.5, w: 1, h: 0.5 }, near: 1.5 })], { w: 1080, h: 1920 }, 10, 'o.mp4', { files: new FxFiles('.') }).join(' ');
+    expect(args).toContain('scale=1620:1440:force_original_aspect_ratio=increase,crop=1080:960');
+  });
+
   it('lowers the rest while you talk, only then', () => {
     const on = layerArgs('r.mp4', [you()], { w: 1080, h: 1920 }, 10, 'o.mp4', { files: new FxFiles('.') }).join(' ');
     expect(on).toContain("volume=0.3:enable='between(t,2,5)'");

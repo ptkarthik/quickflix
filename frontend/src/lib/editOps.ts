@@ -1,5 +1,6 @@
 import type { Fx, Join } from './pro-core';
 import type { Layer, MediaClip, Tracks } from './reelTimeline';
+import { PLANNED } from './director';
 import { carry, plain, type Line, type Piece, type Visual } from './autoEdit';
 
 /**
@@ -7,7 +8,7 @@ import { carry, plain, type Line, type Piece, type Visual } from './autoEdit';
  * moved, pictures come and go. Pure, so it can be tested (backend/src/reels/edit-ops.spec.ts). Your files are never touched: only
  * which part of them is shown, and when.
  */
-export type OpDo = 'cut' | 'keep' | 'move' | 'show' | 'face' | 'text' | 'untext' | 'volume' | 'transition' | 'look' | 'camera' | 'length' | 'remove' | 'place' | 'music';
+export type OpDo = 'cut' | 'keep' | 'move' | 'show' | 'face' | 'text' | 'untext' | 'volume' | 'transition' | 'look' | 'camera' | 'length' | 'remove' | 'place' | 'music' | 'swap' | 'add' | 'title' | 'erase' | 'fit';
 export interface EditOp { do: OpDo; lines: number[]; on: string; v: number; after: number; value: string; amount: number; why: string; sure: number }
 /** A line of the talk; `refs` = the recording and its cleaned copies (the same seconds in each) */
 export interface Said extends Line { refs: string[] }
@@ -54,6 +55,11 @@ export function planOps(x: { tl: Tracks; pieces: Piece[]; said: Said[]; visuals:
   const secs: Record<string, number> = {}, gone: string[] = [], notes: string[] = [];
   const drop = new Set<string>();
   const changed = new Map<string, Partial<Layer>>();
+  /** texts by block, pictures that are new, and what is cut from the video by time */
+  const heads: Array<{ on: string; text: string; into: number; big: boolean }> = [], stills: MediaClip[] = [], erased: Array<[number, number]> = [];
+  /** just added with a length you gave */
+  const asked = new Set<string>();
+  let story = x.tl.story;
   const adds: Array<{ n: number; v?: Visual; text?: string; sub?: boolean }> = [];
   let musicVolume: number | undefined, mood: string | undefined;
   const line = new Map(x.said.map(s => [s.n, s]));
@@ -120,6 +126,14 @@ export function planOps(x: { tl: Tracks; pieces: Piece[]; said: Said[]; visuals:
     return true;
   };
 
+  const talks = (p: Piece) => (!!p.clip && x.said.some(s => mine(p, s))) || under.has(p.id);
+  /** a picture or shot as a piece of its own */
+  const pieceOf = (v: Visual, k: string, len: number): Piece => {
+    const l = v.lay!, id = `m-${k}`, base = { key: k, ref: l.ref, name: v.label.slice(0, 80), size: 'fill', duck: false };
+    if (v.kind === 'picture') { stills.push({ ...base, start: 0, end: len, dur: 600, hasAudio: false, volume: 0, still: true, focus: l.pan }); secs[id] = len; return { id, at: 0, secs: len, label: base.name, kind: 'picture' }; }
+    const n = r2(Math.min(len, l.dur - l.start)), other = pieces.find(p => p.clip && !p.clip.title && !talks(p))?.clip;
+    return { id, at: 0, secs: n, label: base.name, clip: { ...base, start: l.start, end: r2(l.start + n), dur: l.dur, hasAudio: true, volume: x.said.length ? 0 : other ? other.volume : 0.35 } };
+  };
   const one = (o: EditOp): boolean => {
     const ls = o.lines.flatMap(n => line.get(n) || []);
     switch (o.do) {
@@ -175,6 +189,71 @@ export function planOps(x: { tl: Tracks; pieces: Piece[]; said: Said[]; visuals:
         return n > 0;
       }
       case 'music': mood = o.value; return true;
+      case 'swap': {
+        const i = pieces.findIndex(p => p.id === o.on), p = pieces[i], v = x.visuals.find(q => q.v === o.v);
+        if (!p || !v?.lay || p.clip?.title) return false;
+        if (talks(p)) { notes.push(`${p.label}: you talk there, so nothing took its place`); return false; }
+        // a part of the plan stays that part, with another picture
+        const seg = p.id.startsWith(`m-${PLANNED}`) ? story?.segs.find(s => p.id === `m-${PLANNED}${s.id}`) : undefined;
+        const n = pieceOf(v, seg ? p.id.slice(2) : x.key(), p.secs);
+        pieces[i] = n;
+        if (seg && story) {
+          const num = Math.max(0, ...story.assets.map(a => a.v)) + 1, l = v.lay, pic = v.kind === 'picture';
+          const a = story.assets.find(q => q.ref === l.ref && (pic || q.start === l.start)) || { v: num, kind: pic ? 'picture' as const : 'shot' as const, label: v.label, what: v.what || '', max: pic ? 15 : r2(l.end - l.start), ref: l.ref, start: l.start, end: l.end, dur: l.dur, from: 'Picked in the chat' };
+          story = { ...story, assets: story.assets.includes(a as never) ? story.assets : [...story.assets, a], segs: story.segs.map(s => (s === seg ? { ...s, v: a.v } : s)) };
+        }
+        if (n.id !== p.id) { const f = { ...fx[p.id] }; delete f.keys; if (Object.keys(f).length) fx[n.id] = f; if (joins[p.id]) joins[n.id] = joins[p.id]; if (!p.clip) gone.push(p.id); bare(p.id); }
+        return true;
+      }
+      case 'add': {
+        const v = x.visuals.find(q => q.v === o.v), to = o.on ? pieces.findIndex(p => p.id === o.on) + 1 : 0;
+        if (!v?.lay || (o.on && !to)) return false;
+        const n = pieceOf(v, x.key(), (o.amount || 30) / 10);
+        pieces.splice(to, 0, n); asked.add(n.id);
+        if (v.kind === 'picture') fx[n.id] = { move: 'pushin', moveAmt: 45 };
+        if (o.value) heads.push({ on: n.id, text: o.value, into: 0.15, big: !to });
+        return true;
+      }
+      case 'title': if (!o.value || !pieces.some(p => p.id === o.on)) return false; heads.push({ on: o.on, text: o.value, into: o.amount / 10, big: /\d|★/.test(o.value) }); return true;
+      case 'erase': {
+        const a = o.amount / 10, b = o.after / 10, end = old.reduce((t, p) => Math.max(t, p.at + p.secs), 0);
+        if (b - a < 0.1 || (a < 0.2 && b > end - 0.5)) { notes.push('Not the whole video can go'); return false; }
+        let n = 0;
+        pieces = pieces.flatMap((p): Piece[] => {
+          const was = old.find(q => q.id === p.id), from = was ? Math.max(a, was.at) : 0, to = was ? Math.min(b, was.at + was.secs) : 0;
+          if (!was || to - from < 0.05) return [p];
+          const before = r2(from - was.at), after = r2(was.at + was.secs - to);
+          if (Math.max(before, after) < 0.35) { n++; if (!p.clip) gone.push(p.id); under.delete(p.id); bare(p.id); return []; }
+          if (under.has(p.id)) { notes.push(`${p.label}: your voice runs under it, so it stayed whole`); return [p]; }
+          if (p.clip && !plain(p.fx)) { notes.push(`${p.label}: it doesn’t play at its own speed, so it stayed whole`); return [p]; }
+          n++;
+          if (!p.clip) { const len = r2(before + after); secs[p.id] = len; return [{ ...p, secs: len }]; }
+          const c = p.clip, head = before >= 0.35 ? { ...p, clip: { ...c, end: r2(c.start + before) }, secs: before } : null;
+          if (after < 0.35) return [head!];
+          const k = head ? x.key() : c.key, id = `m-${k}`;
+          if (head) { if (fx[p.id]) fx[id] = still(fx[p.id]); if (joins[p.id]) joins[id] = joins[p.id]; joins[p.id] = { type: 'cut', d: 0 }; }
+          const tail: Piece = { ...p, id, clip: { ...c, key: k, start: r2(c.end - after) }, secs: after };
+          return head ? [head, tail] : [tail];
+        });
+        if (n) erased.push([a, b]);
+        return n > 0;
+      }
+      case 'fit': {
+        const end = old.reduce((t, p) => Math.max(t, p.at + p.secs), 0), /** what the transitions overlap, less the cover that stands before the pieces */ lost = old.reduce((t, p) => t + p.secs, 0) - end;
+        const free = pieces.filter(p => !p.clip?.title && !talks(p) && plain(p.fx) && !asked.has(p.id)), fixed = pieces.reduce((t, p) => t + (free.includes(p) ? 0 : p.secs), 0);
+        const want = o.amount + lost - fixed;
+        if (!free.length || want < free.length * 0.8) { notes.push(`${o.amount} seconds is too short for what is on the timeline: take something out first`); return false; }
+        // pictures give and take; a shot can only play what its file has
+        for (let i = 0; i < 6; i++) {
+          const have = free.reduce((t, p) => t + p.secs, 0), k = want / have;
+          if (Math.abs(k - 1) < 0.01) break;
+          for (const p of free) p.secs = r2(Math.max(0.8, Math.min(p.clip ? Math.min(8, p.clip.dur - p.clip.start) : 15, p.secs * k)));
+        }
+        for (const p of free) { if (p.clip) p.clip.end = r2(p.clip.start + p.secs); else secs[p.id] = p.secs; }
+        const got = free.reduce((t, p) => t + p.secs, 0);
+        if (Math.abs(got - want) > 1.5) notes.push(`It comes to about ${(got + fixed - lost).toFixed(0)} s: there isn’t enough to show for exactly ${o.amount} s`);
+        return true;
+      }
       case 'transition': if (!pieces.some(p => p.id === o.on)) return false; joins[o.on] = o.value === 'cut' ? { type: 'cut', d: 0 } : { type: o.value, d: o.amount / 10 }; return true;
       case 'look': {
         const f = { look: o.value, lookAmt: o.amount };
@@ -183,7 +262,7 @@ export function planOps(x: { tl: Tracks; pieces: Piece[]; said: Said[]; visuals:
         fx[o.on] = { ...fx[o.on], ...f }; return true;
       }
       case 'camera': if (!pieces.some(p => p.id === o.on)) return false; { const f = { ...fx[o.on] }; delete f.keys; if (o.value === 'none') { delete f.move; delete f.moveAmt; } else { f.move = o.value; f.moveAmt = o.amount; } fx[o.on] = f; } return true;
-      case 'length': { const p = pieces.find(q => q.id === o.on); if (!p || p.clip) return false; if (under.has(p.id)) { notes.push(`${p.label}: it stays as long as your voice under it`); return false; } secs[p.id] = o.amount / 10; return true; }
+      case 'length': { const p = pieces.find(q => q.id === o.on); if (!p || p.clip?.title || (p.clip && talks(p))) return false; if (p.clip) { p.clip.end = r2(Math.min(p.clip.dur, p.clip.start + o.amount / 10)); p.secs = r2(p.clip.end - p.clip.start); return true; } if (under.has(p.id)) { notes.push(`${p.label}: it stays as long as your voice under it`); return false; } secs[p.id] = o.amount / 10; return true; }
       case 'remove': {
         const p = pieces.find(q => q.id === o.on);
         if (!p) return false;
@@ -208,15 +287,17 @@ export function planOps(x: { tl: Tracks; pieces: Piece[]; said: Said[]; visuals:
     return n;
   };
 
-  const done = x.ops.filter(one).length;
+  // times are those of the video as it is now, so what goes by time goes first
+  const done = [...x.ops.filter(o => o.do === 'erase'), ...x.ops.filter(o => o.do !== 'erase')].filter(one).length;
   const keys = new Set(pieces.flatMap(p => (p.clip ? [p.clip.key] : [])));
   const was = new Set(old.flatMap(p => (p.clip ? [p.clip.key] : [])));
-  const media = [...x.tl.media.filter(m => !was.has(m.key)), ...pieces.flatMap(p => (p.clip ? [p.clip] : []))].filter(m => !was.has(m.key) || keys.has(m.key));
-  const tl: Tracks = { ...x.tl, media, fx, joins, master };
+  const media = [...x.tl.media.filter(m => !was.has(m.key) && !stills.some(s => s.key === m.key)), ...stills, ...pieces.flatMap(p => (p.clip ? [p.clip] : []))].filter(m => !was.has(m.key) || keys.has(m.key) || stills.includes(m));
+  const tl: Tracks = { ...x.tl, media: media.filter((m, i) => media.findIndex(q => q.key === m.key) === i), fx, joins, master, ...(story ? { story } : {}) };
   const layers = (now: Piece[], make: Made): Layer[] => {
     const voices = [...under].flatMap(([id, l]) => { const p = now.find(q => q.id === id); return p ? [{ ...l, at: p.at }] : []; });
     const left = oldLayers.filter(l => {
       if (l.id.startsWith(VOICE) || drop.has(l.id)) return false;
+      if (erased.some(([a, b]) => l.len < b - a + 3 && l.at >= a - 0.05 && l.at + Math.min(l.len, 1) / 2 < b)) return false;
       // words and shots on a sentence that went, go with it
       if (l.auto || !(l.id.startsWith(SHOWN) || l.id.startsWith('feel-') || l.id.startsWith('blip-') || l.kind === 'text')) return true;
       const h = heardAt(old, oldLayers, l.at + l.len / 2);
@@ -228,6 +309,12 @@ export function planOps(x: { tl: Tracks; pieces: Piece[]; said: Said[]; visuals:
       const at = h && momentAt(now, voices, x.said.find(s => s.refs.includes(h.ref))?.refs || [h.ref], h.t);
       return at === null ? carry([l], old, now)[0] : Math.abs(at - l.at) < 0.005 ? l : { ...l, at };
     });
+    // a text that ended with its block still does when the block got shorter
+    const inBlock = own.map(l => {
+      const o = left.find(q => q.id === l.id)!, was = l.kind === 'text' && !l.auto ? old.find(p => o.at >= p.at - 0.01 && o.at + o.len <= p.at + p.secs + 0.05) : undefined;
+      const p = was && now.find(q => q.id === was.id), room = p ? r2(p.at + p.secs - l.at - 0.1) : 0;
+      return p && p.secs < was!.secs - 0.02 && l.len > room && room > 0.4 ? { ...l, len: room } : l;
+    });
     const made: Layer[] = adds.flatMap(a => {
       const s = line.get(a.n)!, at = lineSpan(s, now, voices);
       if (!at) return [];
@@ -237,7 +324,8 @@ export function planOps(x: { tl: Tracks; pieces: Piece[]; said: Said[]; visuals:
       const l = a.v && make.shot(a.v, r2(at[0] + 0.15), r2(Math.min(4, Math.max(0.7, len - 0.2), a.v.lay!.end - a.v.lay!.start)));
       return l ? [l] : [];
     });
-    return [...own, ...voices, ...made];
+    const titled = heads.flatMap(h => { const p = now.find(q => q.id === h.on); if (!p || p.secs < 0.6) return []; const into = Math.min(h.into, Math.max(0, p.secs - 1)); const t = make.text(h.text, r2(p.at + into + 0.1), r2(Math.max(0.6, Math.min(3, p.secs - into - 0.2)))); return [h.big ? { ...t, cine: 'slam', textSize: 104, box: { ...t.box, y: 0.36, h: Math.max(t.box.h, 0.16) } } : t]; });
+    return [...inBlock, ...voices, ...made, ...titled];
   };
   return { tl, order: pieces.map(p => p.id), secs, gone, notes: [...new Set(notes)], done, musicVolume, mood, layers };
 }
@@ -268,6 +356,11 @@ export function opText(o: EditOp, said: Said[], pieces: Piece[], tops: Layer[], 
     case 'camera': return o.value === 'none' ? `No camera move on ${on}` : `Camera: ${o.value} on ${on}`;
     case 'length': return `${on} for ${(o.amount / 10).toFixed(1)} s`;
     case 'remove': return `Take out ${on}`;
+    case 'swap': return `${visuals.find(v => v.v === o.v)?.label || 'Another picture'} instead of ${on}`;
+    case 'add': return `Add ${visuals.find(v => v.v === o.v)?.label || 'a picture'} for ${((o.amount || 30) / 10).toFixed(1)} s ${o.on ? `after ${on}` : 'at the start'}${o.value ? `, with the text “${o.value}”` : ''}`;
+    case 'title': return `Text “${o.value}” on ${on}`;
+    case 'erase': return `Cut from ${(o.amount / 10).toFixed(1)} s to ${(o.after / 10).toFixed(1)} s`;
+    case 'fit': return `Fit the video to ${o.amount} s`;
     case 'place': return `Move ${on} ${o.value ? `after ${pieces.find(p => p.id === o.value)?.label || ''}` : 'to the start'}`;
   }
 }

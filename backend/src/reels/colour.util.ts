@@ -48,9 +48,9 @@ export function matchGrade(have: Buffer, want: Buffer): Grade {
 }
 
 /** ffmpeg writing a file (in cwd); fails with its last line. */
-export function runFfmpeg(ffmpeg: string, args: string[], cwd: string): Promise<void> {
+export function runFfmpeg(ffmpeg: string, args: string[], cwd: string, /** another program, without ffmpeg's own options */ plain = false): Promise<void> {
   return new Promise((resolve, reject) => {
-    const p = spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', ...args], { cwd, windowsHide: true });
+    const p = spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', ...args].slice(plain ? 3 : 0), { cwd, windowsHide: true });
     let err = '';
     const timer = setTimeout(() => p.kill(), 120000);
     p.stderr.on('data', d => (err += d));
