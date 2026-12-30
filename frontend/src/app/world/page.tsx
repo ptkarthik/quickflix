@@ -15,6 +15,7 @@ import { WorldDetail } from '@/components/world/WorldDetail';
 import { WorldPostBuilder } from '@/components/world/WorldPostBuilder';
 import { TileLabels } from '@/components/ott/OttPill';
 import { OttFilterBar, useOttScope } from '@/components/ott/OttFilters';
+import { filterActive } from '@/lib/where';
 
 type Tab = 'movie' | 'tv';
 const PAGE = 48;
@@ -216,14 +217,22 @@ export default function WorldPage() {
               <ScanPanel kind={kind} filter={filter} onDone={() => setReload(x => x + 1)} />
             </div>
 
-            {!!data?.items.length && (
+            {data && (!!data.items.length || !!filter.q || filterActive(scope.filter)) && (
               <div className="space-y-1">
-                <OttFilterBar scope={scope} total={data.items.length} items={onPage.map(t => ({ id: t.id, title: t.title, when: t.year ? String(t.year) : null }))} />
-                <p className="text-[11px] text-slate-500">India OTT &amp; Tamil filters apply to the titles on this page — use the filters above to search the whole catalogue.</p>
+                <OttFilterBar scope={scope} search={{ value: filter.q || '', onChange: q => setFilter({ ...filter, q: q || undefined }), placeholder: kind === 'tv' ? 'Search all series' : 'Search all movies' }} total={data.items.length} items={onPage.map(t => ({ id: t.id, title: t.title, when: t.year ? String(t.year) : null }))} />
+                <p className="text-[11px] text-slate-500">The search box looks through the whole catalogue. The India OTT &amp; Tamil buttons only sort out the titles on this page.</p>
               </div>
             )}
             {error ? (
               <div className="text-center py-16 space-y-3"><p className="text-amber-400">{error}</p><button onClick={() => setReload(x => x + 1)} className="rounded-md bg-indigo-600 px-4 py-2 text-sm">Retry</button></div>
+            ) : data && !loading && !onPage.length ? (
+              <p className="py-12 text-center text-sm text-slate-400">
+                {data.items.length
+                  ? 'None of the titles on this page match the India OTT / Tamil buttons. Press Clear, or try the next page.'
+                  : filter.q
+                    ? `No ${kind === 'tv' ? 'series' : 'movie'} found for “${filter.q}” with these filters. Check the spelling and the filters, look in ${kind === 'tv' ? 'Movies' : 'Series'}, or press “Add from TMDB”.`
+                    : 'Nothing matches these filters.'}
+              </p>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 2xl:grid-cols-8 gap-4">
                 {onPage.map(t => (

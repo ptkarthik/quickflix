@@ -69,7 +69,7 @@ export async function fromLibrary(ids: string[]): Promise<Map<string, MediaItem>
   return new Map(all.filter((x): x is readonly [string, MediaItem] => !!x[1]));
 }
 export const bigText = (text: string, at: number, len: number) => big(text, at, len, 'sweep', 0.1, 76);
-interface Last { /** upright recordings in a wide video: filling the frame would cut your head off */ tall: string[]; off: string[]; must: number[]; names: Map<string, string>; hasTitle: boolean; /** your recordings → their cleaned copies */ clean: Map<string, Cleaned>; visuals: Visual[]; pairs: Pair[]; /** your video from the corner, that becomes the main one */ lead: ReturnType<typeof bringForward> | null; back0: () => void; heard: HeardClip[]; plan: EditorPlan; want: Wants; refs: Map<string, string>; back: number[]; after: string; by: string; dollars: number | null; tried: string[]; hadMusic: boolean; /** trailer scenes that were looked at */ studied: number }
+interface Last { /** pieces that were only brought in for this edit: what fits nothing you say goes again */ loose: string[]; /** upright recordings in a wide video: filling the frame would cut your head off */ tall: string[]; off: string[]; must: number[]; names: Map<string, string>; hasTitle: boolean; /** your recordings → their cleaned copies */ clean: Map<string, Cleaned>; visuals: Visual[]; pairs: Pair[]; /** your video from the corner, that becomes the main one */ lead: ReturnType<typeof bringForward> | null; back0: () => void; heard: HeardClip[]; plan: EditorPlan; want: Wants; refs: Map<string, string>; back: number[]; after: string; by: string; dollars: number | null; tried: string[]; hadMusic: boolean; /** trailer scenes that were looked at */ studied: number }
 
 /** Your thoughts have the last word: slips and (when you want it) spoilers go, what you marked stays, no sentence loses the one it needs. */
 function withBrief(plan: EditorPlan, b: Brief, lines: Line[]): EditorPlan {
@@ -115,7 +115,8 @@ export function useAutoEdit(host: EditorHost) {
     const talks = l.heard.some(x => x.lines.length);
     const placed = new Set(l.want.show && talks ? l.plan.show.map(q => q.v) : []);
     // what lies over you now isn't also on the main track
-    const goes = l.want.show && talks ? [...before.filter(p => p.kind === 'shot').map(p => p.id), ...l.visuals.flatMap(v => (v.piece && placed.has(v.v) ? [v.piece] : []))] : [];
+    const loose = l.loose.filter(id => before.some(p => p.id === id));
+    const goes = l.want.show && talks ? [...loose, ...before.filter(p => p.kind === 'shot').map(p => p.id), ...l.visuals.flatMap(v => (v.piece && placed.has(v.v) ? [v.piece] : []))] : [];
     const r = editTimeline({ visuals: l.visuals, tl: h.tl, pieces: before, heard: l.heard, plan: l.plan, want: l.want, back: l.back, limit: h.limit - 1 - h.extra, key: newKey, clean: tidy });
     for (const k of Object.keys(r.under)) r.under[k] = cleanClip(r.under[k], l.clean);
     /** which file a clip plays now */
@@ -156,6 +157,7 @@ export function useAutoEdit(host: EditorHost) {
     await settle(500);
     last.current = { ...full, after: print(now.current.tl) };
     const n = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
+    const placedLoose = goes.length ? l.visuals.filter(v => v.piece && placed.has(v.v) && loose.includes(v.piece)).length : loose.length;
     const lines = l.heard.flatMap(x => x.lines);
     const cutLines = l.want.cut ? l.plan.cut.filter(c => !l.back.includes(c.n)).length : 0;
     setReport({
@@ -164,6 +166,7 @@ export function useAutoEdit(host: EditorHost) {
         l.tall.length ? 'Your upright video is shown whole in the wide frame, with a soft background (its size can be changed on each clip)' : '',
         l.lead ? 'Made your video the main one: it was small in the corner' : '',
         Object.keys(r.under).length ? `${n(Object.keys(r.under).length, 'slide or story', 'slides and stories')} shown where you talk about it, your voice goes on` : '',
+        loose.length > placedLoose ? `Left out ${n(loose.length - placedLoose, 'picture')} that fit nothing you say` : '',
         r.doubled.length ? 'Took out the second copy of your video that lay on top (it doubled your voice)' : '',
         r.saved > 0.3 ? `Cut ${r.saved.toFixed(0)} s: pauses${cutLines ? ` and ${n(cutLines, 'line')}` : ''}` : '',
         r.brightened ? r.brightened === 1 ? 'Brightened your video and gave it colour' : `Brightened ${r.brightened} clips and gave them colour` : '',
@@ -188,7 +191,7 @@ export function useAutoEdit(host: EditorHost) {
   };
 
   /** one click */
-  const start = async (wish = '', briefOf?: BriefOf) => {
+  const start = async (wish = '', briefOf?: BriefOf, loose: string[] = []) => {
     if (step) return;
     setErr(null); setReport(null);
     // edited already and not touched since: the new edit starts from your Reel as it was
@@ -286,7 +289,7 @@ export function useAutoEdit(host: EditorHost) {
       });
       const planned = withBrief(r.plan, brief, lines);
       const thought = prefs.want.show ? arrange(planned, lines, seen, pairs, prefs.away) : { ...planned, show: [] };
-      const shotIds = new Set(prefs.want.show && lines.length ? h.pieces.filter(p => p.kind === 'shot').map(p => p.id) : []);
+      const shotIds = new Set(prefs.want.show && lines.length ? [...loose, ...h.pieces.filter(p => p.kind === 'shot').map(p => p.id)] : []);
       const fitted = fitPlan({ visuals: seen, tl: h.tl, pieces: h.pieces.filter(p => !shotIds.has(p.id)), heard, plan: thought, want: prefs.want, back: [], must: brief.must, limit: h.limit - 1 - h.extra, key: newKey, clean: tidy });
       // lines that went to make it fit took their pictures with them: those find another line
       const plan = prefs.want.show ? arrange(fitted, lines, seen, pairs, prefs.away) : fitted;
@@ -304,7 +307,7 @@ export function useAutoEdit(host: EditorHost) {
         if (f?.size && f.size.h > f.size.w) tall.push(ref);
       }
       const back0 = now.current.keep();
-      const edit: Last = { tall, off: [], must: brief.must, names: new Map(clips.map(p => [p.id, p.label])), hasTitle: h.pieces.some(p => p.clip?.title), clean, pairs, lead: lines.length ? lead : null, visuals: seen, back0, heard, plan, want: prefs.want, refs, back: [], after: first, by: r.by, dollars: r.dollars, studied: films0.reduce((a, f) => a + (f.scenes?.length || 0), 0), tried: [...missed, ...(unclean ? [unclean] : []), ...(lines.length && !heard.every(x => x.heard) ? ['The words couldn’t be read just now, so there are no subtitles: try again later'] : []), ...r.tried], hadMusic: h.hasMusic };
+      const edit: Last = { loose, tall, off: [], must: brief.must, names: new Map(clips.map(p => [p.id, p.label])), hasTitle: h.pieces.some(p => p.clip?.title), clean, pairs, lead: lines.length ? lead : null, visuals: seen, back0, heard, plan, want: prefs.want, refs, back: [], after: first, by: r.by, dollars: r.dollars, studied: films0.reduce((a, f) => a + (f.scenes?.length || 0), 0), tried: [...missed, ...(unclean ? [unclean] : []), ...(lines.length && !heard.every(x => x.heard) ? ['The words couldn’t be read just now, so there are no subtitles: try again later'] : []), ...r.tried], hadMusic: h.hasMusic };
       if (prefs.listFirst) {
         last.current = edit;
         setReport({ idea: plan.idea, by: r.by, dollars: r.dollars, tried: edit.tried, did: [], list: listOf(edit), off: [], waiting: true });

@@ -33,6 +33,18 @@ describe('the plan', () => {
     expect(p.segs.map(s => s.v)).toEqual([1, 4, 2, 3]);
     expect(p.segs[0].text).toBe('');
   });
+  it('8 slides and 16 pictures in 30 s: slides can be read, pictures without words go', () => {
+    const assets = [...Array.from({ length: 8 }, (_, i) => asset(i + 1, 'slide')), ...Array.from({ length: 16 }, (_, i) => asset(i + 9))];
+    const a = ask({ secs: 30, carousel: true, assets });
+    const p = readStory({ segs: assets.map(q => seg(q.v, { secs: 1.2, ...(q.v === 20 ? { text: 'Kanaa' } : {}) })) }, a)!;
+    const slides = p.segs.filter(s => s.v <= 8), rest = p.segs.filter(s => s.v > 8);
+    expect(slides.map(s => s.v)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(Math.min(...slides.slice(1).map(s => s.secs))).toBeGreaterThanOrEqual(2.5);
+    expect(rest.length).toBeLessThanOrEqual(6);
+    expect(rest.some(s => s.v === 20)).toBe(true);
+    expect(p.segs.reduce((t, s) => t + s.secs, 0)).toBeLessThan(33);
+    expect(p.segs.reduce((t, s) => t + s.secs, 0)).toBeGreaterThan(27);
+  });
   it('one part again takes no picture another part has', () => {
     const a = ask({ redo: { k: 1, segs: [seg(1), seg(3)] } });
     expect(readRedo({ seg: seg(1) }, a)).toBeNull();

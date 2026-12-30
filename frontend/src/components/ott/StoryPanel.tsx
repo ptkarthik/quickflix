@@ -1,12 +1,12 @@
 'use client';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, ImagePlus, Loader2, RefreshCw, Replace, Search, Trash2, WandSparkles } from 'lucide-react';
 import { TRANSITION_LIST } from '@/lib/pro-core';
 import { JOIN_NAMES, MOVE_NAMES, ROLE_NAMES, segLen, type Asset, type Seg } from '@/lib/director';
 import { clock as mmss } from '@/lib/library';
 import { thumbUrl } from '@/lib/reelTimeline';
 import { PhotoPicker } from './PhotoPicker';
-import { STORY_STYLES, type StoryDesk } from './useStory';
+import { STORY_STYLES, asksForMusic, type StoryDesk } from './useStory';
 
 const field = 'rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100 placeholder:text-slate-500';
 const btn = 'flex items-center gap-1.5 rounded-md bg-slate-800 px-3 py-1.5 font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-50';
@@ -21,25 +21,33 @@ function Thumb({ a, slide, className }: { a?: Asset; slide: (id: string) => Reac
 }
 
 /** Materials → a plan you approve → the timeline. Every part stays yours to change, also afterwards. */
-export function StoryPanel({ s, talk, slide, moods, onSeek, onEditTalk }: { s: StoryDesk; /** there is a recording of you: the pictures go around it */ talk: boolean; slide: (piece: string) => React.ReactNode; moods: string[]; onSeek: (seg: Seg) => void; onEditTalk: () => void }) {
+export function StoryPanel({ s, talk, slide, moods, toPlan, onSeek, onEditTalk }: { s: StoryDesk; /** there is a recording of you: the pictures go around it */ talk: boolean; slide: (piece: string) => React.ReactNode; moods: string[]; /** you are asked to look at the plan: it is in view at once */ toPlan?: boolean; onSeek: (seg: Seg) => void; onEditTalk: () => void }) {
   const [finding, setFinding] = useState<{ k: number; instead?: number } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [wish, setWish] = useState('');
+  const [all, setAll] = useState(false);
+  const planAt = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (toPlan) planAt.current?.scrollIntoView({ block: 'start' }); }, [toPlan]);
   const { set, assets, off, draft } = s;
+  /** music is asked for in words, but the box is off */
+  const wantsMusic = !set.music && asksForMusic(set);
   const on = assets.filter(a => !off.includes(a.v)).length;
   /** when each part starts */
   const starts = (draft?.segs || []).reduce<number[]>((l, g) => [...l, l[l.length - 1] + segLen(g, draft!.assets.find(q => q.v === g.v))], [0]);
   return (
     <section className="space-y-5">
       <div className="space-y-2.5">
-        <div><h4 className="text-sm font-bold text-white">1. Materials</h4>
-          <p className="text-slate-300">Only what is ticked here can be in the video. Untick what you don’t want, replace a picture, or add your own.</p></div>
+        <div><h4 className="text-sm font-bold text-white">1. Pictures{assets.length > 0 && ` (${on} of ${assets.length} ticked)`}</h4>
+          <p className="text-slate-300">Only the ticked ones can be in the video. {all ? 'Untick what you don’t want, replace a picture, or add your own.' : 'Click one to leave it out.'}</p></div>
         <div className="flex flex-wrap gap-2">
-          <button onClick={() => void s.collect()} disabled={!!s.busy} className={btn}><RefreshCw className="h-3.5 w-3.5" /> {assets.length ? 'Collect again' : 'Collect the materials'}</button>
+          {assets.length > 0 && <button onClick={() => setAll(v => !v)} aria-expanded={all} className={btn}>{all ? 'Show small' : 'Show large, replace or remove'}</button>}
+          <button onClick={() => void s.collect()} disabled={!!s.busy} className={btn}><RefreshCw className="h-3.5 w-3.5" /> {assets.length ? 'Get them again' : 'Get the pictures'}</button>
           <label className={`${btn} cursor-pointer`}><ImagePlus className="h-3.5 w-3.5" /> My pictures<input type="file" accept="image/jpeg,image/png,image/webp" multiple className="hidden" onChange={e => { void s.upload([...(e.target.files || [])]); e.target.value = ''; }} /></label>
           {s.sources.map((q, i) => <button key={q.label + i} onClick={() => setFinding({ k: i })} disabled={!!s.busy} className={btn}><Search className="h-3.5 w-3.5" /> {s.sources.length === 1 ? 'Search pictures' : q.label}</button>)}
         </div>
-        {assets.length > 0 && <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(128px, 1fr))' }}>
+        {assets.length > 0 && !all && <div className="flex gap-1.5 overflow-x-auto pb-1">{assets.map(a => { const yes = !off.includes(a.v); return (
+          <button key={a.v} role="checkbox" aria-checked={yes} aria-label={a.label} title={a.what || a.label} onClick={() => s.toggle(a.v)} className={`relative shrink-0 overflow-hidden rounded border-2 ${yes ? 'border-pink-600' : 'border-slate-800 opacity-40'}`}><Thumb a={a} slide={slide} className="block h-16 w-12" /></button>); })}</div>}
+        {assets.length > 0 && all && <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(128px, 1fr))' }}>
           {assets.map(a => { const yes = !off.includes(a.v); return (
             <div key={a.v} className={`overflow-hidden rounded-md border ${yes ? 'border-pink-600' : 'border-slate-800 opacity-50'}`}>
               <button role="checkbox" aria-checked={yes} aria-label={a.label} onClick={() => s.toggle(a.v)} className="relative block w-full"><Thumb a={a} slide={slide} className="block h-24 w-full" /><span className={`absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded border ${yes ? 'border-pink-500 bg-pink-600 text-white' : 'border-slate-400 bg-black/60'}`}>{yes && <Check className="h-3 w-3" />}</span></button>
@@ -58,22 +66,27 @@ export function StoryPanel({ s, talk, slide, moods, onSeek, onEditTalk }: { s: S
       ) : (<>
         <div className="space-y-2.5">
           <h4 className="text-sm font-bold text-white">2. What it should be</h4>
-          <label className="block space-y-1"><span>What do you want to say? One point per line. Only these opinions are used, nothing is made up.</span>
+          <label className="block space-y-1"><span><b className="text-white">Your opinion.</b> What should people hear from you? One point per line. No other opinion is added.</span>
             <textarea value={set.points} onChange={e => s.change({ points: e.target.value })} rows={3} maxLength={3000} placeholder={'The background score carries the film\nSecond half is slow\n4 out of 5'} className={`${field} w-full resize-y`} /></label>
-          <label className="block space-y-1"><span>Anything special? (optional)</span><input value={set.wish} onChange={e => s.change({ wish: e.target.value })} maxLength={500} placeholder="Start with the hero’s entry, end with my rating" className={`${field} w-full`} /></label>
+          <label className="block space-y-1"><span><b className="text-white">How should it feel?</b> Mood, pace, how it starts or ends. The AI follows this first. (optional)</span><input value={set.wish} onChange={e => s.change({ wish: e.target.value })} maxLength={500} placeholder="Slow and sad, with a quiet ending" className={`${field} w-full`} /></label>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <label className="flex items-center gap-1.5">Length <input type="number" min={5} max={300} value={set.secs} onChange={e => s.change({ secs: Math.max(5, Math.min(300, Number(e.target.value) || 30)) })} className={`${field} w-20`} /> s</label>
+            {([['voice', 'AI voice', 'An AI voice tells the story. Leave it off to record your own under My voice'], ['music', 'Free music', 'Adds a free track that suits the mood']] as const).map(([k, l, d]) => <label key={k} title={d} className="flex items-center gap-1.5"><input type="checkbox" checked={set[k]} onChange={e => s.change({ [k]: e.target.checked })} /> {l}</label>)}
+            {set.voice && <label className="flex items-center gap-1.5">Voice <select value={set.voiceId} onChange={e => s.change({ voiceId: e.target.value })} className={field}><option value="warm">Warm</option><option value="deep">Deep</option><option value="bright">Bright</option></select></label>}
+          </div>
+          {wantsMusic && <p className="flex flex-wrap items-center gap-2 text-amber-200">You ask for music, but Free music is off.<button onClick={() => s.change({ music: true })} className="rounded-md bg-slate-800 px-2 py-1 font-semibold text-white hover:bg-slate-700">Turn it on</button></p>}
+          <details><summary className="cursor-pointer font-semibold text-slate-200 hover:text-white">More choices</summary><div className="mt-2 space-y-2">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <label className="flex items-center gap-1.5">Style <select value={set.style} onChange={e => s.change({ style: e.target.value })} className={field}>{STORY_STYLES.map(x => <option key={x} value={x}>{x || 'What suits the film'}</option>)}</select></label>
             <label className="flex items-center gap-1.5">Texts in <select value={set.letters} onChange={e => s.change({ letters: e.target.value })} className={field}><option value="tanglish">Tanglish</option><option value="native">The language I write</option><option value="english">English</option></select></label>
           </div>
-          <div className="flex flex-wrap gap-x-4 gap-y-2">
-            {([['texts', 'Texts on screen'], ['voice', 'AI voice tells it'], ['sounds', 'Soft sounds'], ['music', 'Free music'], ['noSpoilers', 'No spoilers']] as const).map(([k, l]) => <label key={k} className="flex items-center gap-1.5"><input type="checkbox" checked={set[k]} onChange={e => s.change({ [k]: e.target.checked })} /> {l}</label>)}
-            {set.voice && <label className="flex items-center gap-1.5">Voice <select value={set.voiceId} onChange={e => s.change({ voiceId: e.target.value })} className={field}><option value="warm">Warm</option><option value="deep">Deep</option><option value="bright">Bright</option></select></label>}
-          </div>
+          <div className="space-y-1.5">
+            {([['texts', 'Texts on screen', 'short lines over the pictures'], ['sounds', 'Soft sounds', 'a light sound when the picture changes'], ['noSpoilers', 'No spoilers', 'keeps the story’s surprises out']] as const).map(([k, l, d]) => <label key={k} className="flex items-center gap-1.5"><input type="checkbox" checked={set[k]} onChange={e => s.change({ [k]: e.target.checked })} /> {l}<span className="text-slate-400">: {d}</span></label>)}
+          </div></div></details>
           <button onClick={() => void s.plan()} disabled={!!s.busy || !on} className={draft ? btn : main}><WandSparkles className="h-4 w-4" /> {draft ? 'Make a new plan' : `Make a plan from these ${on}`}</button>
         </div>
         {draft && (
-          <div className="space-y-2.5">
+          <div ref={planAt} className="space-y-2.5">
             <div><h4 className="text-sm font-bold text-white">3. The plan ({draft.segs.length} parts, {s.total.toFixed(0)} s)</h4>
               {draft.idea && <p className="text-slate-200">{draft.idea}</p>}
               <p className="text-slate-400">{draft.by ? `Planned by ${draft.by}. ` : ''}{s.built ? '' : 'Nothing is on the timeline until you press the button below. '}Your cover, title and ending come on top of these seconds.{moods.includes(draft.mood) && set.music ? ` Music: ${draft.mood}.` : ''}</p></div>

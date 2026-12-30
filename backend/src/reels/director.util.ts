@@ -91,7 +91,7 @@ Answer ONLY with JSON: {"seg":{"role":"","v":1,"secs":3,"move":"","join":"","tex
 
 ${head}
 LENGTH: ${a.secs.toFixed(0)} s together (add up the seconds; within 10 %).${a.carousel ? '' : ` That is about ${Math.max(2, Math.min(Math.round(a.secs / 3.3), a.assets.length * timesEach(a)))} parts.`}
-${a.carousel ? 'This is a carousel becoming a video. EVERY slide is seen once, in the order listed. A slide with more to read stays longer; the cover is quick. Other materials may come between the slides, where they belong to the slide before.' : `Start with the strongest thing. ${timesEach(a) > 1 ? `There are few materials, so a picture may come ${timesEach(a)} times with another move, never twice in a row; no part longer than 4.5 s. Each shot once.` : 'Each picture and each shot at most once.'} Mix pictures and shots when both are listed.`}
+${a.carousel ? 'This is a carousel becoming a video. EVERY slide is seen once, in the order listed. A slide with more to read stays longer, never under 2.5 s where the length allows it; the cover is quick. ' + (besides(a) ? `At most ${besides(a)} other materials come between the slides, where they belong to the slide before; leave the rest out.` : 'There is no time for other materials: leave them out.') : `Start with the strongest thing. ${timesEach(a) > 1 ? `There are few materials, so a picture may come ${timesEach(a)} times with another move, never twice in a row; no part longer than 4.5 s. Each shot once.` : 'Each picture and each shot at most once.'} Mix pictures and shots when both are listed.`}
 
 Every part:
 ${fields}
@@ -135,13 +135,29 @@ export function varied(segs: StorySeg[], a: StoryAsk): StorySeg[] {
     return { ...s, move, join };
   });
 }
+/** How long a material has to stay at least: a slide is read, its cover is only seen. A long carousel in a short video shares what there is. */
+const least = (v: number, a: StoryAsk): number => {
+  const slides = a.assets.filter(q => q.kind === 'slide'), k = slides.findIndex(q => q.v === v);
+  if (k < 0) return 1.2;
+  return k === 0 && slides.length > 1 ? 1.2 : Math.min(2.5, Math.max(1, (a.secs - 1.2) / slides.length));
+};
+/** how many pictures and shots there is time for beside the slides */
+export const besides = (a: StoryAsk): number => Math.max(0, Math.floor((a.secs - (a.carousel ? a.assets.filter(q => q.kind === 'slide').reduce((t, q) => t + least(q.v, a), 0) : 0)) / 1.8));
+/** More pictures than there is time for: the ones without words go first, spread over the video. The slides of a carousel stay. */
+export function roomFor(segs: StorySeg[], a: StoryAsk): StorySeg[] {
+  const extra = segs.filter(s => !a.carousel || a.assets.find(q => q.v === s.v)?.kind !== 'slide'), most = Math.max(a.carousel ? 0 : 2, besides(a));
+  if (extra.length <= most) return segs;
+  const spread = <T>(l: T[], n: number) => (n >= l.length ? l : Array.from({ length: n }, (_, i) => l[Math.floor(((i + 0.5) * l.length) / n)]));
+  const said = extra.filter(s => s.text || s.say), kept = said.length >= most ? spread(said, most) : [...said, ...spread(extra.filter(s => !said.includes(s)), most - said.length)];
+  return segs.filter(s => !extra.includes(s) || kept.includes(s));
+}
 /** The seconds asked for: stills give and take, shots only get shorter. */
 export function toLength(segs: StorySeg[], a: StoryAsk): StorySeg[] {
   let out = segs;
   for (let i = 0; i < 6; i++) {
     const now = out.reduce((t, s) => t + s.secs, 0), k = a.secs / now;
     if (Math.abs(k - 1) < 0.06) break;
-    out = out.map(s => { const q = a.assets.find(x => x.v === s.v)!; const need = Math.max(1, s.say.split(/\s+/).filter(Boolean).length / 3); return { ...s, secs: r1(Math.min(q.kind === 'shot' ? Math.min(6, q.max) : 9, Math.max(need, s.secs * k))) }; });
+    out = out.map(s => { const q = a.assets.find(x => x.v === s.v)!; const need = Math.max(q.kind === 'shot' ? 1 : least(q.v, a), s.say.split(/\s+/).filter(Boolean).length / 3); return { ...s, secs: r1(Math.min(q.kind === 'shot' ? Math.min(6, q.max) : 9, Math.max(need, s.secs * k))) }; });
   }
   return out;
 }
@@ -161,7 +177,7 @@ export function readStory(raw: unknown, a: StoryAsk): StoryPlan | null {
   if (segs.length < Math.min(2, a.assets.length)) return null;
   return {
     idea: str(x.idea, 300), tone: (TONES as readonly string[]).includes(String(x.tone)) ? String(x.tone) : 'any', mood: a.moods.includes(String(x.mood)) ? String(x.mood) : '', look: EDITOR_LOOKS.includes(String(x.look)) ? String(x.look) : '',
-    segs: varied(toLength(segs, a), a),
+    segs: varied(toLength(roomFor(segs, a), a), a),
   };
 }
 export function readRedo(raw: unknown, a: StoryAsk): StorySeg | null {

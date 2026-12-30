@@ -14,6 +14,8 @@ import { fromLibrary, settle, tickedModels, type AutoEdit, type EditorHost } fro
 export interface StorySources { pictures: boolean; trailer: boolean; slides: boolean }
 export interface StorySet { src: StorySources; secs: number; style: string; wish: string; points: string; texts: boolean; voice: boolean; voiceId: string; sounds: boolean; music: boolean; noSpoilers: boolean; letters: string }
 interface Kept { set: StorySet; assets: Asset[]; off: number[]; draft: Story | null }
+/** music is asked for in words */
+export const asksForMusic = (s: { points: string; wish: string }) => (/\b(music|bgm|song)\b/i.test(s.wish) || /\b(create|add|put|use|play)\b[^.\n]*\b(music|bgm|song)\b/i.test(s.points)) && !/\b(no|without|don.t)\b[^.]*\b(music|bgm|song)\b/i.test(s.wish);
 export const STORY_STYLES = ['', 'Fast and energetic', 'Cinematic and slow', 'Emotional', 'Mysterious', 'Funny', 'Informative'];
 const START: Kept = { set: { src: { pictures: true, trailer: false, slides: false }, secs: 30, style: '', wish: '', points: '', texts: true, voice: false, voiceId: 'warm', sounds: true, music: false, noSpoilers: true, letters: 'tanglish' }, assets: [], off: [], draft: null };
 
@@ -38,6 +40,8 @@ export function useStory(host: EditorHost, auto: AutoEdit, input: StoryInput) {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
+  /** picked at Start, not collected yet */
+  const [due, setDue] = useState<StorySources | null>(null);
   const now = useRef(host), more = useRef(input);
   useEffect(() => { now.current = host; more.current = input; });
   const { set, assets, off, draft } = kept;
@@ -87,7 +91,7 @@ export function useStory(host: EditorHost, auto: AutoEdit, input: StoryInput) {
   };
   const studyTrailers = async () => {
     await now.current.needTrailers(); await settle(300);
-    const h = now.current, missed = h.films.filter(f => !h.shots.some(s => s.title === f)).map(f => `There is no trailer of ${f} here, so none of its shots can be used. Add the file under Trailer shots, then collect again.`);
+    const h = now.current, missed = h.films.filter(f => !h.shots.some(s => s.title === f)).map(f => `There is no trailer of ${f} here, so none of its shots can be used. Add the file under Trailer shots, then press “Get them again”.`);
     if (h.shots.length) setBusy('Going through the trailer, scene by scene');
     const asks = await models();
     const films = await Promise.all(h.shots.map(async f => ({ ...f, scenes: (await call<{ scenes: Scene[] }>('/reel-editor/scenes', { body: { ref: f.ref, film: f.title, models: asks } }).catch(() => null))?.scenes })));
@@ -104,7 +108,17 @@ export function useStory(host: EditorHost, auto: AutoEdit, input: StoryInput) {
     setNotes(out);
   });
   /** the sources ticked at the start: only these are used */
-  const begin = (src: StorySources, p: Partial<StorySet>) => { setKept(k => ({ ...k, set: { ...k.set, ...p, src }, assets: k.assets.filter(a => (a.kind === 'slide' ? src.slides : a.kind === 'shot' ? src.trailer : true)), draft: null })); };
+  const begin = (src: StorySources, p: Partial<StorySet>) => { setKept(k => ({ ...k, set: { ...k.set, ...p, src }, assets: k.assets.filter(a => (a.kind === 'slide' ? src.slides : a.kind === 'shot' ? src.trailer : true)), draft: null })); setDue(src); };
+  // after Start the materials come by themselves, as soon as the slides are on the timeline
+  const slidesIn = host.pieces.some(p => p.kind === 'slide');
+  useEffect(() => {
+    if (!due || busy || (due.slides && !slidesIn)) return;
+    const t = setTimeout(() => { setDue(null); void collect(due); }, 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per Start
+  }, [due, busy, slidesIn]);
+  /** other sources: what came from an unticked one goes off the list */
+  const sources = (src: StorySources) => setKept(k => ({ ...k, set: { ...k.set, src }, assets: k.assets.filter(a => (a.kind === 'slide' ? src.slides : a.kind === 'shot' ? src.trailer : src.pictures || (a.from !== 'TMDB' && a.from !== 'Official trailer still'))) }));
   const upload = (files: File[]) => guard(async () => { setBusy('Saving your pictures'); for (const f of files.slice(0, 30)) add([picture(await keepPicture(f, f.name.replace(/\.\w+$/, '')), 'Your picture')]); });
   /** picked in the picture search; `instead` = the material it replaces */
   const pick = (picks: Array<{ url: string; label: string }>, instead?: number) => guard(async () => {
@@ -131,7 +145,7 @@ export function useStory(host: EditorHost, auto: AutoEdit, input: StoryInput) {
       for (const a of use.filter(q => q.kind === 'slide').slice(0, 12)) { const b = pics[Number(/^p(\d+)/.exec(a.piece || '')?.[1] ?? -1)]; const k = b && await keepPicture(b, a.label).catch(() => null); if (k) look.push({ ref: k.ref, t: 0, at: `v${a.v}` }); }
     }
     for (const a of use) if (a.ref && look.length < 24 && !(a.kind === 'shot' && a.what)) look.push({ ref: a.ref, t: a.kind === 'shot' ? (a.start! + a.end!) / 2 : 0, at: `v${a.v}` });
-    setBusy(extra.redo ? 'Thinking of something else for this part' : 'Planning the video');
+    setBusy(extra.redo ? 'Thinking of something else for this part' : 'Planning the video. This can take a minute');
     return { models: await models(), title: h.title, films: i.films, points: [...i.points, ...set.points.split('\n').map(p => p.trim()).filter(Boolean)], wish: set.wish, style: set.style, secs: set.secs, wide: h.size.w > h.size.h, texts: set.texts, voice: set.voice, sounds: set.sounds, carousel: set.src.slides, noSpoilers: set.noSpoilers || i.noSpoilers, letters: set.letters, moods: h.moods, assets: use.map(({ v, kind, label, what, max }) => ({ v, kind, label, what, max })), look, ...extra };
   };
   const plan = () => guard(async () => {
@@ -192,11 +206,11 @@ export function useStory(host: EditorHost, auto: AutoEdit, input: StoryInput) {
     setNotes([...new Set(out)]);
   });
   /** with your own recording: the ticked pictures go on the timeline, and “Edit it for me” shows them where you talk about them */
-  const forTalk = () => { const list = assets.filter(a => a.kind === 'picture' && !off.includes(a.v)); if (list.length) more.current.insertStills(list.map(a => ({ ...stillFrom({ ref: a.ref!, name: a.label }, 3) }))); };
+  const forTalk = () => { const there = new Set(now.current.tl.media.map(m => m.ref)), list = assets.filter(a => a.kind === 'picture' && !off.includes(a.v) && !there.has(a.ref!)); if (list.length) more.current.insertStills(list.map(a => ({ ...stillFrom({ ref: a.ref!, name: a.label }, 3) }))); };
   const total = draft ? draft.segs.reduce((t, s) => t + segLen(s, draft.assets.find(a => a.v === s.v)), 0) : 0;
   const onTimeline = !!built && host.tl.media.length + host.pieces.length > 0;
   const changed = draft ? draft.segs.filter((s, i) => { const o = built?.segs.find(q => q.id === s.id); return !o || JSON.stringify(o) !== JSON.stringify(s) || built!.segs[i]?.id !== s.id || built!.assets.find(a => a.v === s.v)?.ref !== draft.assets.find(a => a.v === s.v)?.ref; }).length + (built?.segs.filter(o => !draft.segs.some(s => s.id === o.id)).length || 0) : 0;
-  return { set, change, begin, assets, off, toggle, drop, upload, pick, collect, plan, draft, seg, move, drop1, addSeg, give, redo, build, forTalk, setDraft: (s: Story | null) => setKept(k => ({ ...k, draft: s })), total, built: onTimeline ? built : null, changed, busy, err, notes, sources: input.pictureSources };
+  return { set, change, begin, sourcesOn: sources,  assets, off, toggle, drop, upload, pick, collect, plan, draft, seg, move, drop1, addSeg, give, redo, build, forTalk, setDraft: (s: Story | null) => setKept(k => ({ ...k, draft: s })), total, built: onTimeline ? built : null, changed, busy, err, notes, sources: input.pictureSources };
 }
 export const segName = (s: Seg, story: Story) => `${s.text || s.role}: ${story.assets.find(a => a.v === s.v)?.label || ''}, ${s.secs} s`;
 export type StoryDesk = ReturnType<typeof useStory>;

@@ -37,6 +37,9 @@ import { ReelAi } from './ReelAi';
 import { EditForMe } from './EditForMe';
 import { extrasApi } from '@/lib/extras';
 import { ReelStart, type StartChoice, type StartMode } from './ReelStart';
+import { STEPS } from './reelSteps';
+import { PipelinePanel, PipelineStrip } from './PipelinePanel';
+import { usePipeline } from './usePipeline';
 import { StoryPanel } from './StoryPanel';
 import { MyVoice } from './MyVoice';
 import { aiLines, followPieces, growth, isAiVoice, linesFrom, partsOfReel, putVoice, voiceLayer, type VoicePart } from '@/lib/myVoice';
@@ -82,11 +85,11 @@ type MusicMode = 'none' | 'library' | 'file';
 /** what goes in the Reel — any mix */
 interface Parts { post: boolean; shots: boolean; story: boolean }
 /** the window's sections, left of the preview; the timeline is always below */
-const TAB_LABEL: Record<Tab, string> = { voice: 'My voice', plan: 'Plan the video', review: 'My review', chat: 'Ask the editor', check: 'Check before export', add: 'Add to the Reel', auto: 'Auto-fill the extras', clips: 'Clips & videos', talk: 'Smart edit of my video', slides: 'Post slides & pictures', story: 'Stories', sig: 'My signature', shots: 'Trailer shots', cover: 'Cover & ending', edit: 'Edit', ai: 'AI & styles', from: 'From a Reel', look: 'Sound', finish: 'Finish', script: 'Script' };
+const TAB_LABEL: Record<Tab, string> = { pipe: 'Make it for me', voice: 'My voice', plan: 'Plan the video', review: 'My review', chat: 'Ask the editor', check: 'Check', add: 'Add to the Reel', auto: 'Auto-fill the extras', clips: 'Clips & videos', talk: 'Smart edit of my video', slides: 'Post slides & pictures', story: 'Stories', sig: 'My signature', shots: 'Trailer shots', cover: 'Cover & ending', edit: 'Edit by hand', ai: 'AI & styles', from: 'From a Reel', look: 'Sound', finish: 'Export', script: 'Script' };
 /** opened from the Add menu */
 const EXTRA_IDS = ['texts', 'voice', 'music'];
 const ADD_TABS: Tab[] = ['auto', 'clips', 'talk', 'slides', 'story', 'sig', 'shots', 'cover'];
-type Tab = 'plan' | 'voice' | 'add' | 'auto' | 'clips' | 'talk' | 'story' | 'sig' | 'slides' | 'shots' | 'cover' | 'edit' | 'ai' | 'from' | 'look' | 'finish' | 'script' | 'review' | 'chat' | 'check';
+type Tab = 'pipe' | 'plan' | 'voice' | 'add' | 'auto' | 'clips' | 'talk' | 'story' | 'sig' | 'slides' | 'shots' | 'cover' | 'edit' | 'ai' | 'from' | 'look' | 'finish' | 'script' | 'review' | 'chat' | 'check';
 /** how everything on the timeline was (for Undo) */
 interface Snap { tl: Tracks; edits: PlanEdits; skip: Set<number>; shotSizes: Record<string, string>; filmTrailers: FilmTrailers; /** only when a cover or ending was changed */ cards?: CardEdit; /** only when auto-fill changed the music or the signature */ sound?: { mode: MusicMode; trackId: string; sound: 'trailer' | 'music' | 'mix' | 'none'; sig: boolean; start: number; volume?: number } }
 /** your last edit of this post, kept in this browser */
@@ -2145,6 +2148,10 @@ export function ReelMaker({ onAddFilms, coverAt = -1, endAt = -1, coverTools, co
   });
   useEffect(() => { pool.current = story2.assets.filter(a => a.kind === 'picture' && a.ref && !story2.off.includes(a.v)).map(a => ({ ref: a.ref!, label: a.label, what: a.what })); });
   const issues = useIssues(host, review);
+  /** you talk in a video of yours: the edit goes around it */
+  const recorded = tl.media.some(m => !m.title && !m.still && !m.key.startsWith('plan-') && !m.ref.startsWith('pic:') && m.hasAudio);
+  const pipe = usePipeline({ host, story: story2, auto: autoEdit, review, issues, recorded, showSlides: () => { if (!parts.post) setParts({ post: true }); }, fillAuto, exportTo: where => exportTo(where), begin: () => setOffer(false), open: setTab });
+  const working = story2.busy || autoEdit.step || review.busy || busy;
   // ── your own voice, part by part ──
   const voiceParts = partsOfReel(placed.map(f => ({ pid: f.pid, key: f.key, label: f.label, at: f.at, secs: f.secs, most: /^i-cover$/.test(f.key) ? 5 : /^i-(pre|post)$/.test(f.key) ? 8 : f.key === 'i-end' ? 12 : f.id && !f.video && !f.shot ? 15 : 0, title: tl.media.some(m => m.title && m.key === f.mediaKey) })), listIn.map(f => f.label));
   const takeVoice = (part: VoicePart | null, x: MediaItem): string | null => {
@@ -2439,9 +2446,10 @@ export function ReelMaker({ onAddFilms, coverAt = -1, endAt = -1, coverTools, co
   const exportTo = async (where: 'phone' | 'file') => {
     const now = timelineNow();
     let r = result && exported === now ? result : null;
-    if (!r) { setExported(null); r = await make() || null; if (!r) return; setExported(now); }
+    if (!r) { setExported(null); r = await make() || null; if (!r) return false; setExported(now); }
     // the share panel makes what the chosen places need, then shows the QR code or saves the files
     setTab('finish'); setShowPlan(false); setAuto(where === 'phone' ? 'scan' : 'save');
+    return true;
   };
   const sel = 'rounded-md bg-slate-950 border border-slate-700 px-2 py-1.5 text-xs';
   const box = 'space-y-2 rounded-lg border border-slate-700 bg-slate-950/40 p-2.5';
@@ -2466,6 +2474,8 @@ export function ReelMaker({ onAddFilms, coverAt = -1, endAt = -1, coverTools, co
   const roomy = stageOn && !toolsOn && !talk && view.big !== 'rows', side = roomy && sizeOf.h >= sizeOf.w;
   const rowsFit = side || view.big === 'rows' || (!toolsOn && !stageOn) ? 'fill' : view.rowsH ? 'fixed' : 'auto';
   const shownTab: Tab = talk ? 'talk' : (tab === 'shots' && !parts.shots) || (tab === 'story' && !kinds.includes(storyPage)) || (tab === 'slides' && !parts.post) ? 'add' : tab;
+  /** the step this tab is in, and the tool with its one-line description */
+  const step = STEPS.find(s => s.tools.some(t => t.id === shownTab)) || STEPS[0], stepTool = step.tools.find(t => t.id === shownTab);
   const tabLabel = shownTab === 'story' && storyPage !== 'story' ? STORY_KINDS[kindNo(storyPage)].label : TAB_LABEL[shownTab];
   const clear = () => { setResult(null); setPlain(null); setVoiced(null); setRaw(null); setCoverVersions([]); };
   /** leave the smart edit (what you did there is kept) */
@@ -2659,23 +2669,31 @@ export function ReelMaker({ onAddFilms, coverAt = -1, endAt = -1, coverTools, co
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-800 bg-slate-950/40 px-4 py-2 text-xs">
+          <button onClick={() => { if (talk) closeTalk(); setTab('pipe'); }} aria-pressed={toolsOn && shownTab === 'pipe'} title="One button for the whole video. You choose which steps run" className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold text-white ${toolsOn && shownTab === 'pipe' ? 'bg-pink-500 ring-2 ring-pink-300' : 'bg-pink-600 hover:bg-pink-500'}`}>{working ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />} Make it for me</button>
+          <span className="px-1 text-slate-400">or do it yourself</span>
           <div role="tablist" aria-label="Sections" className="flex overflow-hidden rounded-md border border-slate-700">
-            {([['add', 'Add to the Reel'], ['plan', 'Plan'], ['script', 'Script'], ['voice', 'My voice'], ['review', 'My review'], ['edit', 'Edit'], ['ai', 'AI & styles'], ['chat', 'Ask the editor'], ['from', 'From a Reel'], ['look', 'Sound'], ['check', 'Check'], ['finish', 'Finish']] as Array<[Tab, string]>).map(([id, l]) => (
-              <button key={id} role="tab" aria-selected={toolsOn && (shownTab === id || (id === 'add' && ADD_TABS.includes(shownTab)))} onClick={() => { if (talk) closeTalk(); setTab(id); }} className={`px-3 py-1.5 font-semibold ${toolsOn && (shownTab === id || (id === 'add' && ADD_TABS.includes(shownTab))) ? 'bg-slate-200 text-slate-900' : 'bg-slate-900 text-slate-300 hover:bg-slate-800'}`}>{l}</button>
-            ))}
+            {STEPS.map((s, i) => { const on = toolsOn && shownTab !== 'pipe' && s === step; return (
+              <button key={s.id} role="tab" aria-selected={on} title={s.hint} onClick={() => { if (talk) closeTalk(); if (!on) setTab(s === step && shownTab !== 'pipe' ? tab : s.tools[0].id); }} className={`px-3.5 py-1.5 font-semibold ${on ? 'bg-slate-200 text-slate-900' : 'bg-slate-900 text-slate-300 hover:bg-slate-800'}`}>{i + 1}. {s.label}</button>
+            ); })}
           </div>
-          <button onClick={() => editNow()} disabled={!!autoEdit.step || !placed.length} title="The AI hears and sees your whole timeline, then cuts, brightens and finishes it" className="flex items-center gap-1.5 rounded-md bg-pink-600 px-3 py-1.5 font-semibold text-white hover:bg-pink-500 disabled:opacity-60">{autoEdit.step ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />} {autoEdit.step ? 'Editing…' : 'Edit it for me'}</button>
         </div>
 
+        <PipelineStrip p={pipe} recorded={recorded} busy={working} onOpen={() => setTab('pipe')} />
         <div className={`flex min-h-0 flex-1 ${side ? 'flex-row-reverse' : 'flex-col'}`}>
         <div style={side ? { width: view.sideW || `min(50vw, max(280px, calc((100vh - 150px) * ${(sizeOf.w / sizeOf.h).toFixed(4)} + 24px)))` } : toolsOn || stageOn ? view.big === 'rows' ? { height: '36%' } : undefined : { height: 36 }} className={`flex min-h-0 ${(toolsOn || stageOn) && view.big !== 'rows' && !side ? 'flex-1' : 'shrink-0'}`}>
           {!toolsOn && !side && <Strip label={tabLabel} wide={!stageOn} onOpen={() => setTab(tab)} />}
           <div className={toolsOn ? 'flex min-w-0 flex-1 flex-col border-r border-slate-800' : 'hidden'}>
             <div className="flex h-8 shrink-0 items-center border-b border-slate-800/70 pl-4 pr-2 text-xs">{ADD_TABS.includes(shownTab) && <BackToAdd onBack={() => (talk ? closeTalk() : setTab('add'))} />}<span className="font-semibold text-slate-300">{tabLabel}</span>
               <PanelButtons name="this panel" big={view.big === 'tools'} onMin={() => setView(v => ({ ...v, tools: 'min', big: v.big === 'tools' ? null : v.big }))} onBig={() => setView(v => ({ ...v, big: v.big === 'tools' ? null : 'tools' }))} onClose={closeTools} /></div>
+          {stepTool && (
+            <div className="shrink-0 space-y-1.5 border-b border-slate-800/70 px-4 py-2 text-xs">
+              {step.tools.length > 1 && <div role="tablist" aria-label={`Tools in ${step.label}`} className="flex flex-wrap gap-1.5">{step.tools.map(t => <button key={t.id} role="tab" aria-selected={t === stepTool} title={t.does} onClick={() => setTab(t.id)} className={`rounded-md px-2.5 py-1 font-semibold ${t === stepTool ? 'bg-pink-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white'}`}>{t.label}</button>)}</div>}
+              <p className="text-slate-300">{stepTool.does}</p>
+            </div>
+          )}
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 text-xs text-slate-300">
             {restored && changed > 0 && !talk && <p className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-sky-900 bg-sky-950/40 px-3 py-2 text-sky-200">Your last edit of this post is back.<button onClick={startOver} className="font-semibold underline underline-offset-2 hover:text-white">Start fresh</button><button onClick={() => setRestored(false)} aria-label="Hide this" className="ml-auto"><X className="h-3.5 w-3.5" /></button></p>}
-            {offer && !autoEdit.step && (
+            {offer && !autoEdit.step && shownTab !== 'pipe' && (
               <div role="status" className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-pink-700 bg-pink-950/40 px-3 py-2.5 text-slate-100">
                 <span className="min-w-52 flex-1">You added a video. Shall I listen to it, go through the whole trailer, and put stories, pictures and trailer shots where you talk about them?</span>
                 <button onClick={() => editNow()} className="flex items-center gap-1.5 rounded-md bg-pink-600 px-3 py-1.5 font-semibold text-white hover:bg-pink-500"><WandSparkles className="h-3.5 w-3.5" /> Arrange it for me</button>
@@ -2713,7 +2731,8 @@ export function ReelMaker({ onAddFilms, coverAt = -1, endAt = -1, coverTools, co
             {shownTab === 'ai' && <ReelAi title={title} films={listIn.map(f => f.label)} pieces={aiPieces} texts={tl.layers.filter(l => l.kind === 'text').map(l => ({ at: l.at, len: l.len, text: l.text || '' }))} total={tlTotal} moods={moods} onApply={applyAll} hasMusic={usesMusic} onVoice={item => { remember(); addFromTray(item, 'over'); }} />}
             </ToolCtx.Provider>
             {shownTab === 'add' && bare && <ReelStart modes={modes} onStart={startWith} />}
-            {shownTab === 'plan' && <StoryPanel s={story2} talk={tl.media.some(m => !m.title && !m.still && !m.key.startsWith('plan-') && !m.ref.startsWith('pic:') && m.hasAudio)} moods={moods} slide={id => <Scaled width={54} size={{ w: 1080, h: 1920 }}>{placed.find(f => f.id === id)?.node}</Scaled>} onSeek={g => { const a = story2.draft?.assets.find(q => q.v === g.v), f = a && placed.find(q => q.id === (a.piece || `m-plan-${g.id}`)); if (f) seekTo(f.at + Math.min(0.7, f.secs / 2)); }} onEditTalk={() => setTab('ai')} />}
+            {shownTab === 'pipe' && <PipelinePanel p={pipe} s={story2} recorded={recorded} slides={slideCount} pictures={!!pictureSources?.length} trailers={filmList.length > 0} listFirst={autoEdit.prefs.listFirst} onListFirst={v => autoEdit.setPrefs({ listFirst: v })} busy={!!working} onPlan={() => setTab('plan')} />}
+            {shownTab === 'plan' && <StoryPanel s={story2} talk={recorded} toPlan={pipe.at?.state === 'wait' && pipe.at.queue[pipe.at.i] === 'plan'} moods={moods} slide={id => <Scaled width={54} size={{ w: 1080, h: 1920 }}>{placed.find(f => f.id === id)?.node}</Scaled>} onSeek={g => { const a = story2.draft?.assets.find(q => q.v === g.v), f = a && placed.find(q => q.id === (a.piece || `m-plan-${g.id}`)); if (f) seekTo(f.at + Math.min(0.7, f.secs / 2)); }} onEditTalk={() => setTab('ai')} />}
             {shownTab === 'add' && <ReelAdd groups={addGroups} />}
             {shownTab === 'add' && !bare && <details className="mt-5"><summary className="mb-2 cursor-pointer font-semibold text-slate-200 hover:text-white">Make something else from this post</summary><ReelStart modes={modes} onStart={startWith} /></details>}
             {shownTab === 'auto' && (
@@ -3015,7 +3034,7 @@ export function ReelMaker({ onAddFilms, coverAt = -1, endAt = -1, coverTools, co
                 <Download className="w-4 h-4" /> Only this video, as made ({result.mb.toFixed(1)} MB · {result.seconds} s)
               </a>
             )}
-            {result && <FinishedFile key={result.url} video={result.blob} seconds={Number(result.seconds)} name={fileName(result)} titles={placed.filter(f => isTitleId(f.id)).map(f => [f.at, f.at + f.secs] as [number, number])} />}
+            {result && <FinishedFile key={`f-${result.url}`} video={result.blob} seconds={Number(result.seconds)} name={fileName(result)} titles={placed.filter(f => isTitleId(f.id)).map(f => [f.at, f.at + f.secs] as [number, number])} />}
             {/* a reminder only — the Reel can be scanned and downloaded without them */}
             {result && bookendsOn && !(bookended?.cover && bookended?.end) && (
               <div className="space-y-1 rounded-lg border border-amber-600/70 bg-amber-950/30 p-3 text-xs text-amber-100">
